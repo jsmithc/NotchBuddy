@@ -160,13 +160,14 @@ final class BuddyPreferences {
                 if raw == "RAM Shelf" { return .files }
                 return BuddyTab(rawValue: raw)
             })
-            if !d.bool(forKey: "nb.migratedHomeTab") {
+            if !d.bool(forKey: "nb.migratedHomeTabV2") {
                 parsed.insert(.home)
-                d.set(true, forKey: "nb.migratedHomeTab")
+                d.set(true, forKey: "nb.migratedHomeTabV2")
+                d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
             }
             self.enabledTabs = parsed.isEmpty ? Set(BuddyTab.mainTabs) : parsed
         } else {
-            d.set(true, forKey: "nb.migratedHomeTab")
+            d.set(true, forKey: "nb.migratedHomeTabV2")
             self.enabledTabs = Set(BuddyTab.mainTabs)
         }
 
