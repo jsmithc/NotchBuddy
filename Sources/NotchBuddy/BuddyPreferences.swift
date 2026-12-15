@@ -267,6 +267,9 @@ final class BuddyPreferences {
     var buddyName: String {
         didSet { UserDefaults.standard.set(buddyName, forKey: "nb.buddyName") }
     }
+    var hasNamedBuddy: Bool {
+        didSet { UserDefaults.standard.set(hasNamedBuddy, forKey: "nb.hasNamedBuddy") }
+    }
     var scratchpadText: String {
         didSet { UserDefaults.standard.set(scratchpadText, forKey: "nb.scratchpad") }
     }
@@ -329,6 +332,7 @@ final class BuddyPreferences {
         self.buddyAccessory = BuddyAccessory(rawValue: d.string(forKey: "nb.buddyAccessory") ?? "") ?? .none
         self.buddyPetColor = BuddyPetColor(rawValue: d.string(forKey: "nb.buddyPetColor") ?? "") ?? .matchAccent
         self.buddyName = d.string(forKey: "nb.buddyName") ?? "Buddy"
+        self.hasNamedBuddy = d.bool(forKey: "nb.hasNamedBuddy")
         self.scratchpadText = d.string(forKey: "nb.scratchpad") ?? ""
     }
 

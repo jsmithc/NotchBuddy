@@ -1306,6 +1306,7 @@ struct BuddyChatTabView: View {
     let state: BuddyState
     @FocusState private var inputFocused: Bool
     @State private var showPetStudio = false
+    @State private var onboardingName = ""
 
     private var accent: Color { state.prefs.accent.color }
     private var petColor: Color { state.prefs.buddyPetColor.resolvedColor(accent: accent) }
@@ -1360,8 +1361,13 @@ struct BuddyChatTabView: View {
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
-            // RIGHT COLUMN: Pet Customizer Studio OR Live Buddy Chat
-            if showPetStudio {
+            // RIGHT COLUMN: First-Time Naming Onboarding, Pet Studio, OR Live Buddy Chat
+            if !state.prefs.hasNamedBuddy {
+                firstTimeNamingPanel
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            } else if showPetStudio {
                 petStudioPanel
                     .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1372,6 +1378,101 @@ struct BuddyChatTabView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var firstTimeNamingPanel: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Meet your new Buddy!")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("Pick a companion and give them a name to get started.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.58))
+            }
+
+            // Quick 5-pet picker
+            HStack(spacing: 6) {
+                ForEach(BuddyPetKind.allCases) { kind in
+                    let selected = (state.prefs.buddyPetKind == kind)
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            state.prefs.buddyPetKind = kind
+                            if onboardingName.trimmingCharacters(in: .whitespaces).isEmpty
+                                || BuddyPetKind.allCases.map(\.rawValue).contains(onboardingName) {
+                                onboardingName = kind.rawValue
+                            }
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            BuddyPetView(
+                                kind: kind,
+                                accessory: state.prefs.buddyAccessory,
+                                color: petColor,
+                                mood: .idle,
+                                size: 24,
+                                interactive: false
+                            )
+                            Text(kind.rawValue)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? petColor : Color.clear, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 8) {
+                TextField("Name your Buddy (e.g. \(state.prefs.buddyPetKind.rawValue))", text: $onboardingName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6.5)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .focused($inputFocused)
+                    .onChange(of: inputFocused) { _, focused in state.isTypingFieldActive = focused }
+                    .onSubmit { completeBuddyOnboarding() }
+
+                Button {
+                    completeBuddyOnboarding()
+                } label: {
+                    Label("Meet!", systemImage: "sparkles")
+                        .font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6.5)
+                        .background(petColor, in: Capsule())
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .onAppear {
+            if onboardingName.isEmpty {
+                onboardingName = state.prefs.buddyPetKind.rawValue
+            }
+            state.onRequestKeyFocus?()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                inputFocused = true
+            }
+        }
+    }
+
+    private func completeBuddyOnboarding() {
+        let chosen = onboardingName.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.prefs.buddyName = chosen.isEmpty ? state.prefs.buddyPetKind.rawValue : chosen
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+            state.prefs.hasNamedBuddy = true
+        }
+        state.aiChat.recentHappyBurst = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            state.aiChat.recentHappyBurst = false
+        }
     }
 
     private var petStudioPanel: some View {
