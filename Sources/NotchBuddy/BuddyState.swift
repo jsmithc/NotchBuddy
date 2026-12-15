@@ -29,6 +29,17 @@ final class BuddyState {
     let timer = TimerController()
     let updater = UpdateManager()
 
+    var currentExpandedHeight: CGFloat {
+        if selectedTab == .home && !showMirror {
+            switch prefs.widthPreset {
+            case .compact: return 174
+            case .standard: return 182
+            case .wide: return 192
+            }
+        }
+        return prefs.widthPreset.height
+    }
+
     var onLayoutChange: (() -> Void)?
     var onRequestKeyFocus: (() -> Void)?
 

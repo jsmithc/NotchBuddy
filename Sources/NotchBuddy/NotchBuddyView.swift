@@ -65,7 +65,7 @@ struct NotchBuddyView: View {
     }
 
     private var currentHeight: CGFloat {
-        state.isExpanded ? state.prefs.widthPreset.height : geometry.notchHeight
+        state.isExpanded ? state.currentExpandedHeight : geometry.notchHeight
     }
 
     var body: some View {
@@ -118,6 +118,8 @@ struct NotchBuddyView: View {
                     handleFileDrop(providers: providers)
                 }
                 .animation(.spring(response: 0.34, dampingFraction: 0.85), value: state.isExpanded)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
+                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: hasWingActivity)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: state.prefs.widthPreset)
         }

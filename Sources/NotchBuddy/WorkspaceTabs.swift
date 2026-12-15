@@ -12,8 +12,8 @@ struct HomeTabView: View {
     }
 
     private let tileColumns = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8)
+        GridItem(.flexible(), spacing: 7),
+        GridItem(.flexible(), spacing: 7)
     ]
 
     private var dateSubtitle: String {
@@ -25,7 +25,7 @@ struct HomeTabView: View {
     var body: some View {
         HStack(spacing: 12) {
             // LEFT SIDE: 4 Quick Action Tiles (2x2)
-            LazyVGrid(columns: tileColumns, spacing: 8) {
+            LazyVGrid(columns: tileColumns, spacing: 7) {
                 QuickActionTile(
                     title: state.audio.isMuted ? "Unmute" : "Mute",
                     icon: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
@@ -92,10 +92,10 @@ struct HomeTabView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16))
         } else if state.audio.track.isPlaying {
             // Expanded Live Audio Wing
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 11)
+                        RoundedRectangle(cornerRadius: 10)
                             .fill(
                                 LinearGradient(
                                     colors: [accent.opacity(0.85), accent.opacity(0.35)],
@@ -103,27 +103,27 @@ struct HomeTabView: View {
                                     endPoint: .bottomTrailing
                                 )
                             )
-                            .frame(width: 44, height: 44)
+                            .frame(width: 40, height: 40)
                         BuddyEqualizer(isPlaying: true, color: .white)
                     }
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1.5) {
                         HStack(spacing: 5) {
                             Text("LIVE NOW")
-                                .font(.system(size: 8.5, weight: .bold))
+                                .font(.system(size: 8, weight: .bold))
                                 .foregroundStyle(accent)
                             if state.audio.track.app != .none {
                                 Text("· \(state.audio.track.app.rawValue)")
-                                    .font(.system(size: 9))
+                                    .font(.system(size: 8.5))
                                     .foregroundStyle(.white.opacity(0.45))
                             }
                         }
                         Text(state.audio.track.title)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(state.audio.track.artist)
-                            .font(.system(size: 11))
+                            .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.6))
                             .lineLimit(1)
                     }
@@ -135,20 +135,20 @@ struct HomeTabView: View {
                 HStack(spacing: 18) {
                     Button { state.audio.previousTrack() } label: {
                         Image(systemName: "backward.fill")
-                            .font(.system(size: 14))
+                            .font(.system(size: 13))
                     }
                     .buttonStyle(.plain)
 
                     Button { state.audio.togglePlayPause() } label: {
                         Image(systemName: "pause.circle.fill")
-                            .font(.system(size: 28))
+                            .font(.system(size: 25))
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
 
                     Button { state.audio.nextTrack() } label: {
                         Image(systemName: "forward.fill")
-                            .font(.system(size: 14))
+                            .font(.system(size: 13))
                     }
                     .buttonStyle(.plain)
 
@@ -156,32 +156,32 @@ struct HomeTabView: View {
 
                     if state.timer.isRunning {
                         Text(state.timer.formattedRemaining)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
                             .background(Color.orange.opacity(0.22), in: Capsule())
                             .foregroundStyle(.orange)
                     }
                 }
                 .foregroundStyle(.white)
             }
-            .padding(14)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .padding(11)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else if state.timer.isRunning {
             // Expanded Live Timer Wing
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Label("LIVE TIMER", systemImage: "timer")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.orange)
                     Spacer()
                     Text("\(Int(state.timer.totalSeconds / 60))m")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 9.5, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.5))
                 }
 
                 Text(state.timer.formattedRemaining)
-                    .font(.system(size: 36, weight: .bold, design: .monospaced))
+                    .font(.system(size: 28, weight: .bold, design: .monospaced))
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .center)
 
@@ -195,16 +195,16 @@ struct HomeTabView: View {
                             .frame(width: max(0, geo.size.width * min(max(pct, 0), 1)))
                     }
                 }
-                .frame(height: 5)
+                .frame(height: 4)
 
                 HStack(spacing: 8) {
                     Button {
                         state.timer.toggle()
                     } label: {
                         Label("Pause", systemImage: "pause.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 4)
                             .background(Color.orange.opacity(0.25), in: Capsule())
                             .foregroundStyle(.orange)
                     }
@@ -214,44 +214,44 @@ struct HomeTabView: View {
                         state.timer.reset()
                     } label: {
                         Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 28, height: 24)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 24, height: 22)
                             .background(Color.white.opacity(0.10), in: Circle())
                             .foregroundStyle(.white.opacity(0.8))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(14)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .padding(11)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else if !state.fileCache.items.isEmpty {
             // Expanded Live File Cache Wing
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Label("LIVE CACHE", systemImage: "tray.full.fill")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(accent)
                     Spacer()
                     Text("\(state.fileCache.items.count) files · \(state.fileCache.formattedTotalCache)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 9.5, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     ForEach(state.fileCache.items.prefix(4)) { item in
-                        VStack(spacing: 3) {
+                        VStack(spacing: 2) {
                             Image(nsImage: item.icon)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 32, height: 32)
+                                .frame(width: 26, height: 26)
                             Text(item.name)
-                                .font(.system(size: 9.5))
+                                .font(.system(size: 9))
                                 .foregroundStyle(.white.opacity(0.85))
                                 .lineLimit(1)
-                                .frame(width: 60)
+                                .frame(width: 54)
                         }
-                        .padding(6)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(5)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
                         .onDrag { state.fileCache.itemProvider(for: item) }
                     }
                 }
@@ -259,14 +259,14 @@ struct HomeTabView: View {
 
                 Spacer(minLength: 0)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         state.selectedTab = .files
                     } label: {
                         Text("Open Files")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
                             .background(accent.opacity(0.24), in: Capsule())
                             .foregroundStyle(accent)
                     }
@@ -276,40 +276,40 @@ struct HomeTabView: View {
                         state.fileCache.shareViaAirDrop(state.fileCache.items)
                     } label: {
                         Label("AirDrop", systemImage: "airplayaudio")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
                             .background(Color.white.opacity(0.10), in: Capsule())
                             .foregroundStyle(.white.opacity(0.85))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(14)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .padding(11)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else {
             // Idle Live Overview Card
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(state.clockText)
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
                         Text(dateSubtitle)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.55))
                     }
                     Spacer()
                     HStack(spacing: 4) {
                         Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
-                            .font(.system(size: 11))
+                            .font(.system(size: 10))
                             .foregroundStyle(state.isPluggedIn ? .green : accent)
                         Text("\(state.batteryPercent)%")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.85))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
                     .background(Color.white.opacity(0.08), in: Capsule())
                 }
 
@@ -321,9 +321,9 @@ struct HomeTabView: View {
                         state.timer.start()
                     } label: {
                         Label("15m Timer", systemImage: "timer")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
                             .background(Color.orange.opacity(0.20), in: Capsule())
                             .foregroundStyle(.orange)
                     }
@@ -334,9 +334,9 @@ struct HomeTabView: View {
                         state.onRequestKeyFocus?()
                     } label: {
                         Label("Ask AI", systemImage: "sparkles")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
                             .background(accent.opacity(0.22), in: Capsule())
                             .foregroundStyle(accent)
                     }
@@ -346,17 +346,17 @@ struct HomeTabView: View {
                         state.selectedTab = .clipboard
                     } label: {
                         Label("Clips", systemImage: "doc.on.clipboard")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
                             .background(Color.white.opacity(0.10), in: Capsule())
                             .foregroundStyle(.white.opacity(0.85))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(14)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .padding(11)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
@@ -390,18 +390,19 @@ private struct QuickActionTile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(isActive ? .white : tint)
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
+            .frame(height: 58)
             .background(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 12)
                     .fill(
                         isActive
                             ? tint.opacity(0.32)

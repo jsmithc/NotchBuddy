@@ -136,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Expanded NotchBuddy window bounds (small 6pt outer margin for smooth edge tolerance)
         let w = state.prefs.widthPreset.width + 12
-        let h = state.prefs.widthPreset.height + 6
+        let h = state.currentExpandedHeight + 6
         let expandedRect = NSRect(
             x: screen.midX - w / 2.0,
             y: screen.maxY - h,
