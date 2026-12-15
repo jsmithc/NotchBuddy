@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - 0. Home Tab (Left: 4 Customizable Quick Action Tiles · Right: Live Dynamic Wing Widget)
 struct HomeTabView: View {
     let state: BuddyState
+    @State private var screenshotSplitOpen = false
     private var accent: Color { state.prefs.accent.color }
 
     private var leftWidth: CGFloat {
@@ -46,12 +47,26 @@ struct HomeTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: state.isExpanded) { _, expanded in
+            if !expanded {
+                screenshotSplitOpen = false
+            }
+        }
     }
 
+    @ViewBuilder
     private func homeTile(for kind: HomeActionKind) -> some View {
-        let (title, icon, tint, active) = tilePresentation(for: kind)
-        return QuickActionTile(title: title, icon: icon, tint: tint, isActive: active) {
-            performHomeAction(kind)
+        if kind == .screenshot {
+            ScreenshotSplitTile(
+                isSplit: $screenshotSplitOpen,
+                onFullScreen: { triggerFullScreenScreenshot() },
+                onSelectArea: { triggerRegionScreenshot() }
+            )
+        } else {
+            let (title, icon, tint, active) = tilePresentation(for: kind)
+            QuickActionTile(title: title, icon: icon, tint: tint, isActive: active) {
+                performHomeAction(kind)
+            }
         }
     }
 
@@ -440,7 +455,19 @@ struct HomeTabView: View {
         }
     }
 
+    private func triggerFullScreenScreenshot() {
+        screenshotSplitOpen = false
+        state.toggleExpanded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-c"]
+            try? proc.run()
+        }
+    }
+
     private func triggerRegionScreenshot() {
+        screenshotSplitOpen = false
         state.toggleExpanded()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             let proc = Process()
@@ -456,6 +483,111 @@ struct HomeTabView: View {
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
         proc.arguments = ["displaysleepnow"]
         try? proc.run()
+    }
+}
+
+private struct ScreenshotSplitTile: View {
+    @Binding var isSplit: Bool
+    let onFullScreen: () -> Void
+    let onSelectArea: () -> Void
+
+    @State private var hoveredMain = false
+    @State private var hoveredFull = false
+    @State private var hoveredSelect = false
+
+    var body: some View {
+        ZStack {
+            if isSplit {
+                HStack(spacing: 5) {
+                    // Left vertical tile: Whole Screen
+                    Button(action: onFullScreen) {
+                        VStack(spacing: 3) {
+                            Image(systemName: "macwindow")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.cyan)
+                            Text("Full")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.cyan.opacity(hoveredFull ? 0.28 : 0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(Color.cyan.opacity(hoveredFull ? 0.85 : 0.38), lineWidth: 0.9)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                    .onHover { hoveredFull = $0 }
+                    .help("Capture whole screen to clipboard")
+
+                    // Right vertical tile: Select Region
+                    Button(action: onSelectArea) {
+                        VStack(spacing: 3) {
+                            Image(systemName: "viewfinder")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.mint)
+                            Text("Select")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.mint.opacity(hoveredSelect ? 0.28 : 0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(Color.mint.opacity(hoveredSelect ? 0.85 : 0.38), lineWidth: 0.9)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                    .onHover { hoveredSelect = $0 }
+                    .help("Select region to capture to clipboard")
+                }
+                .transition(.scale(scale: 0.90).combined(with: .opacity))
+            } else {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                        isSplit = true
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.cyan)
+                        Text("Screenshot")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.white.opacity(hoveredMain ? 0.13 : 0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.white.opacity(0.07), lineWidth: 0.6)
+                    )
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+                .onHover { hoveredMain = $0 }
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: isSplit)
     }
 }
 
