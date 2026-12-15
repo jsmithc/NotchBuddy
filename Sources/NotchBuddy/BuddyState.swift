@@ -81,12 +81,14 @@ final class BuddyState {
         }
     }
 
-    func scheduleCollapse(delay: TimeInterval = 0.14) {
+    func scheduleCollapse(delay: TimeInterval = 0.16) {
         guard !isPinned, !isDragTargeted else { return }
-        collapseWork?.cancel()
+        guard collapseWork == nil else { return } // Don't reset an already-pending collapse!
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor in
-                guard let self, !self.isPinned, !self.isDragTargeted else { return }
+                guard let self else { return }
+                self.collapseWork = nil
+                guard !self.isPinned, !self.isDragTargeted else { return }
                 self.isTypingFieldActive = false
                 self.showMirror = false
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {

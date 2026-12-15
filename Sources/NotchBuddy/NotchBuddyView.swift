@@ -301,7 +301,7 @@ struct NotchBuddyView: View {
                 .buttonStyle(.plain)
                 .help(state.isPinned ? "Unpin Notch" : "Pin Notch Open")
             }
-            .padding(.top, max(8, geometry.notchHeight - 20))
+            .padding(.top, geometry.notchHeight + 6)
             .padding(.horizontal, 22)
 
             // Active Tab Content

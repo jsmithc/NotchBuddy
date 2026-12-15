@@ -66,9 +66,9 @@ enum BuddyWidthPreset: String, CaseIterable, Identifiable {
 
     var height: CGFloat {
         switch self {
-        case .compact: return 244
-        case .standard: return 266
-        case .wide: return 288
+        case .compact: return 268
+        case .standard: return 290
+        case .wide: return 312
         }
     }
 }

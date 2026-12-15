@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenObserver: NSObjectProtocol?
 
     private let panelMaxWidth: CGFloat = 720
-    private let panelMaxHeight: CGFloat = 310
+    private let panelMaxHeight: CGFloat = 336
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
