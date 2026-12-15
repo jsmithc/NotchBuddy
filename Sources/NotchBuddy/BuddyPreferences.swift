@@ -41,6 +41,47 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
+    case mute = "Mute"
+    case screenshot = "Screenshot"
+    case mirror = "Mirror"
+    case sleep = "Sleep"
+    case caffeine = "Keep Awake"
+    case darkMode = "Dark Mode"
+    case hideDesktop = "Desktop"
+    case muteMic = "Mute Mic"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .mute: return "speaker.wave.2.fill"
+        case .screenshot: return "viewfinder"
+        case .mirror: return "camera.viewfinder"
+        case .sleep: return "moon.fill"
+        case .caffeine: return "cup.and.saucer.fill"
+        case .darkMode: return "circle.lefthalf.filled"
+        case .hideDesktop: return "macwindow"
+        case .muteMic: return "mic.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .mute: return .blue
+        case .screenshot: return .cyan
+        case .mirror: return .green
+        case .sleep: return .indigo
+        case .caffeine: return .orange
+        case .darkMode: return .purple
+        case .hideDesktop: return .teal
+        case .muteMic: return .pink
+        }
+    }
+
+    static let defaultFour: [HomeActionKind] = [.mute, .screenshot, .mirror, .sleep]
+}
+
 enum BuddyAccent: String, CaseIterable, Identifiable {
     case blue = "Blue"
     case purple = "Purple"
@@ -120,6 +161,23 @@ final class BuddyPreferences {
     var showWings: Bool {
         didSet { UserDefaults.standard.set(showWings, forKey: "nb.showWings") }
     }
+    var enableHUDs: Bool {
+        didSet { UserDefaults.standard.set(enableHUDs, forKey: "nb.enableHUDs") }
+    }
+    var showTelemetry: Bool {
+        didSet { UserDefaults.standard.set(showTelemetry, forKey: "nb.showTelemetry") }
+    }
+    var followActiveScreen: Bool {
+        didSet { UserDefaults.standard.set(followActiveScreen, forKey: "nb.followActiveScreen") }
+    }
+    var hideInFullscreen: Bool {
+        didSet { UserDefaults.standard.set(hideInFullscreen, forKey: "nb.hideInFullscreen") }
+    }
+    var homeActions: [HomeActionKind] {
+        didSet {
+            UserDefaults.standard.set(homeActions.map(\.rawValue), forKey: "nb.homeActions")
+        }
+    }
     var accent: BuddyAccent {
         didSet { UserDefaults.standard.set(accent.rawValue, forKey: "nb.accent") }
     }
@@ -152,6 +210,16 @@ final class BuddyPreferences {
         let d = UserDefaults.standard
         self.hoverToOpen = d.object(forKey: "nb.hoverToOpen") as? Bool ?? true
         self.showWings = d.object(forKey: "nb.showWings") as? Bool ?? true
+        self.enableHUDs = d.object(forKey: "nb.enableHUDs") as? Bool ?? true
+        self.showTelemetry = d.object(forKey: "nb.showTelemetry") as? Bool ?? false
+        self.followActiveScreen = d.object(forKey: "nb.followActiveScreen") as? Bool ?? false
+        self.hideInFullscreen = d.object(forKey: "nb.hideInFullscreen") as? Bool ?? true
+        if let savedActions = d.stringArray(forKey: "nb.homeActions") {
+            let parsed = savedActions.compactMap(HomeActionKind.init(rawValue:))
+            self.homeActions = parsed.count == 4 ? parsed : HomeActionKind.defaultFour
+        } else {
+            self.homeActions = HomeActionKind.defaultFour
+        }
         self.accent = BuddyAccent(rawValue: d.string(forKey: "nb.accent") ?? "") ?? .purple
         self.widthPreset = BuddyWidthPreset(rawValue: d.string(forKey: "nb.widthPreset") ?? "") ?? .standard
 
@@ -192,6 +260,11 @@ final class BuddyPreferences {
         } else {
             enabledTabs.insert(tab)
         }
+    }
+
+    func setHomeAction(_ action: HomeActionKind, at slot: Int) {
+        guard slot >= 0 && slot < homeActions.count else { return }
+        homeActions[slot] = action
     }
 
     func switchProvider(_ provider: AIProviderKind) {

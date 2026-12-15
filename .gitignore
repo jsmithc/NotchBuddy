@@ -3,6 +3,7 @@
 .swiftpm/
 NotchBuddy.app/
 *.zip
+*.dmg
 *.sha256
 *.xcodeproj/
 *.xcworkspace/

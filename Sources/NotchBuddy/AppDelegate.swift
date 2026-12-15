@@ -11,7 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var pointerPollTimer: Timer?
+    private var fullscreenTimer: Timer?
     private var screenObserver: NSObjectProtocol?
+    private let hotkeys = GlobalHotKeyManager()
+    private var currentScreenID: CGDirectDisplayID = 0
 
     private let panelMaxWidth: CGFloat = 720
     private let panelMaxHeight: CGFloat = 336
@@ -22,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupPanel()
         setupStatusItem()
         setupMouseMonitoring()
+        setupHotkeys()
+        setupFullscreenMonitor()
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -43,15 +48,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         state.stop()
+        hotkeys.unregister()
         pointerPollTimer?.invalidate()
         pointerPollTimer = nil
+        fullscreenTimer?.invalidate()
+        fullscreenTimer = nil
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
+    private func setupHotkeys() {
+        hotkeys.onToggleNotch = { [weak self] in
+            guard let self else { return }
+            self.state.toggleExpanded()
+            if self.state.isExpanded {
+                NSApp.activate(ignoringOtherApps: true)
+                self.panel.makeKeyAndOrderFront(nil)
+            }
+        }
+        hotkeys.onOpenClipboard = { [weak self] in
+            guard let self else { return }
+            self.state.expand(tab: .clipboard)
+            NSApp.activate(ignoringOtherApps: true)
+            self.panel.makeKeyAndOrderFront(nil)
+        }
+        hotkeys.register()
+    }
+
+    private func setupFullscreenMonitor() {
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.updateFullscreenVisibility() }
+        }
+        if let fullscreenTimer { RunLoop.main.add(fullscreenTimer, forMode: .common) }
+    }
+
+    private func updateFullscreenVisibility() {
+        guard state.prefs.hideInFullscreen else {
+            if state.isHiddenForFullscreen { state.isHiddenForFullscreen = false }
+            return
+        }
+        let targetScreen = preferredScreen(for: NSEvent.mouseLocation)
+        let screenFrame = targetScreen.frame
+        // Check if an active non-system window fills the entire display frame (fullscreen video/app)
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        var foundFullscreen = false
+        for win in list {
+            guard let layer = win[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = win[kCGWindowOwnerPID as String] as? pid_t, pid != myPID,
+                  let owner = win[kCGWindowOwnerName as String] as? String,
+                  owner != "Dock" && owner != "Window Server" && owner != "Finder",
+                  let bounds = win[kCGWindowBounds as String] as? [String: CGFloat],
+                  let w = bounds["Width"], let h = bounds["Height"] else {
+                continue
+            }
+            if abs(w - screenFrame.width) < 4 && abs(h - screenFrame.height) < 4 {
+                foundFullscreen = true
+                break
+            }
+        }
+        if state.isHiddenForFullscreen != foundFullscreen {
+            state.isHiddenForFullscreen = foundFullscreen
+        }
+    }
+
+    private func preferredScreen(for point: NSPoint) -> NSScreen {
+        if state.prefs.followActiveScreen,
+           let underCursor = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+            return underCursor
+        }
+        if let notched = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
+            return notched
+        }
+        return NSScreen.main ?? NSScreen.screens.first!
+    }
+
+    private func displayID(for screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
+    }
+
     private func setupPanel() {
-        geometry = NotchGeometry.current()
+        let target = preferredScreen(for: NSEvent.mouseLocation)
+        currentScreenID = displayID(for: target)
+        geometry = NotchGeometry.current(for: target)
         let rect = panelFrame(for: geometry)
         panel = NotchPanel(contentRect: rect)
 
@@ -64,8 +145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
     }
 
-    private func repositionPanel() {
-        geometry = NotchGeometry.current()
+    private func repositionPanel(to screen: NSScreen? = nil) {
+        let target = screen ?? preferredScreen(for: NSEvent.mouseLocation)
+        currentScreenID = displayID(for: target)
+        geometry = NotchGeometry.current(for: target)
         let rect = panelFrame(for: geometry)
         panel.setFrame(rect, display: true)
         if let hosting = panel.contentView as? NSHostingView<NotchBuddyView> {
@@ -124,6 +207,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handlePointer(at point: NSPoint, isDragging: Bool, isClick: Bool) {
+        // Multi-monitor follow when enabled and collapsed
+        if !state.isExpanded {
+            let target = preferredScreen(for: point)
+            let targetID = displayID(for: target)
+            if targetID != 0 && targetID != currentScreenID {
+                repositionPanel(to: target)
+            }
+        }
+
         let screen = geometry.screenFrame
 
         // Exact physical notch zone (triggers when cursor moves behind the notch at top-center)

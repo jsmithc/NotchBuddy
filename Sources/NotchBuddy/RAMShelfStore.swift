@@ -89,6 +89,22 @@ final class FileCacheStore {
         }
     }
 
+    func ingestData(_ data: Data, filename: String, utType: UTType) {
+        if totalBytes + data.count > maxTotalBytes {
+            showStatus("Cache limit (256 MB) reached")
+            return
+        }
+        let icon = NSWorkspace.shared.icon(for: utType)
+        let item = CacheFileItem(
+            name: filename,
+            data: data,
+            utType: utType,
+            icon: icon,
+            addedAt: Date()
+        )
+        items.insert(item, at: 0)
+    }
+
     func materialize(_ item: CacheFileItem) -> URL? {
         let subDir = tempDir.appendingPathComponent(item.id.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)

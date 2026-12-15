@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.1)'
+        description: 'Release version (e.g. 1.1.0)'
         required: true
 
 permissions:
@@ -32,17 +32,19 @@ jobs:
           echo "tag=v${CLEAN}" >> "$GITHUB_OUTPUT"
           echo "version=${CLEAN}" >> "$GITHUB_OUTPUT"
 
-      - name: Build NotchBuddy.app
+      - name: Build Universal NotchBuddy.app & DMG
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          UNIVERSAL: 1
+          BUILD_DMG: 1
         run: |
-          chmod +x build_app.sh
+          chmod +x build_app.sh scripts/generate_icon.swift
           ./build_app.sh
 
       - name: Package release archive
         run: |
           ditto -c -k --sequesterRsrc --keepParent NotchBuddy.app NotchBuddy-macOS.zip
-          shasum -a 256 NotchBuddy-macOS.zip > NotchBuddy-macOS.zip.sha256
+          shasum -a 256 NotchBuddy-macOS.zip NotchBuddy-macOS.dmg > NotchBuddy-checksums.sha256
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -52,4 +54,5 @@ jobs:
           generate_release_notes: true
           files: |
             NotchBuddy-macOS.zip
-            NotchBuddy-macOS.zip.sha256
+            NotchBuddy-macOS.dmg
+            NotchBuddy-checksums.sha256

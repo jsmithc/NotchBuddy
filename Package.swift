@@ -17,6 +17,10 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("Carbon"),
+                .linkedFramework("Vision"),
+                .linkedFramework("CoreImage"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("IOKit")
             ]

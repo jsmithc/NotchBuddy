@@ -50,14 +50,23 @@ struct NotchBuddyView: View {
 
     private var accent: Color { state.prefs.accent.color }
 
+    private var hasHUD: Bool {
+        state.prefs.enableHUDs && state.hud.activeHUD != nil
+    }
+
     private var hasWingActivity: Bool {
+        if hasHUD { return true }
         guard state.prefs.showWings else { return false }
-        return state.audio.track.isPlaying || state.timer.isRunning || !state.fileCache.items.isEmpty
+        return state.audio.track.isPlaying
+            || state.timer.isRunning
+            || !state.fileCache.items.isEmpty
+            || state.prefs.showTelemetry
     }
 
     private var collapsedWidth: CGFloat {
         let base = geometry.notchWidth + 24
-        return hasWingActivity ? base + 116 : base
+        if hasHUD { return base + 174 }
+        return hasWingActivity ? base + 124 : base
     }
 
     private var currentWidth: CGFloat {
@@ -117,11 +126,14 @@ struct NotchBuddyView: View {
                 )) { providers in
                     handleFileDrop(providers: providers)
                 }
+                .opacity((state.isHiddenForFullscreen && !state.isExpanded && !hasHUD) ? 0 : 1)
                 .animation(.spring(response: 0.34, dampingFraction: 0.85), value: state.isExpanded)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
+                .animation(.spring(response: 0.26, dampingFraction: 0.84), value: hasHUD)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: hasWingActivity)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: state.prefs.widthPreset)
+                .animation(.easeInOut(duration: 0.2), value: state.isHiddenForFullscreen)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
@@ -145,7 +157,35 @@ struct NotchBuddyView: View {
 
     private var collapsedWings: some View {
         HStack(spacing: 0) {
-            if hasWingActivity {
+            if let hud = state.hud.activeHUD, state.prefs.enableHUDs {
+                // Live System HUD Left Wing: Icon + Percentage
+                HStack(spacing: 5) {
+                    Image(systemName: hud.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(hudTint(hud))
+                    Text(hud.label)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                .frame(width: 76, alignment: .center)
+                .padding(.leading, 12)
+
+                Spacer(minLength: geometry.notchWidth)
+
+                // Live System HUD Right Wing: Smooth Progress Bar
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.18))
+                        Capsule()
+                            .fill(hudTint(hud))
+                            .frame(width: max(0, geo.size.width * min(max(hud.fraction, 0), 1)))
+                            .animation(.easeOut(duration: 0.12), value: hud.fraction)
+                    }
+                }
+                .frame(width: 66, height: 5)
+                .frame(width: 76, alignment: .center)
+                .padding(.trailing, 12)
+            } else if hasWingActivity {
                 HStack(spacing: 5) {
                     if state.audio.track.isPlaying {
                         BuddyEqualizer(isPlaying: true, color: accent)
@@ -156,9 +196,11 @@ struct NotchBuddyView: View {
                         Text("\(state.fileCache.items.count)")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.9))
+                    } else if state.prefs.showTelemetry {
+                        MiniTelemetryBars(stats: state.telemetry.stats)
                     }
                 }
-                .frame(width: 52, alignment: .center)
+                .frame(width: 56, alignment: .center)
                 .padding(.leading, 10)
 
                 Spacer(minLength: geometry.notchWidth)
@@ -172,13 +214,24 @@ struct NotchBuddyView: View {
                         Image(systemName: "music.note")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(accent)
+                    } else if state.prefs.showTelemetry {
+                        Text(String(format: "%.0fW", state.telemetry.stats.watts))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.75))
                     }
                 }
-                .frame(width: 52, alignment: .center)
+                .frame(width: 56, alignment: .center)
                 .padding(.trailing, 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func hudTint(_ hud: SystemHUDKind) -> Color {
+        switch hud {
+        case .volume(_, let muted): return muted ? .red : accent
+        case .brightness: return .yellow
+        }
     }
 
     private var expandedWorkspace: some View {
@@ -359,6 +412,30 @@ struct NotchBuddyView: View {
             }
         }
         return accepted
+    }
+}
+
+struct MiniTelemetryBars: View {
+    let stats: TelemetrySnapshot
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2.5) {
+            bar(stats.ramFraction, color: .orange)
+            bar(stats.cpuFraction, color: .green)
+            bar(min(stats.watts / 96.0, 1.0), color: .red)
+        }
+        .frame(height: 12)
+    }
+
+    private func bar(_ frac: Double, color: Color) -> some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.white.opacity(0.18))
+                .frame(width: 3.5, height: 12)
+            RoundedRectangle(cornerRadius: 1)
+                .fill(color)
+                .frame(width: 3.5, height: max(2, 12 * min(max(frac, 0), 1)))
+        }
     }
 }
 

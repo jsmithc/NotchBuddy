@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 0. Home Tab (Left: 4 Quick Action Tiles · Right: Live Dynamic Wing Widget)
+// MARK: - 0. Home Tab (Left: 4 Customizable Quick Action Tiles · Right: Live Dynamic Wing Widget)
 struct HomeTabView: View {
     let state: BuddyState
     private var accent: Color { state.prefs.accent.color }
@@ -18,61 +18,104 @@ struct HomeTabView: View {
     }
 
     var body: some View {
+        let actions = state.prefs.homeActions.count == 4 ? state.prefs.homeActions : HomeActionKind.defaultFour
         HStack(alignment: .center, spacing: 10) {
-            // LEFT SIDE: 4 Quick Action Tiles (exact 2x2 grid aligned flush with right widget)
+            // LEFT SIDE: 4 Customizable Quick Action Tiles (exact 2x2 flush with right widget)
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    QuickActionTile(
-                        title: state.audio.isMuted ? "Unmute" : "Mute",
-                        icon: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                        tint: state.audio.isMuted ? .red : accent,
-                        isActive: state.audio.isMuted
-                    ) {
-                        state.audio.toggleMute()
-                    }
-
-                    QuickActionTile(
-                        title: "Screenshot",
-                        icon: "viewfinder",
-                        tint: .cyan,
-                        isActive: false
-                    ) {
-                        triggerRegionScreenshot()
-                    }
+                    homeTile(for: actions[0])
+                    homeTile(for: actions[1])
                 }
                 .frame(maxHeight: .infinity)
 
                 HStack(spacing: 8) {
-                    QuickActionTile(
-                        title: state.showMirror ? "Mirror On" : "Mirror",
-                        icon: state.showMirror ? "video.fill" : "camera.viewfinder",
-                        tint: .green,
-                        isActive: state.showMirror
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            state.showMirror.toggle()
-                        }
-                    }
-
-                    QuickActionTile(
-                        title: "Sleep",
-                        icon: "moon.fill",
-                        tint: .indigo,
-                        isActive: false
-                    ) {
-                        sleepDisplay()
-                    }
+                    homeTile(for: actions[2])
+                    homeTile(for: actions[3])
                 }
                 .frame(maxHeight: .infinity)
             }
             .frame(width: leftWidth)
             .frame(maxHeight: .infinity)
 
-            // RIGHT SIDE: Live Widget (expands what the dynamic wings show)
+            // RIGHT SIDE: Live Wing Widget
             liveWingWidget
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func homeTile(for kind: HomeActionKind) -> some View {
+        let (title, icon, tint, active) = tilePresentation(for: kind)
+        return QuickActionTile(title: title, icon: icon, tint: tint, isActive: active) {
+            performHomeAction(kind)
+        }
+    }
+
+    private func tilePresentation(for kind: HomeActionKind) -> (String, String, Color, Bool) {
+        switch kind {
+        case .mute:
+            return (
+                state.audio.isMuted ? "Unmute" : "Mute",
+                state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                state.audio.isMuted ? .red : accent,
+                state.audio.isMuted
+            )
+        case .screenshot:
+            return ("Screenshot", "viewfinder", .cyan, false)
+        case .mirror:
+            return (
+                state.showMirror ? "Mirror On" : "Mirror",
+                state.showMirror ? "video.fill" : "camera.viewfinder",
+                .green,
+                state.showMirror
+            )
+        case .sleep:
+            return ("Sleep", "moon.fill", .indigo, false)
+        case .caffeine:
+            return (
+                state.isCaffeineActive ? "Awake On" : "Keep Awake",
+                "cup.and.saucer.fill",
+                .orange,
+                state.isCaffeineActive
+            )
+        case .darkMode:
+            return ("Dark Mode", "circle.lefthalf.filled", .purple, false)
+        case .hideDesktop:
+            return (
+                state.isDesktopHidden ? "Show Desk" : "Hide Desk",
+                state.isDesktopHidden ? "eye.slash.fill" : "macwindow",
+                .teal,
+                state.isDesktopHidden
+            )
+        case .muteMic:
+            return (
+                state.audio.isMicMuted ? "Mic Muted" : "Mute Mic",
+                state.audio.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                state.audio.isMicMuted ? .red : .pink,
+                state.audio.isMicMuted
+            )
+        }
+    }
+
+    private func performHomeAction(_ kind: HomeActionKind) {
+        switch kind {
+        case .mute:
+            state.audio.toggleMute()
+        case .screenshot:
+            triggerRegionScreenshot()
+        case .mirror:
+            withAnimation(.easeInOut(duration: 0.2)) { state.showMirror.toggle() }
+        case .sleep:
+            sleepDisplay()
+        case .caffeine:
+            state.toggleCaffeine()
+        case .darkMode:
+            state.toggleDarkMode()
+        case .hideDesktop:
+            state.toggleHideDesktop()
+        case .muteMic:
+            state.audio.toggleMicMute()
+        }
     }
 
     @ViewBuilder
@@ -90,23 +133,12 @@ struct HomeTabView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
         } else if state.audio.track.isPlaying {
             // Expanded Live Audio Wing
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(
-                                LinearGradient(
-                                    colors: [accent.opacity(0.85), accent.opacity(0.35)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 40, height: 40)
-                        BuddyEqualizer(isPlaying: true, color: .white)
-                    }
+                    artworkBadge(size: 42)
 
                     VStack(alignment: .leading, spacing: 1.5) {
                         HStack(spacing: 5) {
@@ -134,24 +166,36 @@ struct HomeTabView: View {
                 Spacer(minLength: 0)
 
                 HStack(spacing: 18) {
-                    Button { state.audio.previousTrack() } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 13))
-                    }
-                    .buttonStyle(.plain)
+                    if state.audio.track.app != .browser {
+                        Button { state.audio.previousTrack() } label: {
+                            Image(systemName: "backward.fill").font(.system(size: 13))
+                        }
+                        .buttonStyle(.plain)
 
-                    Button { state.audio.togglePlayPause() } label: {
-                        Image(systemName: "pause.circle.fill")
-                            .font(.system(size: 25))
-                            .foregroundStyle(accent)
-                    }
-                    .buttonStyle(.plain)
+                        Button { state.audio.togglePlayPause() } label: {
+                            Image(systemName: "pause.circle.fill")
+                                .font(.system(size: 25))
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
 
-                    Button { state.audio.nextTrack() } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 13))
+                        Button { state.audio.nextTrack() } label: {
+                            Image(systemName: "forward.fill").font(.system(size: 13))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            state.selectedTab = .audio
+                        } label: {
+                            Label("Audio Controls", systemImage: "waveform")
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(accent.opacity(0.24), in: Capsule())
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
 
                     Spacer()
 
@@ -200,9 +244,7 @@ struct HomeTabView: View {
                 .frame(height: 4)
 
                 HStack(spacing: 8) {
-                    Button {
-                        state.timer.toggle()
-                    } label: {
+                    Button { state.timer.toggle() } label: {
                         Label("Pause", systemImage: "pause.fill")
                             .font(.system(size: 10.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
@@ -212,9 +254,7 @@ struct HomeTabView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button {
-                        state.timer.reset()
-                    } label: {
+                    Button { state.timer.reset() } label: {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.system(size: 10.5, weight: .semibold))
                             .frame(width: 24, height: 22)
@@ -263,9 +303,7 @@ struct HomeTabView: View {
                 Spacer(minLength: 0)
 
                 HStack(spacing: 6) {
-                    Button {
-                        state.selectedTab = .files
-                    } label: {
+                    Button { state.selectedTab = .files } label: {
                         Text("Open Files")
                             .font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 9)
@@ -275,9 +313,7 @@ struct HomeTabView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button {
-                        state.fileCache.shareViaAirDrop(state.fileCache.items)
-                    } label: {
+                    Button { state.fileCache.shareViaAirDrop(state.fileCache.items) } label: {
                         Label("AirDrop", systemImage: "airplayaudio")
                             .font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 9)
@@ -292,7 +328,7 @@ struct HomeTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else {
-            // Idle Live Overview Card
+            // Idle Live Overview Card (with optional live telemetry mini-bars)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -304,17 +340,28 @@ struct HomeTabView: View {
                             .foregroundStyle(.white.opacity(0.55))
                     }
                     Spacer()
-                    HStack(spacing: 4) {
-                        Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
-                            .font(.system(size: 10))
-                            .foregroundStyle(state.isPluggedIn ? .green : accent)
-                        Text("\(state.batteryPercent)%")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.85))
+                    if state.prefs.showTelemetry {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(String(format: "RAM %.0f%% · CPU %.0f%%", state.telemetry.stats.ramFraction * 100, state.telemetry.stats.cpuFraction * 100))
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                            Text(String(format: "%.1f W · %d%%", state.telemetry.stats.watts, state.batteryPercent))
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(accent)
+                        }
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
+                                .font(.system(size: 10))
+                                .foregroundStyle(state.isPluggedIn ? .green : accent)
+                            Text("\(state.batteryPercent)%")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(Color.white.opacity(0.08), in: Capsule())
                 }
 
                 Spacer(minLength: 0)
@@ -362,6 +409,30 @@ struct HomeTabView: View {
             .padding(11)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    @ViewBuilder
+    private func artworkBadge(size: CGFloat) -> some View {
+        if let art = state.audio.artworkImage {
+            Image(nsImage: art)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(0.85), accent.opacity(0.35)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: size, height: size)
+                BuddyEqualizer(isPlaying: true, color: .white)
+            }
         }
     }
 
@@ -430,47 +501,55 @@ private struct QuickActionTile: View {
     }
 }
 
-// MARK: - 1. Audio Tab
+// MARK: - 1. Audio Tab (Artwork + Scrub Bar + Output Device Switcher)
 struct AudioTabView: View {
     let state: BuddyState
     private var accent: Color { state.prefs.accent.color }
 
     var body: some View {
         HStack(spacing: 12) {
-            // Now Playing Card
-            VStack(alignment: .leading, spacing: 10) {
+            // Left: Now Playing Card
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(
-                                LinearGradient(
-                                    colors: [accent.opacity(0.85), accent.opacity(0.35)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
+                    if let art = state.audio.artworkImage {
+                        Image(nsImage: art)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 50, height: 50)
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [accent.opacity(0.85), accent.opacity(0.35)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
                                 )
-                            )
-                            .frame(width: 52, height: 52)
-                        if state.audio.track.isPlaying {
-                            BuddyEqualizer(isPlaying: true, color: .white)
-                        } else {
-                            Image(systemName: "music.note")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .frame(width: 50, height: 50)
+                            if state.audio.track.isPlaying {
+                                BuddyEqualizer(isPlaying: true, color: .white)
+                            } else {
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         Text(state.audio.track.title)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(state.audio.track.artist)
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.62))
                             .lineLimit(1)
                         if state.audio.track.app != .none {
                             Text(state.audio.track.app.rawValue)
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 9, weight: .semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(accent.opacity(0.22), in: Capsule())
@@ -480,49 +559,100 @@ struct AudioTabView: View {
                     Spacer(minLength: 0)
                 }
 
-                Spacer(minLength: 0)
+                // Scrubbable Timeline (Spotify & Music)
+                if state.audio.track.duration > 1 {
+                    VStack(spacing: 2) {
+                        Slider(
+                            value: Binding(
+                                get: { state.audio.track.position },
+                                set: { state.audio.seek(to: $0) }
+                            ),
+                            in: 0...max(state.audio.track.duration, 1)
+                        )
+                        .controlSize(.mini)
+                        .tint(accent)
+
+                        HStack {
+                            Text(formatSec(state.audio.track.position))
+                            Spacer()
+                            Text(formatSec(state.audio.track.duration))
+                        }
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                    }
+                } else {
+                    Spacer(minLength: 0)
+                }
 
                 HStack(spacing: 22) {
                     Spacer()
                     Button { state.audio.previousTrack() } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 16))
+                        Image(systemName: "backward.fill").font(.system(size: 15))
                     }
                     .buttonStyle(.plain)
 
                     Button { state.audio.togglePlayPause() } label: {
                         Image(systemName: state.audio.track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 32))
+                            .font(.system(size: 30))
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
 
                     Button { state.audio.nextTrack() } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 16))
+                        Image(systemName: "forward.fill").font(.system(size: 15))
                     }
                     .buttonStyle(.plain)
                     Spacer()
                 }
                 .foregroundStyle(.white)
             }
-            .padding(14)
+            .padding(13)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
 
-            // System Output Volume Card
-            VStack(alignment: .leading, spacing: 10) {
+            // Right: Output Switcher + Volume + Mute/Mic
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label("Output", systemImage: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.8))
                     Spacer()
                     Text(state.audio.isMuted ? "Muted" : "\(Int(state.audio.systemVolume))%")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(state.audio.isMuted ? .red : accent)
                 }
 
-                Spacer(minLength: 0)
+                // Output Device Switcher
+                Menu {
+                    ForEach(state.audio.outputDevices) { dev in
+                        Button {
+                            state.audio.selectOutputDevice(dev)
+                        } label: {
+                            HStack {
+                                Text(dev.name)
+                                if dev.isDefault { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "airpodspro")
+                            .font(.system(size: 10))
+                            .foregroundStyle(accent)
+                        Text(state.audio.outputDevices.first(where: \.isDefault)?.name ?? "Default Output")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .menuStyle(.borderlessButton)
 
                 Slider(
                     value: Binding(
@@ -533,98 +663,111 @@ struct AudioTabView: View {
                 )
                 .tint(accent)
 
-                HStack(spacing: 8) {
-                    Button {
-                        state.audio.toggleMute()
-                    } label: {
-                        Label(
-                            state.audio.isMuted ? "Unmute" : "Mute",
-                            systemImage: state.audio.isMuted ? "speaker.wave.1.fill" : "speaker.slash.fill"
-                        )
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(
-                            state.audio.isMuted ? Color.red.opacity(0.24) : Color.white.opacity(0.10),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(state.audio.isMuted ? .red : .white)
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    Button { state.audio.toggleMute() } label: {
+                        Label(state.audio.isMuted ? "Unmute" : "Mute", systemImage: state.audio.isMuted ? "speaker.wave.1.fill" : "speaker.slash.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5.5)
+                            .background(state.audio.isMuted ? Color.red.opacity(0.24) : Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(state.audio.isMuted ? .red : .white)
                     }
                     .buttonStyle(.plain)
+
+                    Button { state.audio.toggleMicMute() } label: {
+                        Image(systemName: state.audio.isMicMuted ? "mic.slash.fill" : "mic.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 30, height: 24)
+                            .background(state.audio.isMicMuted ? Color.red.opacity(0.24) : Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(state.audio.isMicMuted ? .red : .white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .help(state.audio.isMicMuted ? "Unmute Microphone" : "Mute Microphone")
                 }
             }
-            .padding(14)
-            .frame(width: 190)
+            .padding(13)
+            .frame(width: 204)
             .frame(maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
         }
+    }
+
+    private func formatSec(_ sec: Double) -> String {
+        let total = max(0, Int(sec))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
-// MARK: - 2. Clipboard History Tab
+// MARK: - 2. Rich Clipboard Tiled History (Quick Copy + Drag Out + Images)
 struct ClipboardTabView: View {
     let state: BuddyState
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
     private var accent: Color { state.prefs.accent.color }
+    private let columns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.45))
-                    TextField("Search clipboard history...", text: $query)
+                    TextField("Search text, links, or images...", text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                         .focused($searchFocused)
                         .onChange(of: searchFocused) { _, focused in
                             state.isTypingFieldActive = focused
                         }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
+                .padding(.vertical, 5)
                 .background(Color.white.opacity(0.08), in: Capsule())
 
-                Text("\(state.clipboard.entries.count) saved")
-                    .font(.system(size: 10.5))
+                Text("\(state.clipboard.entries.count) items")
+                    .font(.system(size: 10))
                     .foregroundStyle(.white.opacity(0.45))
 
-                Button("Clear") {
-                    state.clipboard.clearUnpinned()
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.65))
+                Button("Clear") { state.clipboard.clearUnpinned() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.65))
             }
 
             let items = state.clipboard.filtered(by: query)
             if items.isEmpty {
-                VStack(spacing: 4) {
+                VStack(spacing: 5) {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 20))
                         .foregroundStyle(.white.opacity(0.4))
-                    Text(query.isEmpty ? "Copy anything to see it here" : "No matching snippets")
-                        .font(.system(size: 12))
+                    Text(query.isEmpty ? "Copy text or take a screenshot to see tiles here" : "No matching clipboard tiles")
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.55))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 5) {
+                    LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(items) { entry in
-                            ClipboardRow(
+                            ClipboardTileCard(
                                 entry: entry,
                                 isJustCopied: state.clipboard.lastCopiedID == entry.id,
                                 accent: accent,
+                                provider: { state.clipboard.itemProvider(for: entry) },
                                 onCopy: { state.clipboard.copy(entry) },
                                 onPin: { state.clipboard.togglePin(entry) },
                                 onDelete: { state.clipboard.remove(entry) }
                             )
                         }
                     }
+                    .padding(.vertical, 1)
                 }
             }
         }
@@ -632,10 +775,11 @@ struct ClipboardTabView: View {
     }
 }
 
-private struct ClipboardRow: View {
+private struct ClipboardTileCard: View {
     let entry: ClipboardEntry
     let isJustCopied: Bool
     let accent: Color
+    let provider: () -> NSItemProvider
     let onCopy: () -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
@@ -643,64 +787,115 @@ private struct ClipboardRow: View {
     @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: entry.isURL ? "link" : "text.alignleft")
-                .font(.system(size: 10.5))
-                .foregroundStyle(entry.isPinned ? .orange : accent.opacity(0.85))
-                .frame(width: 16)
+        VStack(alignment: .leading, spacing: 5) {
+            // Top bar: type badge + quick actions
+            HStack(spacing: 5) {
+                HStack(spacing: 3) {
+                    Image(systemName: iconName)
+                        .font(.system(size: 9))
+                    Text(entry.badgeTitle)
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                }
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 2)
+                .background((entry.isPinned ? Color.orange : accent).opacity(0.22), in: Capsule())
+                .foregroundStyle(entry.isPinned ? .orange : accent)
 
-            Text(entry.preview)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer()
 
-            if isJustCopied {
-                Label("Copied", systemImage: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.green)
-            } else if hovered {
-                HStack(spacing: 6) {
+                if hovered {
                     Button(action: onPin) {
                         Image(systemName: entry.isPinned ? "pin.slash.fill" : "pin")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 9.5))
                             .foregroundStyle(entry.isPinned ? .orange : .white.opacity(0.65))
                     }
                     .buttonStyle(.plain)
 
                     Button(action: onDelete) {
                         Image(systemName: "trash")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.55))
                     }
                     .buttonStyle(.plain)
                 }
-            } else {
-                Text("\(entry.text.count)c")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.35))
+
+                Button(action: onCopy) {
+                    HStack(spacing: 3) {
+                        Image(systemName: isJustCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(isJustCopied ? "Copied" : "Copy")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        isJustCopied ? Color.green.opacity(0.30) : Color.white.opacity(0.12),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(isJustCopied ? .green : .white)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Content preview (Image thumbnail or multi-line text)
+            switch entry.payload {
+            case .image(let pngData, _, _):
+                if let img = NSImage(data: pngData) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+            case .text:
+                Text(entry.preview)
+                    .font(.system(size: 11, design: entry.isCodeLike ? .monospaced : .default))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6.5)
+        .padding(8)
+        .frame(height: 92)
         .background(
-            RoundedRectangle(cornerRadius: 9)
-                .fill(isJustCopied ? Color.green.opacity(0.16) : Color.white.opacity(hovered ? 0.12 : 0.06))
+            RoundedRectangle(cornerRadius: 11)
+                .fill(isJustCopied ? Color.green.opacity(0.14) : Color.white.opacity(hovered ? 0.11 : 0.065))
         )
-        .contentShape(Rectangle())
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .stroke(
+                    isJustCopied ? Color.green.opacity(0.55) : Color.white.opacity(hovered ? 0.16 : 0.06),
+                    lineWidth: 0.75
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 11))
         .onHover { hovered = $0 }
         .onTapGesture { onCopy() }
+        .onDrag { provider() }
+    }
+
+    private var iconName: String {
+        switch entry.payload {
+        case .image: return "photo.fill"
+        case .text:
+            if entry.isURL { return "link" }
+            if entry.isCodeLike { return "chevron.left.forwardslash.chevron.right" }
+            return "text.alignleft"
+        }
     }
 }
 
-// MARK: - 3. Files Tab (Left: Customizable Drop Folders · Right: Quick File Cache)
+// MARK: - 3. Files Tab (Left: Drop Folders + Vision Smart Actions · Right: Quick File Cache)
 struct FilesTabView: View {
     let state: BuddyState
     @State private var cacheTargeted = false
+    @State private var showSmartActions = false
+    @State private var actionFeedback: String?
 
     private var accent: Color { state.prefs.accent.color }
     private var leftColumnWidth: CGFloat {
-        state.prefs.widthPreset == .compact ? 196 : 230
+        state.prefs.widthPreset == .compact ? 202 : 238
     }
 
     private let folderColumns = [
@@ -710,57 +905,88 @@ struct FilesTabView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            // LEFT SIDE: Customizable Folder Drop Targets
+            // LEFT SIDE: Toggleable Drop Folders & Smart Vision Actions
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Label("Drop To", systemImage: "folder.badge.plus")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                HStack(spacing: 4) {
+                    Button("Folders") { showSmartActions = false }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(!showSmartActions ? accent.opacity(0.28) : Color.white.opacity(0.06), in: Capsule())
+                        .foregroundStyle(!showSmartActions ? .white : .white.opacity(0.6))
+
+                    Button("Actions") { showSmartActions = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(showSmartActions ? accent.opacity(0.28) : Color.white.opacity(0.06), in: Capsule())
+                        .foregroundStyle(showSmartActions ? .white : .white.opacity(0.6))
 
                     Spacer()
 
-                    Button {
-                        state.dropFolders.addCustomFolder()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .bold))
-                            .frame(width: 20, height: 18)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Add custom folder")
+                    if !showSmartActions {
+                        Button { state.dropFolders.addCustomFolder() } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                                .frame(width: 20, height: 18)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Add custom folder")
 
-                    Button {
-                        state.dropFolders.resetDefaults()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .frame(width: 20, height: 18)
-                            .background(Color.white.opacity(0.08), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.6))
+                        Button { state.dropFolders.resetDefaults() } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .frame(width: 20, height: 18)
+                                .background(Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(.white.opacity(0.6))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Reset default folders")
                     }
-                    .buttonStyle(.plain)
-                    .help("Reset default folders")
                 }
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(columns: folderColumns, spacing: 6) {
-                        ForEach(state.dropFolders.folders) { folder in
-                            FolderDropSpot(
-                                folder: folder,
-                                accent: accent,
-                                onOpen: { state.dropFolders.open(folder) },
-                                onRemove: { state.dropFolders.remove(folder) },
-                                onDropURLs: { urls in
-                                    state.dropFolders.handleDrop(urls: urls, into: folder, cache: state.fileCache)
+                if showSmartActions {
+                    VStack(spacing: 6) {
+                        ForEach(SmartFileActionKind.allCases) { action in
+                            SmartActionDropRow(action: action, accent: accent) { urls in
+                                SmartFileProcessor.run(
+                                    action,
+                                    on: urls,
+                                    cache: state.fileCache,
+                                    clipboard: state.clipboard
+                                ) { msg in
+                                    actionFeedback = msg
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                        if actionFeedback == msg { actionFeedback = nil }
+                                    }
                                 }
-                            )
+                            }
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: folderColumns, spacing: 6) {
+                            ForEach(state.dropFolders.folders) { folder in
+                                FolderDropSpot(
+                                    folder: folder,
+                                    accent: accent,
+                                    onOpen: { state.dropFolders.open(folder) },
+                                    onRemove: { state.dropFolders.remove(folder) },
+                                    onDropURLs: { urls in
+                                        state.dropFolders.handleDrop(urls: urls, into: folder, cache: state.fileCache)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
 
-                if let msg = state.dropFolders.lastActionMessage {
+                if let msg = actionFeedback ?? state.dropFolders.lastActionMessage {
                     Text(msg)
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.green)
@@ -788,9 +1014,7 @@ struct FilesTabView: View {
                     Spacer()
 
                     if !state.fileCache.items.isEmpty {
-                        Button {
-                            state.fileCache.shareViaAirDrop(state.fileCache.items)
-                        } label: {
+                        Button { state.fileCache.shareViaAirDrop(state.fileCache.items) } label: {
                             Image(systemName: "airplayaudio")
                                 .font(.system(size: 10, weight: .semibold))
                                 .frame(width: 22, height: 18)
@@ -800,12 +1024,10 @@ struct FilesTabView: View {
                         .buttonStyle(.plain)
                         .help("AirDrop all cached files")
 
-                        Button("Clear") {
-                            state.fileCache.clear()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.6))
+                        Button("Clear") { state.fileCache.clear() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.6))
                     }
                 }
 
@@ -817,7 +1039,7 @@ struct FilesTabView: View {
                         Text("Drop files to cache")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.85))
-                        Text("Quick memory shelf · drag out anywhere or onto a folder")
+                        Text("Drag out anywhere, into Folders, or onto Vision Actions")
                             .font(.system(size: 10))
                             .foregroundStyle(.white.opacity(0.45))
                             .multilineTextAlignment(.center)
@@ -871,6 +1093,54 @@ struct FilesTabView: View {
     }
 }
 
+private struct SmartActionDropRow: View {
+    let action: SmartFileActionKind
+    let accent: Color
+    let onDropURLs: @MainActor ([URL]) -> Void
+
+    @State private var isTargeted = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: action.icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isTargeted ? .white : accent)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(action.rawValue)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                Text(subtitle)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(isTargeted ? accent.opacity(0.32) : Color.white.opacity(0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(isTargeted ? accent : Color.white.opacity(0.08), lineWidth: isTargeted ? 1.5 : 0.6)
+        )
+        .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+            extractFileURLs(from: providers, onReady: onDropURLs)
+        }
+    }
+
+    private var subtitle: String {
+        switch action {
+        case .ocr: return "Drop image → copy text"
+        case .removeBG: return "Drop image → transparent PNG"
+        case .toPNG: return "Drop image → PNG in Cache"
+        }
+    }
+}
+
 private struct FolderDropSpot: View {
     let folder: DropFolder
     let accent: Color
@@ -881,9 +1151,7 @@ private struct FolderDropSpot: View {
     @State private var isTargeted = false
     @State private var isHovered = false
 
-    private var tint: Color {
-        folder.isTrash ? Color.red : accent
-    }
+    private var tint: Color { folder.isTrash ? Color.red : accent }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -900,18 +1168,11 @@ private struct FolderDropSpot: View {
             .frame(height: 56)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(
-                        isTargeted
-                            ? tint.opacity(0.35)
-                            : Color.white.opacity(isHovered ? 0.12 : 0.07)
-                    )
+                    .fill(isTargeted ? tint.opacity(0.35) : Color.white.opacity(isHovered ? 0.12 : 0.07))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(
-                        isTargeted ? tint : Color.white.opacity(0.08),
-                        lineWidth: isTargeted ? 1.5 : 0.6
-                    )
+                    .stroke(isTargeted ? tint : Color.white.opacity(0.08), lineWidth: isTargeted ? 1.5 : 0.6)
             )
 
             if isHovered {
@@ -1015,16 +1276,14 @@ private func extractFileURLs(from providers: [NSItemProvider], onReady: @escapin
                 resolved = URL(string: str)
             }
             if let url = resolved {
-                Task { @MainActor in
-                    onReady([url])
-                }
+                Task { @MainActor in onReady([url]) }
             }
         }
     }
     return true
 }
 
-// MARK: - 4. AI Chat Tab
+// MARK: - 4. AI Chat Tab (Live Token Streaming + Vision/File Context)
 struct AIChatTabView: View {
     let state: BuddyState
     @FocusState private var inputFocused: Bool
@@ -1032,31 +1291,23 @@ struct AIChatTabView: View {
     private var accent: Color { state.prefs.accent.color }
 
     var body: some View {
-        VStack(spacing: 8) {
-            // Top bar: Agent Persona + Model badge + Clear
+        VStack(spacing: 7) {
             HStack(spacing: 6) {
                 ForEach(AgentPersona.allCases) { persona in
-                    Button(persona.rawValue) {
-                        state.aiChat.persona = persona
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        state.aiChat.persona == persona ? accent.opacity(0.28) : Color.white.opacity(0.07),
-                        in: Capsule()
-                    )
-                    .foregroundStyle(state.aiChat.persona == persona ? .white : .white.opacity(0.6))
+                    Button(persona.rawValue) { state.aiChat.persona = persona }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(state.aiChat.persona == persona ? accent.opacity(0.28) : Color.white.opacity(0.07), in: Capsule())
+                        .foregroundStyle(state.aiChat.persona == persona ? .white : .white.opacity(0.6))
                 }
 
                 Spacer()
 
-                Button {
-                    state.selectedTab = .settings
-                } label: {
+                Button { state.selectedTab = .settings } label: {
                     Text("\(state.prefs.aiProvider.rawValue) · \(state.prefs.aiModel)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 9.5, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.5))
                         .lineLimit(1)
                 }
@@ -1070,20 +1321,19 @@ struct AIChatTabView: View {
                 }
             }
 
-            // Message Feed
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     if state.aiChat.messages.isEmpty {
                         VStack(spacing: 4) {
-                            Text("Quick Chat with \(state.aiChat.persona.rawValue)")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.8))
-                            Text("Uses \(state.prefs.aiProvider.rawValue) (\(state.prefs.aiModel)) — edit in Customize")
-                                .font(.system(size: 10.5))
+                            Text("Quick Streaming Chat · \(state.aiChat.persona.rawValue)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                            Text("Tap the paperclip to attach a cached file or screenshot (Vision supported)")
+                                .font(.system(size: 10))
                                 .foregroundStyle(.white.opacity(0.45))
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 26)
+                        .padding(.vertical, 24)
                     } else {
                         LazyVStack(alignment: .leading, spacing: 6) {
                             ForEach(state.aiChat.messages) { msg in
@@ -1091,15 +1341,18 @@ struct AIChatTabView: View {
                                     if msg.role == .user { Spacer(minLength: 40) }
 
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(msg.text)
+                                        if let attName = msg.attachmentName {
+                                            Label(attName, systemImage: "paperclip")
+                                                .font(.system(size: 9.5, weight: .medium))
+                                                .foregroundStyle(.white.opacity(0.75))
+                                        }
+                                        Text(msg.text.isEmpty ? "…" : msg.text)
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(msg.role == .error ? .red : .white.opacity(0.92))
                                             .textSelection(.enabled)
 
-                                        if msg.role == .assistant {
-                                            Button {
-                                                state.aiChat.copy(msg)
-                                            } label: {
+                                        if msg.role == .assistant && !msg.text.isEmpty {
+                                            Button { state.aiChat.copy(msg) } label: {
                                                 Label("Copy", systemImage: "doc.on.doc")
                                                     .font(.system(size: 9.5))
                                                     .foregroundStyle(.white.opacity(0.45))
@@ -1125,29 +1378,43 @@ struct AIChatTabView: View {
                         }
                     }
                 }
-                .onChange(of: state.aiChat.messages.count) { _, _ in
+                .onChange(of: state.aiChat.messages.last?.text) { _, _ in
                     if let last = state.aiChat.messages.last {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
             }
 
-            // Input Row
+            if let att = state.aiChat.pendingAttachment {
+                HStack(spacing: 6) {
+                    Label(att.name, systemImage: att.imagePNG != nil ? "photo.fill" : "doc.text.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Button { state.aiChat.pendingAttachment = nil } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(accent.opacity(0.14), in: Capsule())
+            }
+
             HStack(spacing: 6) {
                 Button {
-                    if let latest = state.clipboard.entries.first?.text {
-                        let prefix = state.aiChat.draft.isEmpty ? "" : "\n"
-                        state.aiChat.draft += "\(prefix)\(latest.prefix(400))"
-                    }
+                    state.aiChat.attachFromCacheOrClipboard(cache: state.fileCache, clipboard: state.clipboard)
                 } label: {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.7))
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(state.aiChat.pendingAttachment != nil ? accent : .white.opacity(0.75))
                         .frame(width: 26, height: 26)
                         .background(Color.white.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Attach latest clipboard item")
+                .help("Attach latest cached file or clipboard image/text")
 
                 TextField("Ask your AI agent...", text: Binding(
                     get: { state.aiChat.draft },
@@ -1162,17 +1429,11 @@ struct AIChatTabView: View {
                 .onChange(of: inputFocused) { _, focused in
                     state.isTypingFieldActive = focused
                 }
-                .onSubmit {
-                    state.aiChat.send(using: state.prefs)
-                }
+                .onSubmit { state.aiChat.send(using: state.prefs) }
 
-                Button {
-                    state.aiChat.send(using: state.prefs)
-                } label: {
+                Button { state.aiChat.send(using: state.prefs) } label: {
                     if state.aiChat.isSending {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 28, height: 26)
+                        ProgressView().controlSize(.small).frame(width: 28, height: 26)
                     } else {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 22))
@@ -1196,7 +1457,6 @@ struct ToolsTabView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Quick Scratchpad
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Label("Scratchpad", systemImage: "note.text")
@@ -1212,12 +1472,10 @@ struct ToolsTabView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(accent)
 
-                    Button("Clear") {
-                        state.prefs.scratchpadText = ""
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.5))
+                    Button("Clear") { state.prefs.scratchpadText = "" }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.5))
                 }
 
                 TextEditor(text: Binding(
@@ -1235,13 +1493,10 @@ struct ToolsTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
-            // Right Column: Mirror or Timer
             if state.showMirror {
                 ZStack(alignment: .topTrailing) {
                     CameraMirrorView()
-                    Button {
-                        withAnimation { state.showMirror = false }
-                    } label: {
+                    Button { withAnimation { state.showMirror = false } } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 15))
                             .foregroundStyle(.white.opacity(0.9))
@@ -1259,9 +1514,7 @@ struct ToolsTabView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.75))
                         Spacer()
-                        Button {
-                            withAnimation { state.showMirror = true }
-                        } label: {
+                        Button { withAnimation { state.showMirror = true } } label: {
                             Label("Mirror", systemImage: "camera.viewfinder")
                                 .font(.system(size: 10, weight: .semibold))
                                 .padding(.horizontal, 7)
@@ -1290,9 +1543,7 @@ struct ToolsTabView: View {
                     }
 
                     HStack(spacing: 6) {
-                        Button {
-                            state.timer.toggle()
-                        } label: {
+                        Button { state.timer.toggle() } label: {
                             Label(
                                 state.timer.isRunning ? "Pause" : "Start",
                                 systemImage: state.timer.isRunning ? "pause.fill" : "play.fill"
@@ -1324,7 +1575,7 @@ struct ToolsTabView: View {
     }
 }
 
-// MARK: - 6. Customize Tab
+// MARK: - 6. Customize Tab (Appearance, Home 4-Tile Editor, HUDs/Monitors, AI Setup, Updates)
 struct CustomizeTabView: View {
     let state: BuddyState
     @FocusState private var fieldFocused: Bool
@@ -1332,218 +1583,208 @@ struct CustomizeTabView: View {
     private var accent: Color { state.prefs.accent.color }
 
     var body: some View {
-        HStack(spacing: 12) {
-            // Left: Appearance & Modules
-            VStack(alignment: .leading, spacing: 9) {
-                Text("Appearance & Modules")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-
-                // Accent Swatches
-                HStack(spacing: 8) {
-                    Text("Accent")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.6))
-                    Spacer()
-                    ForEach(BuddyAccent.allCases) { item in
-                        Circle()
-                            .fill(item.color)
-                            .frame(width: 16, height: 16)
-                            .overlay(
-                                Circle()
-                                    .stroke(.white, lineWidth: state.prefs.accent == item ? 2 : 0)
-                            )
-                            .onTapGesture { state.prefs.accent = item }
-                    }
-                }
-
-                // Size Preset
-                HStack(spacing: 6) {
-                    Text("Size")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.6))
-                    Spacer()
-                    ForEach(BuddyWidthPreset.allCases) { preset in
-                        Button(preset.rawValue) {
-                            state.prefs.widthPreset = preset
+        HStack(spacing: 10) {
+            // Left: Scrollable Appearance, Home Tiles, Behavior & Updates
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 8) {
+                    // Accent + Size
+                    HStack(spacing: 6) {
+                        ForEach(BuddyAccent.allCases) { item in
+                            Circle()
+                                .fill(item.color)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(.white, lineWidth: state.prefs.accent == item ? 1.8 : 0))
+                                .onTapGesture { state.prefs.accent = item }
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            state.prefs.widthPreset == preset ? accent.opacity(0.28) : Color.white.opacity(0.08),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(state.prefs.widthPreset == preset ? .white : .white.opacity(0.65))
+                        Spacer()
+                        ForEach(BuddyWidthPreset.allCases) { preset in
+                            Button(preset.rawValue.prefix(3)) { state.prefs.widthPreset = preset }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(state.prefs.widthPreset == preset ? accent.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(state.prefs.widthPreset == preset ? .white : .white.opacity(0.65))
+                        }
                     }
-                }
 
-                // Visible Tabs
-                HStack(spacing: 4) {
-                    ForEach(BuddyTab.mainTabs) { tab in
-                        let on = state.prefs.enabledTabs.contains(tab)
-                        Button {
-                            state.prefs.toggleTab(tab)
-                        } label: {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 10.5, weight: .semibold))
+                    // Visible Tabs
+                    HStack(spacing: 4) {
+                        ForEach(BuddyTab.mainTabs) { tab in
+                            let on = state.prefs.enabledTabs.contains(tab)
+                            Button { state.prefs.toggleTab(tab) } label: {
+                                Image(systemName: tab.icon)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4.5)
+                                    .background(on ? accent.opacity(0.26) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                                    .foregroundStyle(on ? .white : .white.opacity(0.35))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Toggle \(tab.rawValue)")
+                        }
+                    }
+
+                    // 4 Home Tile Customizer
+                    Text("Home Quick Tiles")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.65))
+
+                    HStack(spacing: 4) {
+                        ForEach(0..<4, id: \.self) { slot in
+                            let current = slot < state.prefs.homeActions.count ? state.prefs.homeActions[slot] : HomeActionKind.defaultFour[slot]
+                            Menu {
+                                ForEach(HomeActionKind.allCases) { choice in
+                                    Button(choice.rawValue) {
+                                        state.prefs.setHomeAction(choice, at: slot)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: current.icon).font(.system(size: 9))
+                                    Text(current.rawValue).font(.system(size: 9, weight: .medium)).lineLimit(1)
+                                }
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .background(on ? accent.opacity(0.26) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                                .foregroundStyle(on ? .white : .white.opacity(0.35))
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 4)
+                                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+                                .foregroundStyle(.white.opacity(0.9))
+                            }
+                            .menuStyle(.borderlessButton)
                         }
-                        .buttonStyle(.plain)
-                        .help("Toggle \(tab.rawValue) tab")
                     }
-                }
 
-                HStack(spacing: 12) {
-                    Toggle("Hover", isOn: Binding(
-                        get: { state.prefs.hoverToOpen },
-                        set: { state.prefs.hoverToOpen = $0 }
-                    ))
+                    // Behavior Toggles
+                    HStack(spacing: 10) {
+                        Toggle("Hover", isOn: Binding(get: { state.prefs.hoverToOpen }, set: { state.prefs.hoverToOpen = $0 }))
+                        Toggle("Wings", isOn: Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
+                        Toggle("HUDs", isOn: Binding(
+                            get: { state.prefs.enableHUDs },
+                            set: { state.prefs.enableHUDs = $0; state.hud.enabled = $0 }
+                        ))
+                        Toggle("Stats", isOn: Binding(get: { state.prefs.showTelemetry }, set: { state.prefs.showTelemetry = $0 }))
+                    }
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
+                    .font(.system(size: 10))
 
-                    Toggle("Wings", isOn: Binding(
-                        get: { state.prefs.showWings },
-                        set: { state.prefs.showWings = $0 }
-                    ))
+                    HStack(spacing: 10) {
+                        Toggle("Follow Screen", isOn: Binding(get: { state.prefs.followActiveScreen }, set: { state.prefs.followActiveScreen = $0 }))
+                        Toggle("Hide Fullscreen", isOn: Binding(get: { state.prefs.hideInFullscreen }, set: { state.prefs.hideInFullscreen = $0 }))
+                        Toggle("Login", isOn: Binding(get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
+                    }
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
+                    .font(.system(size: 10))
 
-                    Toggle("Login", isOn: Binding(
-                        get: { state.launchAtLogin },
-                        set: { state.setLaunchAtLogin($0) }
-                    ))
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
-                }
-
-                // Updates row
-                HStack(spacing: 6) {
-                    Text("v\(state.updater.currentVersion)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
-
-                    Spacer()
-
-                    switch state.updater.status {
-                    case .checking:
-                        Text("Checking...")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.6))
-                    case .upToDate:
-                        Text("Up to date")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.green)
-                    case .available(let release):
-                        Button("Install v\(release.version)") {
-                            state.updater.installAvailableUpdate()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.26), in: Capsule())
-                        .foregroundStyle(.green)
-                    case .downloading:
-                        Text("Downloading...")
-                            .font(.system(size: 10))
-                            .foregroundStyle(accent)
-                    case .installing:
-                        Text("Installing...")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.green)
-                    case .failed:
-                        Button("Retry Update") {
-                            state.updater.checkForUpdates()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    case .idle:
-                        Button("Check Updates") {
-                            state.updater.checkForUpdates()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                        .foregroundStyle(.white.opacity(0.85))
+                    // Updates Row
+                    HStack(spacing: 6) {
+                        Text("v\(state.updater.currentVersion)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.45))
+                        Spacer()
+                        updateButton
                     }
                 }
             }
-            .padding(11)
+            .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
-            // Right: AI Agent Settings
+            // Right: AI Agent Setup & Hotkeys
             VStack(alignment: .leading, spacing: 7) {
-                Text("AI Agent Setup")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                HStack {
+                    Text("AI Agent Setup")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                    Spacer()
+                    Text("⌥Space · ⌥⇧V")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
 
                 HStack(spacing: 4) {
                     ForEach(AIProviderKind.allCases) { kind in
-                        Button(kind.rawValue) {
-                            state.prefs.switchProvider(kind)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            state.prefs.aiProvider == kind ? accent.opacity(0.28) : Color.white.opacity(0.08),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(state.prefs.aiProvider == kind ? .white : .white.opacity(0.65))
+                        Button(kind.rawValue) { state.prefs.switchProvider(kind) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(state.prefs.aiProvider == kind ? accent.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
+                            .foregroundStyle(state.prefs.aiProvider == kind ? .white : .white.opacity(0.65))
                     }
                 }
 
-                TextField("Endpoint URL", text: Binding(
-                    get: { state.prefs.aiEndpoint },
-                    set: { state.prefs.aiEndpoint = $0 }
-                ))
-                .textFieldStyle(.plain)
-                .font(.system(size: 11, design: .monospaced))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                .focused($fieldFocused)
+                TextField("Endpoint URL", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .focused($fieldFocused)
 
                 HStack(spacing: 6) {
-                    TextField("Model", text: Binding(
-                        get: { state.prefs.aiModel },
-                        set: { state.prefs.aiModel = $0 }
-                    ))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11, design: .monospaced))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                    .focused($fieldFocused)
+                    TextField("Model", text: Binding(get: { state.prefs.aiModel }, set: { state.prefs.aiModel = $0 }))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                        .focused($fieldFocused)
 
-                    SecureField("API Key (optional for local)", text: Binding(
-                        get: { state.prefs.aiApiKey },
-                        set: { state.prefs.aiApiKey = $0 }
-                    ))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                    .focused($fieldFocused)
+                    SecureField("API Key", text: Binding(get: { state.prefs.aiApiKey }, set: { state.prefs.aiApiKey = $0 }))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                        .focused($fieldFocused)
                 }
+
+                Spacer(minLength: 0)
+
+                Text("Streaming & Vision enabled for OpenAI/Ollama, Claude & Gemini.")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.45))
             }
-            .onChange(of: fieldFocused) { _, focused in
-                state.isTypingFieldActive = focused
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: fieldFocused) { _, focused in state.isTypingFieldActive = focused }
+            .padding(10)
+            .frame(width: 245)
+            .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    @ViewBuilder
+    private var updateButton: some View {
+        switch state.updater.status {
+        case .checking:
+            Text("Checking...").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.6))
+        case .upToDate:
+            Text("Up to date").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.green)
+        case .available(let release):
+            Button("Install v\(release.version)") { state.updater.installAvailableUpdate() }
+                .buttonStyle(.plain)
+                .font(.system(size: 9.5, weight: .semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.green.opacity(0.26), in: Capsule())
+                .foregroundStyle(.green)
+        case .downloading:
+            Text("Downloading...").font(.system(size: 9.5)).foregroundStyle(accent)
+        case .installing:
+            Text("Installing...").font(.system(size: 9.5)).foregroundStyle(.green)
+        case .failed:
+            Button("Retry Update") { state.updater.checkForUpdates() }
+                .buttonStyle(.plain)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.orange)
+        case .idle:
+            Button("Check Updates") { state.updater.checkForUpdates() }
+                .buttonStyle(.plain)
+                .font(.system(size: 9.5, weight: .semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .foregroundStyle(.white.opacity(0.85))
         }
     }
 }

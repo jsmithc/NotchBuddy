@@ -15,6 +15,9 @@ final class BuddyState {
     var selectedTab: BuddyTab = .home
     var showMirror: Bool = false
     var launchAtLogin: Bool = false
+    var isCaffeineActive: Bool = false
+    var isDesktopHidden: Bool = false
+    var isHiddenForFullscreen: Bool = false
 
     var batteryPercent: Int = 100
     var isPluggedIn: Bool = false
@@ -28,6 +31,10 @@ final class BuddyState {
     let aiChat = AIChatController()
     let timer = TimerController()
     let updater = UpdateManager()
+    let hud = SystemHUDMonitor()
+    let telemetry = SystemTelemetryMonitor()
+
+    private var caffeineProcess: Process?
 
     var currentExpandedHeight: CGFloat {
         if selectedTab == .home && !showMirror {
@@ -56,6 +63,7 @@ final class BuddyState {
     init() {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
+        self.hud.enabled = prefs.enableHUDs
         updateSystemPill()
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
@@ -71,7 +79,59 @@ final class BuddyState {
         clipboard.stop()
         timer.pause()
         updater.stop()
+        hud.stop()
+        telemetry.stop()
+        stopCaffeine()
         fileCache.clear()
+    }
+
+    func toggleCaffeine() {
+        if isCaffeineActive {
+            stopCaffeine()
+        } else {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+            proc.arguments = ["-di"]
+            do {
+                try proc.run()
+                caffeineProcess = proc
+                isCaffeineActive = true
+            } catch {
+                isCaffeineActive = false
+            }
+        }
+    }
+
+    private func stopCaffeine() {
+        if let proc = caffeineProcess, proc.isRunning {
+            proc.terminate()
+        }
+        caffeineProcess = nil
+        isCaffeineActive = false
+    }
+
+    func toggleDarkMode() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var err: NSDictionary?
+            NSAppleScript(source: "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")?.executeAndReturnError(&err)
+        }
+    }
+
+    func toggleHideDesktop() {
+        isDesktopHidden.toggle()
+        let showDesktop = isDesktopHidden ? "false" : "true"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let defaults = Process()
+            defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            defaults.arguments = ["write", "com.apple.finder", "CreateDesktop", "-bool", showDesktop]
+            try? defaults.run()
+            defaults.waitUntilExit()
+
+            let kill = Process()
+            kill.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            kill.arguments = ["Finder"]
+            try? kill.run()
+        }
     }
 
     func expand(tab: BuddyTab? = nil) {

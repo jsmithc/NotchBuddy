@@ -3,22 +3,39 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-1.0.8}"
+APP_VERSION="${VERSION:-1.1.0}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
+RESOURCES_DIR="${CONTENTS}/Resources"
+ICON_PATH="${PROJECT_DIR}/Resources/AppIcon.icns"
 
 cd "${PROJECT_DIR}"
 
-echo "Building ${APP_NAME} (release)..."
-swift build -c release
-
-BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+if [[ ! -f "${ICON_PATH}" ]]; then
+  echo "Generating AppIcon.icns..."
+  swift "${PROJECT_DIR}/scripts/generate_icon.swift" "${ICON_PATH}"
+fi
 
 rm -rf "${APP_BUNDLE}"
-mkdir -p "${MACOS_DIR}"
-cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+
+if [[ "${UNIVERSAL:-0}" == "1" ]]; then
+  echo "Building ${APP_NAME} (universal: arm64 + x86_64)..."
+  swift build -c release --arch arm64
+  swift build -c release --arch x86_64
+  ARM_BIN="$(swift build -c release --arch arm64 --show-bin-path)/${APP_NAME}"
+  X64_BIN="$(swift build -c release --arch x86_64 --show-bin-path)/${APP_NAME}"
+  lipo -create -output "${MACOS_DIR}/${APP_NAME}" "${ARM_BIN}" "${X64_BIN}"
+else
+  echo "Building ${APP_NAME} (release)..."
+  swift build -c release
+  BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+  cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
+fi
+
 chmod +x "${MACOS_DIR}/${APP_NAME}"
+cp "${ICON_PATH}" "${RESOURCES_DIR}/AppIcon.icns"
 
 cat > "${CONTENTS}/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,6 +46,8 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>NotchBuddy</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>local.notchbuddy.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -52,11 +71,21 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <key>NSCameraUsageDescription</key>
     <string>NotchBuddy uses the camera only when you open the Quick Mirror tool.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>NotchBuddy controls playback for Music/Spotify and system output volume.</string>
+    <string>NotchBuddy controls playback for Music/Spotify, browser media, dark mode, and system audio.</string>
 </dict>
 </plist>
 PLIST
 
 codesign --force --deep --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
-
 echo "Built ${APP_BUNDLE}"
+
+if [[ "${BUILD_DMG:-0}" == "1" ]]; then
+  DMG_PATH="${PROJECT_DIR}/${APP_NAME}-macOS.dmg"
+  DMG_STAGE="$(mktemp -d)"
+  trap 'rm -rf "${DMG_STAGE}"' EXIT
+  cp -R "${APP_BUNDLE}" "${DMG_STAGE}/"
+  ln -s /Applications "${DMG_STAGE}/Applications"
+  rm -f "${DMG_PATH}"
+  hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_PATH}" >/dev/null
+  echo "Built ${DMG_PATH}"
+fi
