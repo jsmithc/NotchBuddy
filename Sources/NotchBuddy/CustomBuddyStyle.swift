@@ -40,6 +40,18 @@ enum CustomMotionStyle: String, CaseIterable, Codable, Sendable {
     case float, bounce, wiggle, pulse, orbit
 }
 
+enum CustomAnimSpeed: String, CaseIterable, Codable, Sendable {
+    case calm, lively, energetic
+
+    var multiplier: Double {
+        switch self {
+        case .calm: return 0.72
+        case .lively: return 1.05
+        case .energetic: return 1.45
+        }
+    }
+}
+
 enum CustomAuraStyle: String, CaseIterable, Codable, Sendable {
     case glow, sparkles, fireflies, embers, rings, hearts
 }
@@ -54,6 +66,7 @@ struct CustomBuddyStyle: Identifiable, Codable, Equatable, Sendable {
     var sideFeature: CustomSideFeature
     var eyeStyle: CustomEyeStyle
     var motion: CustomMotionStyle
+    var animSpeed: CustomAnimSpeed
     var aura: CustomAuraStyle
 
     init(
@@ -66,6 +79,7 @@ struct CustomBuddyStyle: Identifiable, Codable, Equatable, Sendable {
         sideFeature: CustomSideFeature,
         eyeStyle: CustomEyeStyle,
         motion: CustomMotionStyle,
+        animSpeed: CustomAnimSpeed = .lively,
         aura: CustomAuraStyle
     ) {
         self.id = id
@@ -77,7 +91,23 @@ struct CustomBuddyStyle: Identifiable, Codable, Equatable, Sendable {
         self.sideFeature = sideFeature
         self.eyeStyle = eyeStyle
         self.motion = motion
+        self.animSpeed = animSpeed
         self.aura = aura
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        bodyShape = try c.decode(CustomBodyShape.self, forKey: .bodyShape)
+        primaryHex = try c.decode(String.self, forKey: .primaryHex)
+        accentHex = try c.decode(String.self, forKey: .accentHex)
+        topFeature = try c.decode(CustomTopFeature.self, forKey: .topFeature)
+        sideFeature = try c.decode(CustomSideFeature.self, forKey: .sideFeature)
+        eyeStyle = try c.decode(CustomEyeStyle.self, forKey: .eyeStyle)
+        motion = try c.decode(CustomMotionStyle.self, forKey: .motion)
+        animSpeed = try c.decodeIfPresent(CustomAnimSpeed.self, forKey: .animSpeed) ?? .lively
+        aura = try c.decode(CustomAuraStyle.self, forKey: .aura)
     }
 
     var primaryColor: Color { Color(hexString: primaryHex) ?? Color.purple }
@@ -105,6 +135,7 @@ struct CustomBuddyStyle: Identifiable, Codable, Equatable, Sendable {
         let side = parseSideFeature(arguments["side_feature"] ?? arguments["sides"] ?? "")
         let eyes = parseEyeStyle(arguments["eye_style"] ?? arguments["eyes"] ?? "")
         let motion = parseMotion(arguments["motion"] ?? "")
+        let speed = parseAnimSpeed(arguments["anim_speed"] ?? arguments["speed"] ?? "", motion: motion)
         let aura = parseAura(arguments["aura"] ?? "")
 
         let primary = arguments["primary_hex"] ?? "#8B5CF6"
@@ -119,8 +150,17 @@ struct CustomBuddyStyle: Identifiable, Codable, Equatable, Sendable {
             sideFeature: side,
             eyeStyle: eyes,
             motion: motion,
+            animSpeed: speed,
             aura: aura
         )
+    }
+
+    private static func parseAnimSpeed(_ raw: String, motion: CustomMotionStyle) -> CustomAnimSpeed {
+        let s = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if let exact = CustomAnimSpeed(rawValue: s) { return exact }
+        if s.contains("slow") || s.contains("chill") || s.contains("calm") || s.contains("sleep") { return .calm }
+        if s.contains("fast") || s.contains("hyper") || s.contains("energ") || s.contains("quick") { return .energetic }
+        return (motion == .bounce || motion == .wiggle) ? .lively : .calm
     }
 
     private static func parseBodyShape(_ raw: String) -> CustomBodyShape {

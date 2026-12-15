@@ -173,7 +173,7 @@ final class AIChatController {
                         await MainActor.run {
                             styleCallback?(style)
                         }
-                        return "Saved and equipped custom animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), aura=\(style.aura.rawValue))."
+                        return "Saved and equipped custom animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue))."
                     },
                     onToolStatus: { status in
                         await MainActor.run { self.activeToolStatus = status }

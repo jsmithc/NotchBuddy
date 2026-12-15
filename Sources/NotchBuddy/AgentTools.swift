@@ -82,7 +82,7 @@ enum PromptBuilder {
             MANDATORY RULES:
             1. NEVER guess or hallucinate facts, winners, dates, software versions, prices, specs, people, or news.
             2. Follow this exact 4-step reasoning loop (keep internal thoughts brief, 2–4 short lines):
-               - STEP 1 (DECIDE): Does the question need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style` immediately with exact enum values and bright `#RRGGBB` hex colors. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
+               - STEP 1 (DECIDE): Does the question need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style` immediately with exact enum values, matching `motion` + `anim_speed` (`calm`/`lively`/`energetic`) for fluid animation, and bright `#RRGGBB` hex colors. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
                - STEP 2 (ACT): Invoke the tool right away with a clean, specific query/expression. Do not write a guessed answer before calling the tool.
                - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output. If snippets are unclear, run one refined `web_search` or `fetch_url`.
                - STEP 4 (ANSWER): Write a direct, concise answer citing the source domain/title when using web search. If the search found no proof, explicitly say you could not verify it.\(xmlFallbackNote)
@@ -96,7 +96,7 @@ enum PromptBuilder {
             \(personaDirective)
             Today: \(currentDateString).
             \(searchBias)
-            Tools: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action`, and `design_buddy_style` (call whenever asked to design/change your animated pet look using exact enums and vivid `#RRGGBB` colors).
+            Tools: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action`, and `design_buddy_style` (call whenever asked to design/change your animated pet look using exact enums, a fitting fluid `motion` + `anim_speed`, and vivid `#RRGGBB` colors).
             Keep reasoning brief. Verify claims strictly against tool results, cite sources concisely, and never fabricate facts.\(xmlFallbackNote)
             """
 
@@ -177,7 +177,7 @@ enum AgentTools {
                 "type": "function",
                 "function": [
                     "name": "design_buddy_style",
-                    "description": "Design, save, and immediately equip a custom animated pet appearance for yourself based on the user's requested theme or vibe.",
+                    "description": "Design, animate, save, and immediately equip a fluid custom animated pet appearance for yourself based on the user's requested theme or vibe.",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -185,13 +185,14 @@ enum AgentTools {
                             "body_shape": ["type": "string", "enum": ["round", "squircle", "oval", "diamond", "cloud", "hex"], "description": "Body silhouette: round, squircle, oval, diamond, cloud, or hex"],
                             "primary_hex": ["type": "string", "description": "Main vivid body color as #RRGGBB (must be bright enough to pop on pure black)"],
                             "accent_hex": ["type": "string", "description": "Contrasting bright highlight/glow/eye color as #RRGGBB"],
-                            "top_feature": ["type": "string", "enum": ["none", "cat_ears", "bunny_ears", "fox_ears", "horns", "antenna", "sprout", "bear_ears", "flame"], "description": "Top/ears: none, cat_ears, bunny_ears, fox_ears, horns, antenna, sprout, bear_ears, flame"],
-                            "side_feature": ["type": "string", "enum": ["none", "angel_wings", "bat_wings", "fins", "blush", "headphones", "paws"], "description": "Sides: none, angel_wings, bat_wings, fins, blush, headphones, paws"],
-                            "eye_style": ["type": "string", "enum": ["kawaii", "visor", "sleepy", "starry", "cat", "neon_dots"], "description": "Eyes: kawaii, visor, sleepy, starry, cat, neon_dots"],
-                            "motion": ["type": "string", "enum": ["float", "bounce", "wiggle", "pulse", "orbit"], "description": "Animation: float, bounce, wiggle, pulse, orbit"],
-                            "aura": ["type": "string", "enum": ["glow", "sparkles", "fireflies", "embers", "rings", "hearts"], "description": "Ambient effect: glow, sparkles, fireflies, embers, rings, hearts"]
+                            "top_feature": ["type": "string", "enum": ["none", "cat_ears", "bunny_ears", "fox_ears", "horns", "antenna", "sprout", "bear_ears", "flame"], "description": "Animated top/ears: none, cat_ears, bunny_ears, fox_ears, horns, antenna, sprout, bear_ears, flame"],
+                            "side_feature": ["type": "string", "enum": ["none", "angel_wings", "bat_wings", "fins", "blush", "headphones", "paws"], "description": "Animated sides: none, angel_wings, bat_wings, fins, blush, headphones, paws"],
+                            "eye_style": ["type": "string", "enum": ["kawaii", "visor", "sleepy", "starry", "cat", "neon_dots"], "description": "Animated blinking eyes: kawaii, visor, sleepy, starry, cat, neon_dots"],
+                            "motion": ["type": "string", "enum": ["float", "bounce", "wiggle", "pulse", "orbit"], "description": "Signature animation physics: float, bounce, wiggle, pulse, orbit"],
+                            "anim_speed": ["type": "string", "enum": ["calm", "lively", "energetic"], "description": "Animation tempo matching the character's vibe: calm, lively, energetic"],
+                            "aura": ["type": "string", "enum": ["glow", "sparkles", "fireflies", "embers", "rings", "hearts"], "description": "Animated particle aura: glow, sparkles, fireflies, embers, rings, hearts"]
                         ],
-                        "required": ["name", "body_shape", "primary_hex", "accent_hex", "top_feature", "side_feature", "eye_style", "motion", "aura"]
+                        "required": ["name", "body_shape", "primary_hex", "accent_hex", "top_feature", "side_feature", "eye_style", "motion", "anim_speed", "aura"]
                     ]
                 ]
             ]
@@ -391,7 +392,7 @@ enum AgentTools {
             if let onDesignStyle {
                 result = await onDesignStyle(style)
             } else {
-                result = "Designed and equipped animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), aura=\(style.aura.rawValue))."
+                result = "Designed and equipped animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue))."
             }
             return (result, ToolEvent(toolName: "design_buddy_style", summary: "Styled: \(style.name)", succeeded: true))
 
