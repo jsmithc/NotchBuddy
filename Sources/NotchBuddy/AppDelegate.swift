@@ -39,10 +39,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.onLayoutChange = { [weak self] in
             self?.syncPanelInteraction()
         }
+        state.hud.onHUDShown = { [weak self] in
+            self?.panel.orderFrontRegardless()
+        }
         state.onRequestKeyFocus = { [weak self] in
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)
             self.panel.makeKeyAndOrderFront(nil)
+        }
+
+        // If HUDs are enabled and Accessibility isn't granted yet, prompt once on launch so user can hide macOS's native HUD
+        if state.prefs.enableHUDs && !state.hud.hasAccessibilityPermission {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                let key = "AXTrustedCheckOptionPrompt" as CFString
+                _ = AXIsProcessTrustedWithOptions([key: kCFBooleanTrue!] as CFDictionary)
+            }
         }
     }
 

@@ -1,5 +1,45 @@
 import AppKit
 import Foundation
+import SwiftUI
+
+// Visual + runtime self-test for the drop-down Volume & Brightness HUDs
+if let idx = CommandLine.arguments.firstIndex(of: "--test-hud"),
+   idx + 1 < CommandLine.arguments.count {
+    let outDir = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+    try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+
+    let state = BuddyState()
+    let geom = NotchGeometry.current()
+    print("NotchGeometry: width=\(geom.notchWidth), height=\(geom.notchHeight), physical=\(geom.hasPhysicalNotch)")
+    print("AXIsProcessTrusted: \(state.hud.hasAccessibilityPermission), tapActive: \(state.hud.isInterceptingNativeHUD)")
+    print("CoreAudio volume: \(CoreAudioHelper.outputVolume() ?? -1), muted: \(CoreAudioHelper.isOutputMuted())")
+    print("Brightness: \(BrightnessController.currentBrightness() ?? -1)")
+
+    let cases: [(String, SystemHUDKind)] = [
+        ("hud_volume.png", .volume(level: 0.62, muted: false)),
+        ("hud_brightness.png", .brightness(level: 0.75))
+    ]
+    for (filename, kind) in cases {
+        state.hud.activeHUD = kind
+        let view = NotchBuddyView(state: state, geometry: geom)
+            .background(Color(red: 0.18, green: 0.24, blue: 0.34)) // wallpaper backdrop for visual verification
+        let hosting = NSHostingView(rootView: view)
+        let size = NSSize(width: 340, height: 100)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+        if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: outDir.appendingPathComponent(filename))
+                print("Rendered \(filename) (\(png.count) bytes)")
+            }
+        }
+    }
+    state.stop()
+    exit(0)
+}
 
 private actor TestSink {
     var finalText = ""

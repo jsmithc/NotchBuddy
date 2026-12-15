@@ -65,6 +65,9 @@ final class BuddyState {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
         self.hud.enabled = prefs.enableHUDs
+        self.hud.onVolumeChanged = { [weak self] in
+            self?.audio.refreshSystemAudio()
+        }
         self.aiChat.onStartTimerMinutes = { [weak self] mins in
             self?.timer.setPreset(minutes: mins)
             self?.timer.start()

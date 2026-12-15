@@ -105,6 +105,8 @@ final class SystemHUDMonitor {
     var activeHUD: SystemHUDKind?
     var isInterceptingNativeHUD: Bool = false
     var hasAccessibilityPermission: Bool = false
+    var onHUDShown: (() -> Void)?
+    var onVolumeChanged: (() -> Void)?
 
     private var timer: Timer?
     private var axCheckTimer: Timer?
@@ -276,6 +278,7 @@ final class SystemHUDMonitor {
             CoreAudioHelper.setOutputVolume(next * 100.0)
             lastVolume = next
             lastMuted = muted
+            onVolumeChanged?()
             show(.volume(level: next, muted: muted))
 
         case .mute:
@@ -284,6 +287,7 @@ final class SystemHUDMonitor {
             let current = (CoreAudioHelper.outputVolume() ?? ((lastVolume ?? 0.5) * 100.0)) / 100.0
             lastVolume = current
             lastMuted = nextMuted
+            onVolumeChanged?()
             show(.volume(level: current, muted: nextMuted))
 
         case .brightnessUp, .brightnessDown:
@@ -320,6 +324,7 @@ final class SystemHUDMonitor {
 
     func show(_ kind: SystemHUDKind) {
         activeHUD = kind
+        onHUDShown?()
         dismissWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor in
