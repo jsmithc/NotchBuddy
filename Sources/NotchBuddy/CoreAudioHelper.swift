@@ -1,3 +1,4 @@
+import AudioToolbox
 import CoreAudio
 import Foundation
 
@@ -48,6 +49,22 @@ enum CoreAudioHelper {
 
     static func outputVolume() -> Double? {
         guard let deviceID = defaultOutputDeviceID() else { return nil }
+
+        // Primary: VirtualMainVolume (works cleanly across MacBook Speakers, AirPods, USB DACs)
+        var virtualAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &virtualAddr) {
+            var vol: Float32 = 0
+            var size = UInt32(MemoryLayout<Float32>.size)
+            if AudioObjectGetPropertyData(deviceID, &virtualAddr, 0, nil, &size, &vol) == noErr {
+                return Double(min(max(vol, 0), 1)) * 100.0
+            }
+        }
+
+        // Fallback: per-channel VolumeScalar
         for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyVolumeScalar,
@@ -58,7 +75,7 @@ enum CoreAudioHelper {
                 var vol: Float32 = 0
                 var size = UInt32(MemoryLayout<Float32>.size)
                 if AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &vol) == noErr {
-                    return Double(vol) * 100.0
+                    return Double(min(max(vol, 0), 1)) * 100.0
                 }
             }
         }
@@ -69,6 +86,20 @@ enum CoreAudioHelper {
         guard let deviceID = defaultOutputDeviceID() else { return }
         var scalar = Float32(min(max(percent / 100.0, 0.0), 1.0))
         let size = UInt32(MemoryLayout<Float32>.size)
+
+        var virtualAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var isSettable = DarwinBoolean(false)
+        if AudioObjectHasProperty(deviceID, &virtualAddr),
+           AudioObjectIsPropertySettable(deviceID, &virtualAddr, &isSettable) == noErr,
+           isSettable.boolValue,
+           AudioObjectSetPropertyData(deviceID, &virtualAddr, 0, nil, size, &scalar) == noErr {
+            return
+        }
+
         var setAny = false
         for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
             var address = AudioObjectPropertyAddress(
@@ -76,10 +107,10 @@ enum CoreAudioHelper {
                 mScope: kAudioDevicePropertyScopeOutput,
                 mElement: element
             )
-            var isSettable = DarwinBoolean(false)
+            var settable = DarwinBoolean(false)
             if AudioObjectHasProperty(deviceID, &address),
-               AudioObjectIsPropertySettable(deviceID, &address, &isSettable) == noErr,
-               isSettable.boolValue {
+               AudioObjectIsPropertySettable(deviceID, &address, &settable) == noErr,
+               settable.boolValue {
                 if AudioObjectSetPropertyData(deviceID, &address, 0, nil, size, &scalar) == noErr {
                     setAny = true
                 }

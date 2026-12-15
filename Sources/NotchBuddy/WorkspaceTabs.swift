@@ -2211,6 +2211,31 @@ struct CustomizeTabView: View {
                     .toggleStyle(.checkbox)
                     .font(.system(size: 10))
 
+                    // Native macOS HUD Suppression Status
+                    if state.prefs.enableHUDs {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(state.hud.isInterceptingNativeHUD ? Color.green : Color.orange)
+                                .frame(width: 6, height: 6)
+                            Text(state.hud.isInterceptingNativeHUD ? "macOS HUD replaced cleanly" : "Grant Accessibility to hide macOS HUD")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(1)
+                            Spacer()
+                            if !state.hud.isInterceptingNativeHUD {
+                                Button("Enable") {
+                                    state.hud.requestAccessibilityForHUDSuppression()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color.orange.opacity(0.24), in: Capsule())
+                                .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+
                     // Updates Row
                     HStack(spacing: 6) {
                         Text("v\(state.updater.currentVersion)")

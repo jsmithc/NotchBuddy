@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import Darwin
 import Foundation
@@ -40,56 +41,259 @@ enum SystemHUDKind: Equatable {
     }
 }
 
-enum BrightnessReader {
+@MainActor
+enum BrightnessController {
     private typealias GetBrightnessFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+    private typealias SetBrightnessFn = @convention(c) (CGDirectDisplayID, Float) -> Int32
 
-    private static let fn: GetBrightnessFn? = {
-        guard let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
-              let sym = dlsym(handle, "DisplayServicesGetBrightness") else {
-            return nil
-        }
+    private static let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
+
+    private static let getFn: GetBrightnessFn? = {
+        guard let handle, let sym = dlsym(handle, "DisplayServicesGetBrightness") else { return nil }
         return unsafeBitCast(sym, to: GetBrightnessFn.self)
     }()
 
+    private static let setFn: SetBrightnessFn? = {
+        guard let handle, let sym = dlsym(handle, "DisplayServicesSetBrightness") else { return nil }
+        return unsafeBitCast(sym, to: SetBrightnessFn.self)
+    }()
+
+    static func targetDisplayID() -> CGDirectDisplayID {
+        var displayCount: UInt32 = 0
+        var activeDisplays = [CGDirectDisplayID](repeating: 0, count: 8)
+        if CGGetActiveDisplayList(8, &activeDisplays, &displayCount) == .success {
+            for i in 0..<Int(displayCount) {
+                if CGDisplayIsBuiltin(activeDisplays[i]) != 0 {
+                    return activeDisplays[i]
+                }
+            }
+        }
+        return CGMainDisplayID()
+    }
+
     static func currentBrightness() -> Double? {
-        guard let fn else { return nil }
+        guard let getFn else { return nil }
         var val: Float = 0
-        let status = fn(CGMainDisplayID(), &val)
+        let status = getFn(targetDisplayID(), &val)
         guard status == 0 else { return nil }
         return Double(min(max(val, 0), 1))
     }
+
+    @discardableResult
+    static func setBrightness(_ level: Double) -> Double? {
+        guard let setFn else { return nil }
+        let clamped = Float(min(max(level, 0.0), 1.0))
+        let status = setFn(targetDisplayID(), clamped)
+        guard status == 0 else { return nil }
+        return Double(clamped)
+    }
+}
+
+/// Intercepts macOS volume & brightness hardware keys via CGEventTap (when Accessibility is granted)
+/// so the redundant native macOS HUD never appears while NotchBuddy's slim drop-down HUD is active.
+private enum MediaKeyCode: Int {
+    case soundUp = 0       // NX_KEYTYPE_SOUND_UP
+    case soundDown = 1     // NX_KEYTYPE_SOUND_DOWN
+    case brightnessUp = 2  // NX_KEYTYPE_BRIGHTNESS_UP
+    case brightnessDown = 3 // NX_KEYTYPE_BRIGHTNESS_DOWN
+    case mute = 7          // NX_KEYTYPE_MUTE
 }
 
 @MainActor
 @Observable
 final class SystemHUDMonitor {
     var activeHUD: SystemHUDKind?
+    var isInterceptingNativeHUD: Bool = false
+    var hasAccessibilityPermission: Bool = false
 
     private var timer: Timer?
+    private var axCheckTimer: Timer?
     private var dismissWork: DispatchWorkItem?
     private var lastVolume: Double?
     private var lastMuted: Bool?
     private var lastBrightness: Double?
 
-    var enabled: Bool = true
+    private var eventTap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+
+    private static weak var shared: SystemHUDMonitor?
+
+    var enabled: Bool = true {
+        didSet {
+            if enabled {
+                tryStartMediaKeyTap()
+            } else {
+                stopMediaKeyTap()
+                activeHUD = nil
+            }
+        }
+    }
 
     init() {
+        Self.shared = self
+        hasAccessibilityPermission = AXIsProcessTrusted()
         lastVolume = CoreAudioHelper.outputVolume().map { $0 / 100.0 }
         lastMuted = CoreAudioHelper.isOutputMuted()
-        lastBrightness = BrightnessReader.currentBrightness()
+        lastBrightness = BrightnessController.currentBrightness()
 
+        tryStartMediaKeyTap()
+
+        // Fallback poll (also catches Touch Bar / Control Center / AirPods stem volume changes)
         timer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
-        if let timer {
-            RunLoop.main.add(timer, forMode: .common)
+        if let timer { RunLoop.main.add(timer, forMode: .common) }
+
+        // Automatically attach event tap as soon as user grants Accessibility permission
+        axCheckTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let trusted = AXIsProcessTrusted()
+                if self.hasAccessibilityPermission != trusted {
+                    self.hasAccessibilityPermission = trusted
+                }
+                if self.enabled && trusted && self.eventTap == nil {
+                    self.tryStartMediaKeyTap()
+                }
+            }
         }
+        if let axCheckTimer { RunLoop.main.add(axCheckTimer, forMode: .common) }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        axCheckTimer?.invalidate()
+        axCheckTimer = nil
         dismissWork?.cancel()
+        stopMediaKeyTap()
+    }
+
+    func requestAccessibilityForHUDSuppression() {
+        // Prompt macOS Accessibility permission dialog + open Privacy pane
+        let key = "AXTrustedCheckOptionPrompt" as CFString
+        let opts = [key: kCFBooleanTrue!] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func tryStartMediaKeyTap() {
+        guard enabled, eventTap == nil else { return }
+        hasAccessibilityPermission = AXIsProcessTrusted()
+        guard hasAccessibilityPermission else {
+            isInterceptingNativeHUD = false
+            return
+        }
+
+        // NX_SYSDEFINED = 14
+        let mask: CGEventMask = (1 << 14)
+        let callback: CGEventTapCallBack = { _, type, cgEvent, _ in
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                Task { @MainActor in
+                    if let tap = SystemHUDMonitor.shared?.eventTap {
+                        CGEvent.tapEnable(tap: tap, enable: true)
+                    }
+                }
+                return Unmanaged.passUnretained(cgEvent)
+            }
+
+            guard let nsEvent = NSEvent(cgEvent: cgEvent),
+                  nsEvent.type == .systemDefined,
+                  nsEvent.subtype.rawValue == 8 else {
+                return Unmanaged.passUnretained(cgEvent)
+            }
+
+            let data1 = nsEvent.data1
+            let keyCode = Int((data1 & 0xFFFF_0000) >> 16)
+            let keyFlags = data1 & 0x0000_FFFF
+            let keyState = (keyFlags & 0xFF00) >> 8
+            let isKeyDown = (keyState == 0x0A)
+            let isKeyUp = (keyState == 0x0B)
+            let fineStep = nsEvent.modifierFlags.contains(.option) && nsEvent.modifierFlags.contains(.shift)
+
+            guard let mediaKey = MediaKeyCode(rawValue: keyCode) else {
+                return Unmanaged.passUnretained(cgEvent)
+            }
+
+            // Swallow BOTH key-down and key-up so macOS never pops its redundant OSD!
+            if isKeyDown {
+                Task { @MainActor in
+                    SystemHUDMonitor.shared?.handleInterceptedKey(mediaKey, fineStep: fineStep)
+                }
+                return nil
+            } else if isKeyUp {
+                return nil
+            }
+            return Unmanaged.passUnretained(cgEvent)
+        }
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: nil
+        ) else {
+            isInterceptingNativeHUD = false
+            return
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+        self.eventTap = tap
+        self.runLoopSource = source
+        self.isInterceptingNativeHUD = true
+    }
+
+    private func stopMediaKeyTap() {
+        if let tap = eventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        eventTap = nil
+        runLoopSource = nil
+        isInterceptingNativeHUD = false
+    }
+
+    private func handleInterceptedKey(_ key: MediaKeyCode, fineStep: Bool) {
+        let step: Double = fineStep ? (1.0 / 64.0) : (1.0 / 16.0)
+
+        switch key {
+        case .soundUp, .soundDown:
+            let current = (CoreAudioHelper.outputVolume() ?? ((lastVolume ?? 0.5) * 100.0)) / 100.0
+            let delta = (key == .soundUp) ? step : -step
+            let next = min(max(current + delta, 0.0), 1.0)
+            let muted = next <= 0.001
+            CoreAudioHelper.setOutputMuted(muted)
+            CoreAudioHelper.setOutputVolume(next * 100.0)
+            lastVolume = next
+            lastMuted = muted
+            show(.volume(level: next, muted: muted))
+
+        case .mute:
+            let nextMuted = !CoreAudioHelper.isOutputMuted()
+            CoreAudioHelper.setOutputMuted(nextMuted)
+            let current = (CoreAudioHelper.outputVolume() ?? ((lastVolume ?? 0.5) * 100.0)) / 100.0
+            lastVolume = current
+            lastMuted = nextMuted
+            show(.volume(level: current, muted: nextMuted))
+
+        case .brightnessUp, .brightnessDown:
+            let current = BrightnessController.currentBrightness() ?? (lastBrightness ?? 0.5)
+            let delta = (key == .brightnessUp) ? step : -step
+            let target = min(max(current + delta, 0.0), 1.0)
+            let actual = BrightnessController.setBrightness(target) ?? target
+            lastBrightness = actual
+            show(.brightness(level: actual))
+        }
     }
 
     private func poll() {
@@ -99,15 +303,15 @@ final class SystemHUDMonitor {
             let vol = min(max(volRaw / 100.0, 0), 1)
             let muted = CoreAudioHelper.isOutputMuted()
             if let prevV = lastVolume, let prevM = lastMuted,
-               (abs(vol - prevV) > 0.015 || muted != prevM) {
+               (abs(vol - prevV) > 0.012 || muted != prevM) {
                 show(.volume(level: vol, muted: muted))
             }
             lastVolume = vol
             lastMuted = muted
         }
 
-        if let bright = BrightnessReader.currentBrightness() {
-            if let prevB = lastBrightness, abs(bright - prevB) > 0.015 {
+        if let bright = BrightnessController.currentBrightness() {
+            if let prevB = lastBrightness, abs(bright - prevB) > 0.012 {
                 show(.brightness(level: bright))
             }
             lastBrightness = bright
@@ -123,7 +327,7 @@ final class SystemHUDMonitor {
             }
         }
         dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.85, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.65, execute: work)
     }
 }
 

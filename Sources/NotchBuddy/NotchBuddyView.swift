@@ -54,8 +54,11 @@ struct NotchBuddyView: View {
         state.prefs.enableHUDs && state.hud.activeHUD != nil
     }
 
+    private var showDropDownHUD: Bool {
+        hasHUD && !state.isExpanded
+    }
+
     private var hasWingActivity: Bool {
-        if hasHUD { return true }
         guard state.prefs.showWings else { return false }
         return state.audio.track.isPlaying
             || state.timer.isRunning
@@ -66,7 +69,9 @@ struct NotchBuddyView: View {
 
     private var collapsedWidth: CGFloat {
         let base = geometry.notchWidth + 24
-        if hasHUD { return base + 174 }
+        if showDropDownHUD {
+            return max(geometry.notchWidth + 56, 258)
+        }
         return hasWingActivity ? base + 124 : base
     }
 
@@ -75,7 +80,9 @@ struct NotchBuddyView: View {
     }
 
     private var currentHeight: CGFloat {
-        state.isExpanded ? state.currentExpandedHeight : geometry.notchHeight
+        if state.isExpanded { return state.currentExpandedHeight }
+        if showDropDownHUD { return geometry.notchHeight + 36 }
+        return geometry.notchHeight
     }
 
     var body: some View {
@@ -86,33 +93,33 @@ struct NotchBuddyView: View {
                 .frame(width: currentWidth, height: currentHeight)
                 .background(
                     NotchShape(
-                        topEarRadius: state.isExpanded ? 15 : 9,
-                        bottomCornerRadius: state.isExpanded ? 26 : 11
+                        topEarRadius: state.isExpanded ? 15 : (showDropDownHUD ? 12 : 9),
+                        bottomCornerRadius: state.isExpanded ? 26 : (showDropDownHUD ? 16 : 11)
                     )
                     .fill(Color.black)
                     .shadow(
-                        color: .black.opacity(state.isExpanded ? 0.55 : 0.0),
-                        radius: state.isExpanded ? 20 : 0,
+                        color: .black.opacity(state.isExpanded ? 0.55 : (showDropDownHUD ? 0.42 : 0.0)),
+                        radius: state.isExpanded ? 20 : (showDropDownHUD ? 12 : 0),
                         x: 0,
-                        y: state.isExpanded ? 10 : 0
+                        y: state.isExpanded ? 10 : (showDropDownHUD ? 5 : 0)
                     )
                 )
                 .overlay(
                     NotchShape(
-                        topEarRadius: state.isExpanded ? 15 : 9,
-                        bottomCornerRadius: state.isExpanded ? 26 : 11
+                        topEarRadius: state.isExpanded ? 15 : (showDropDownHUD ? 12 : 9),
+                        bottomCornerRadius: state.isExpanded ? 26 : (showDropDownHUD ? 16 : 11)
                     )
                     .stroke(
                         state.isDragTargeted
                             ? accent
-                            : Color.white.opacity(state.isExpanded ? 0.13 : 0.0),
+                            : Color.white.opacity(state.isExpanded ? 0.13 : (showDropDownHUD ? 0.12 : 0.0)),
                         lineWidth: state.isDragTargeted ? 1.8 : 0.75
                     )
                 )
                 .clipShape(
                     NotchShape(
-                        topEarRadius: state.isExpanded ? 15 : 9,
-                        bottomCornerRadius: state.isExpanded ? 26 : 11
+                        topEarRadius: state.isExpanded ? 15 : (showDropDownHUD ? 12 : 9),
+                        bottomCornerRadius: state.isExpanded ? 26 : (showDropDownHUD ? 16 : 11)
                     )
                 )
                 .contentShape(Rectangle())
@@ -131,7 +138,7 @@ struct NotchBuddyView: View {
                 .animation(.spring(response: 0.34, dampingFraction: 0.85), value: state.isExpanded)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
-                .animation(.spring(response: 0.26, dampingFraction: 0.84), value: hasHUD)
+                .animation(.spring(response: 0.28, dampingFraction: 0.82), value: showDropDownHUD)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: hasWingActivity)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: state.prefs.widthPreset)
                 .animation(.easeInOut(duration: 0.2), value: state.isHiddenForFullscreen)
@@ -143,11 +150,19 @@ struct NotchBuddyView: View {
     @ViewBuilder
     private var notchBody: some View {
         ZStack(alignment: .top) {
+            // 1. Collapsed wings (when neither expanded nor showing drop-down HUD)
             collapsedWings
-                .opacity(state.isExpanded ? 0 : 1)
-                .scaleEffect(state.isExpanded ? 0.92 : 1.0, anchor: .top)
-                .allowsHitTesting(!state.isExpanded)
+                .opacity((state.isExpanded || showDropDownHUD) ? 0 : 1)
+                .scaleEffect((state.isExpanded || showDropDownHUD) ? 0.92 : 1.0, anchor: .top)
+                .allowsHitTesting(false)
 
+            // 2. Slim Drop-Down Volume / Brightness HUD directly below the physical notch
+            if let hud = state.hud.activeHUD, showDropDownHUD {
+                dropDownHUDView(hud)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            // 3. Full Expanded NotchBuddy Workspace
             expandedWorkspace
                 .opacity(state.isExpanded ? 1 : 0)
                 .scaleEffect(state.isExpanded ? 1.0 : 0.90, anchor: .top)
@@ -156,37 +171,56 @@ struct NotchBuddyView: View {
         }
     }
 
-    private var collapsedWings: some View {
-        HStack(spacing: 0) {
-            if let hud = state.hud.activeHUD, state.prefs.enableHUDs {
-                // Live System HUD Left Wing: Icon + Percentage
-                HStack(spacing: 5) {
-                    Image(systemName: hud.icon)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(hudTint(hud))
-                    Text(hud.label)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.92))
-                }
-                .frame(width: 76, alignment: .center)
-                .padding(.leading, 12)
+    private func dropDownHUDView(_ hud: SystemHUDKind) -> some View {
+        let tint = hudTint(hud)
+        return VStack(spacing: 0) {
+            // Seamless black zone matching physical camera notch
+            Color.clear
+                .frame(height: geometry.notchHeight)
 
-                Spacer(minLength: geometry.notchWidth)
+            // Slim animated bar + icon + value directly below the notch
+            HStack(spacing: 10) {
+                Image(systemName: hud.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 18)
+                    .contentTransition(.symbolEffect(.replace))
 
-                // Live System HUD Right Wing: Smooth Progress Bar
                 GeometryReader { geo in
+                    let fillWidth = max(0, geo.size.width * min(max(hud.fraction, 0), 1))
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.18))
                         Capsule()
-                            .fill(hudTint(hud))
-                            .frame(width: max(0, geo.size.width * min(max(hud.fraction, 0), 1)))
-                            .animation(.easeOut(duration: 0.12), value: hud.fraction)
+                            .fill(Color.white.opacity(0.16))
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint, tint.opacity(0.8)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: fillWidth)
+                            .shadow(color: tint.opacity(0.45), radius: 3, x: 0, y: 0)
+                            .animation(.spring(response: 0.16, dampingFraction: 0.85), value: hud.fraction)
                     }
                 }
-                .frame(width: 66, height: 5)
-                .frame(width: 76, alignment: .center)
-                .padding(.trailing, 12)
-            } else if hasWingActivity {
+                .frame(height: 5)
+
+                Text(hud.label)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(width: 34, alignment: .trailing)
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 36)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var collapsedWings: some View {
+        HStack(spacing: 0) {
+            if hasWingActivity {
                 HStack(spacing: 5) {
                     if state.aiChat.isSending {
                         BuddyPetView(

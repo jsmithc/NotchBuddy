@@ -272,6 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         customizeItem.target = self
         menu.addItem(customizeItem)
 
+        let hudPermItem = NSMenuItem(title: "Hide Native macOS HUD (Accessibility)...", action: #selector(grantHUDPermission), keyEquivalent: "")
+        hudPermItem.target = self
+        menu.addItem(hudPermItem)
+
         let updateItem = NSMenuItem(title: "Check for Updates...", action: #selector(checkUpdates), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
@@ -291,6 +295,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openCustomize() {
         state.expand(tab: .settings)
+    }
+
+    @objc private func grantHUDPermission() {
+        state.hud.requestAccessibilityForHUDSuppression()
     }
 
     @objc private func checkUpdates() {
