@@ -626,23 +626,21 @@ struct AudioTabView: View {
                 }
 
                 // Output Device Switcher
+                let activeDeviceName = state.audio.outputDevices.first(where: \.isDefault)?.name ?? "Default Output"
                 Menu {
                     ForEach(state.audio.outputDevices) { dev in
                         Button {
                             state.audio.selectOutputDevice(dev)
                         } label: {
-                            HStack {
-                                Text(dev.name)
-                                if dev.isDefault { Image(systemName: "checkmark") }
-                            }
+                            Label(dev.name, systemImage: audioDeviceIcon(for: dev.name))
                         }
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "airpodspro")
+                        Image(systemName: audioDeviceIcon(for: activeDeviceName))
                             .font(.system(size: 10))
                             .foregroundStyle(accent)
-                        Text(state.audio.outputDevices.first(where: \.isDefault)?.name ?? "Default Output")
+                        Text(activeDeviceName)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.9))
                             .lineLimit(1)
@@ -700,6 +698,25 @@ struct AudioTabView: View {
     private func formatSec(_ sec: Double) -> String {
         let total = max(0, Int(sec))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private func audioDeviceIcon(for name: String) -> String {
+        let lower = name.lowercased()
+        if lower.contains("airpods max") { return "airpodsmax" }
+        if lower.contains("airpods pro") { return "airpodspro" }
+        if lower.contains("airpods") { return "airpods" }
+        if lower.contains("headphone") || lower.contains("beats") || lower.contains("bose") || lower.contains("sony") || lower.contains("earbud") || lower.contains("buds") {
+            return "headphones"
+        }
+        if lower.contains("homepod") { return "homepod.fill" }
+        if lower.contains("macbook") || lower.contains("built-in") || lower.contains("internal") {
+            return "laptopcomputer"
+        }
+        if lower.contains("display") || lower.contains("hdmi") || lower.contains("monitor") || lower.contains("tv") {
+            return "display"
+        }
+        if lower.contains("speaker") { return "hifispeaker.fill" }
+        return "speaker.wave.2.fill"
     }
 }
 
@@ -1306,13 +1323,56 @@ struct AIChatTabView: View {
 
                 Spacer()
 
-                Button { state.selectedTab = .settings } label: {
-                    Text("\(state.prefs.aiProvider.rawValue) · \(state.prefs.aiModel)")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .lineLimit(1)
+                // Live Model / Provider Quick Switcher Menu
+                Menu {
+                    if state.prefs.aiProvider == .webBrowser {
+                        ForEach(WebAgentService.allCases) { svc in
+                            Button {
+                                state.prefs.webAgent = svc
+                                state.prefs.aiModel = svc.rawValue
+                            } label: {
+                                HStack {
+                                    Text(svc.rawValue)
+                                    if state.prefs.webAgent == svc { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    } else if !state.modelScanner.discoveredModels.isEmpty {
+                        ForEach(state.modelScanner.discoveredModels.prefix(20)) { m in
+                            Button {
+                                state.prefs.selectDiscoveredModel(m)
+                            } label: {
+                                HStack {
+                                    Text("\(m.name) (\(m.source))")
+                                    if state.prefs.aiModel == m.name { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Scan Local & Lapis Models") {
+                        state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
+                    }
+                    Button("AI Setup...") {
+                        state.selectedTab = .settings
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("\(state.prefs.aiProvider.rawValue) · \(state.prefs.aiModel)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8))
+                    }
+                    .foregroundStyle(.white.opacity(0.65))
                 }
-                .buttonStyle(.plain)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .onAppear {
+                    if state.modelScanner.lastScanDate == nil {
+                        state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
+                    }
+                }
 
                 if !state.aiChat.messages.isEmpty {
                     Button("Clear") { state.aiChat.clear() }
@@ -1347,7 +1407,20 @@ struct AIChatTabView: View {
                                                 .font(.system(size: 9.5, weight: .medium))
                                                 .foregroundStyle(.white.opacity(0.75))
                                         }
-                                        Text(msg.text.isEmpty ? "…" : msg.text)
+                                        if !msg.toolEvents.isEmpty {
+                                            HStack(spacing: 4) {
+                                                ForEach(msg.toolEvents) { ev in
+                                                    Label(ev.summary, systemImage: ev.toolName == "web_search" ? "globe" : "wrench.and.screwdriver.fill")
+                                                        .font(.system(size: 9, weight: .medium))
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 2)
+                                                        .background(Color.white.opacity(0.10), in: Capsule())
+                                                        .foregroundStyle(ev.succeeded ? accent : .orange)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                        }
+                                        Text(msg.text.isEmpty ? (state.aiChat.activeToolStatus ?? "…") : msg.text)
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(msg.role == .error ? .red : .white.opacity(0.92))
                                             .textSelection(.enabled)
@@ -1690,68 +1763,354 @@ struct CustomizeTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
-            // Right: AI Agent Setup & Hotkeys
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("AI Agent Setup")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                    Spacer()
-                    Text("⌥Space · ⌥⇧V")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
+            // Right: AI Agent Setup (Local Scanner, Lapis Cluster, Browser Connect, Cloud APIs)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Text("AI Agent")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                        Spacer()
+                        Button {
+                            state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: state.modelScanner.isScanning ? "hourglass" : "arrow.clockwise")
+                                    .font(.system(size: 9))
+                                Text(state.modelScanner.isScanning ? "Scanning" : "Scan")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .buttonStyle(.plain)
+                    }
 
-                HStack(spacing: 4) {
-                    ForEach(AIProviderKind.allCases) { kind in
-                        Button(kind.rawValue) { state.prefs.switchProvider(kind) }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(state.prefs.aiProvider == kind ? accent.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
-                            .foregroundStyle(state.prefs.aiProvider == kind ? .white : .white.opacity(0.65))
+                    // Provider Pills
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(AIProviderKind.allCases) { kind in
+                                Button(kind.rawValue) {
+                                    state.prefs.switchProvider(kind)
+                                    if kind == .local || kind == .lapis {
+                                        state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: kind)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 3)
+                                .background(state.prefs.aiProvider == kind ? accent.opacity(0.30) : Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(state.prefs.aiProvider == kind ? .white : .white.opacity(0.65))
+                            }
+                        }
+                    }
+
+                    switch state.prefs.aiProvider {
+                    case .local:
+                        localAgentSection
+                    case .lapis:
+                        lapisAgentSection
+                    case .webBrowser:
+                        browserAgentSection
+                    case .openAICompatible, .anthropic, .gemini:
+                        cloudAPIAgentSection
                     }
                 }
-
-                TextField("Endpoint URL", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                    .focused($fieldFocused)
-
-                HStack(spacing: 6) {
-                    TextField("Model", text: Binding(get: { state.prefs.aiModel }, set: { state.prefs.aiModel = $0 }))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                        .focused($fieldFocused)
-
-                    SecureField("API Key", text: Binding(get: { state.prefs.aiApiKey }, set: { state.prefs.aiApiKey = $0 }))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 10.5))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                        .focused($fieldFocused)
-                }
-
-                Spacer(minLength: 0)
-
-                Text("Streaming & Vision enabled for OpenAI/Ollama, Claude & Gemini.")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .onAppear {
+                state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
             }
             .onChange(of: fieldFocused) { _, focused in state.isTypingFieldActive = focused }
             .padding(10)
-            .frame(width: 245)
+            .frame(width: 268)
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }
+    }
+
+    @ViewBuilder
+    private var localAgentSection: some View {
+        let scanner = state.modelScanner
+        let localModels = scanner.discoveredModels.filter { $0.source != "Lapis" && $0.source != "Custom" }
+
+        HStack(spacing: 5) {
+            Text(scanner.hardwareSummary)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.55))
+            Spacer()
+            if scanner.status.ollamaInstalled && !scanner.status.ollamaRunning {
+                Button("Start Ollama") {
+                    scanner.launchOllamaApp()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 9, weight: .semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.green.opacity(0.24), in: Capsule())
+                .foregroundStyle(.green)
+            }
+        }
+
+        if !scanner.hasAnyLocalRuntime {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("No local LLM runtime found. Install one for your Mac?")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.orange)
+                HStack(spacing: 6) {
+                    Button { scanner.installOllama() } label: {
+                        Label("Install Ollama", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(accent.opacity(0.28), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { scanner.installLlamaCpp() } label: {
+                        Label("Install llama.cpp", systemImage: "terminal.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(7)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        } else if !localModels.isEmpty {
+            Text("Installed Models (\(localModels.count))")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.65))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(localModels) { m in
+                        let selected = (state.prefs.aiModel == m.name)
+                        Button {
+                            state.prefs.selectDiscoveredModel(m)
+                        } label: {
+                            Text(m.name)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(selected ? accent.opacity(0.32) : Color.white.opacity(0.09), in: Capsule())
+                                .foregroundStyle(selected ? .white : .white.opacity(0.82))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        } else {
+            Text("Runtime detected (\(runtimeBadges(scanner.status))) — no models pulled yet.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.6))
+        }
+
+        Text("Recommended for \(scanner.systemRAMGB) GB")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.6))
+
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(scanner.recommendedModels) { rec in
+                    Button {
+                        if scanner.status.ollamaInstalled {
+                            scanner.pullOllamaModel(rec.tag)
+                        } else {
+                            scanner.installOllama()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.down.circle").font(.system(size: 8.5))
+                            Text("\(rec.tag) · \(rec.sizeGB)")
+                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        }
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(rec.note) — pulls via Ollama")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var lapisAgentSection: some View {
+        let lapisModels = state.modelScanner.discoveredModels.filter { $0.source == "Lapis" || $0.source == "Custom" }
+
+        HStack(spacing: 5) {
+            Circle()
+                .fill(state.modelScanner.status.customEndpointReachable ? Color.green : Color.orange)
+                .frame(width: 6, height: 6)
+            Text(
+                state.modelScanner.status.customEndpointReachable
+                    ? "Connected · \(lapisModels.count) models"
+                    : "Enter Lapis gateway URL (:8787)"
+            )
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(state.modelScanner.status.customEndpointReachable ? .green : .white.opacity(0.6))
+            Spacer()
+        }
+
+        TextField("http://<lapis-host>:8787/v1/chat/completions", text: Binding(
+            get: { state.prefs.aiEndpoint },
+            set: { state.prefs.aiEndpoint = $0 }
+        ))
+        .textFieldStyle(.plain)
+        .font(.system(size: 10, design: .monospaced))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+        .focused($fieldFocused)
+        .onSubmit {
+            state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: .lapis)
+        }
+
+        if !lapisModels.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(lapisModels) { m in
+                        let selected = (state.prefs.aiModel == m.name)
+                        Button {
+                            state.prefs.selectDiscoveredModel(m)
+                        } label: {
+                            Text(m.name)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(selected ? accent.opacity(0.32) : Color.white.opacity(0.09), in: Capsule())
+                                .foregroundStyle(selected ? .white : .white.opacity(0.82))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        } else {
+            TextField("Model ID (e.g. gpt-oss-20b)", text: Binding(
+                get: { state.prefs.aiModel },
+                set: { state.prefs.aiModel = $0 }
+            ))
+            .textFieldStyle(.plain)
+            .font(.system(size: 10, design: .monospaced))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+            .focused($fieldFocused)
+        }
+    }
+
+    @ViewBuilder
+    private var browserAgentSection: some View {
+        Text("Use your signed-in browser — no API key needed:")
+            .font(.system(size: 9.5))
+            .foregroundStyle(.white.opacity(0.6))
+
+        HStack(spacing: 6) {
+            ForEach(WebAgentService.allCases) { svc in
+                let selected = (state.prefs.webAgent == svc)
+                Button {
+                    state.prefs.webAgent = svc
+                    state.prefs.aiModel = svc.rawValue
+                    state.prefs.aiEndpoint = svc.signInURL.absoluteString
+                } label: {
+                    Text(svc.rawValue)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(selected ? accent.opacity(0.32) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundStyle(selected ? .white : .white.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        Button {
+            NSWorkspace.shared.open(state.prefs.webAgent.signInURL)
+        } label: {
+            Label("Open \(state.prefs.webAgent.rawValue) in Browser", systemImage: "safari.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5.5)
+                .background(accent.opacity(0.24), in: Capsule())
+                .foregroundStyle(accent)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var cloudAPIAgentSection: some View {
+        HStack(spacing: 6) {
+            if let consoleURL = state.prefs.aiProvider.apiKeyConsoleURL {
+                Button {
+                    NSWorkspace.shared.open(consoleURL)
+                } label: {
+                    Label("Connect in Browser", systemImage: "safari.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.24), in: Capsule())
+                        .foregroundStyle(accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                if let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !pasted.isEmpty {
+                    state.prefs.aiApiKey = pasted
+                }
+            } label: {
+                Label("Paste Key", systemImage: "doc.on.clipboard")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+        }
+
+        TextField("Endpoint URL", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
+            .textFieldStyle(.plain)
+            .font(.system(size: 10, design: .monospaced))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+            .focused($fieldFocused)
+
+        HStack(spacing: 6) {
+            TextField("Model", text: Binding(get: { state.prefs.aiModel }, set: { state.prefs.aiModel = $0 }))
+                .textFieldStyle(.plain)
+                .font(.system(size: 10, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .focused($fieldFocused)
+
+            SecureField("API Key", text: Binding(get: { state.prefs.aiApiKey }, set: { state.prefs.aiApiKey = $0 }))
+                .textFieldStyle(.plain)
+                .font(.system(size: 10))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                .focused($fieldFocused)
+        }
+    }
+
+    private func runtimeBadges(_ st: LocalRuntimeStatus) -> String {
+        var names: [String] = []
+        if st.ollamaInstalled { names.append("Ollama") }
+        if st.llamaCppInstalled { names.append("llama.cpp") }
+        if st.lmStudioInstalled { names.append("LM Studio") }
+        return names.isEmpty ? "None" : names.joined(separator: ", ")
     }
 
     @ViewBuilder

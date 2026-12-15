@@ -12,7 +12,12 @@ A customizable native macOS mod for notched MacBooks that turns the camera notch
   - **Smart Vision Actions:** On-device Apple Vision drop zones for **OCR Text** (copies extracted text to clipboard), **Remove BG** (transparent PNG straight into Cache), and **To PNG**.
   - **File Cache:** In-memory quick shelf (up to 256 MB) to drag files out anywhere, drop onto folders/actions, copy, or AirDrop.
 - **Smarter Audio & Live Wings:** Spotify, Apple Music, and browser media (YouTube / SoundCloud) awareness with real album artwork, scrubbable timeline, instant `CoreAudio` volume/mic mute, **1-click Audio Output Device Switcher** (AirPods ↔ Speakers ↔ External), and optional **RAM / CPU / Power telemetry** wings.
-- **Streaming AI Quick Chat + Vision:** Live token-by-token streaming with selectable personas (`Assistant`, `Coder`, `Concise`) and 1-click **Attach Cached File / Screenshot** (Vision supported) for **OpenAI / Ollama / Local LLMs**, **Anthropic Claude**, and **Google Gemini**.
+- **Streaming AI Quick Chat + Local Auto-Discovery + Tool Calling + Web Search:**
+  - **Tool Calling & Live Web Search (All API Modes):** Every API mode (`Local`, `Lapis`, `OpenAI`, `Claude`, `Gemini`) has live zero-key `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, and safe macOS actions (`mute`, `unmute`, `start_timer:<min>`, `open_url`, `copy_text`).
+  - **Model-Size-Specific Prompting:** Automatically classifies model size (`Small ≤12B`, `Medium 13–39B`, `Large / Frontier`) — giving small local models a compact, battle-tested 4-step Chain-of-Reasoning + strict anti-hallucination prompt (verified live on `ornith-1.5-9b-64k`), while giving large frontier models a sleek autonomous prompt.
+  - **Local LLM Scanner:** Automatically scans for **Ollama**, **llama.cpp**, and **LM Studio**, lists installed local models as 1-click pills, and offers hardware-matched model recommendations & 1-click installation if no local runtime is found.
+  - **Browser Mode (No API Key):** Connect directly to your signed-in **ChatGPT**, **Claude**, or **Gemini** browser session—or use **Connect in Browser** + **Paste Key** for API mode.
+  - **Lapis Cluster Support:** Built-in OpenAI-compatible **Lapis** gateway preset that auto-fetches your cluster's live `/v1/models` catalog with streaming & Vision attachment support.
 - **More Utilities & Deep Customization:** Persistent **Scratchpad**, **Quick Timer**, toggleable **Quick Mirror**, accent themes, size presets (`Compact` / `Standard` / `Wide`), **Multi-Monitor follow**, **Auto-Hide in Fullscreen**, and **Built-in Auto-Updates**.
 
 ## Requirements

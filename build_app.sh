@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-1.1.1}"
+APP_VERSION="${VERSION:-1.2.0}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
@@ -72,6 +72,11 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <string>NotchBuddy uses the camera only when you open the Quick Mirror tool.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>NotchBuddy controls playback for Music/Spotify, browser media, dark mode, and system audio.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
 </dict>
 </plist>
 PLIST

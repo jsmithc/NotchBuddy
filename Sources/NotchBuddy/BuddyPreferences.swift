@@ -128,16 +128,47 @@ enum BuddyWidthPreset: String, CaseIterable, Identifiable {
     }
 }
 
+enum WebAgentService: String, CaseIterable, Identifiable {
+    case chatgpt = "ChatGPT"
+    case claude = "Claude"
+    case gemini = "Gemini"
+
+    var id: String { rawValue }
+
+    var signInURL: URL {
+        switch self {
+        case .chatgpt: return URL(string: "https://chatgpt.com")!
+        case .claude: return URL(string: "https://claude.ai")!
+        case .gemini: return URL(string: "https://gemini.google.com/app")!
+        }
+    }
+
+    func promptURL(for prompt: String) -> URL {
+        let encoded = prompt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        switch self {
+        case .chatgpt: return URL(string: "https://chatgpt.com/?q=\(encoded)") ?? signInURL
+        case .claude: return URL(string: "https://claude.ai/new?q=\(encoded)") ?? signInURL
+        case .gemini: return signInURL
+        }
+    }
+}
+
 enum AIProviderKind: String, CaseIterable, Identifiable {
-    case openAICompatible = "OpenAI / Local"
-    case anthropic = "Anthropic"
+    case local = "Local"
+    case lapis = "Lapis"
+    case webBrowser = "Browser"
+    case openAICompatible = "OpenAI"
+    case anthropic = "Claude"
     case gemini = "Gemini"
 
     var id: String { rawValue }
 
     var defaultEndpoint: String {
         switch self {
-        case .openAICompatible: return "http://localhost:11434/v1/chat/completions"
+        case .local: return "http://localhost:11434/v1/chat/completions"
+        case .lapis: return "http://localhost:8787/v1/chat/completions"
+        case .webBrowser: return "https://chatgpt.com"
+        case .openAICompatible: return "https://api.openai.com/v1/chat/completions"
         case .anthropic: return "https://api.anthropic.com/v1/messages"
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta/models"
         }
@@ -145,9 +176,28 @@ enum AIProviderKind: String, CaseIterable, Identifiable {
 
     var defaultModel: String {
         switch self {
-        case .openAICompatible: return "llama3.2"
+        case .local: return "qwen2.5:7b"
+        case .lapis: return "gpt-oss-20b"
+        case .webBrowser: return "ChatGPT"
+        case .openAICompatible: return "gpt-4o-mini"
         case .anthropic: return "claude-sonnet-4-20250514"
         case .gemini: return "gemini-2.5-flash"
+        }
+    }
+
+    var apiKeyConsoleURL: URL? {
+        switch self {
+        case .openAICompatible: return URL(string: "https://platform.openai.com/api-keys")
+        case .anthropic: return URL(string: "https://console.anthropic.com/settings/keys")
+        case .gemini: return URL(string: "https://aistudio.google.com/apikey")
+        default: return nil
+        }
+    }
+
+    var isOpenAICompatible: Bool {
+        switch self {
+        case .local, .lapis, .openAICompatible: return true
+        default: return false
         }
     }
 }
@@ -192,6 +242,9 @@ final class BuddyPreferences {
     }
     var aiProvider: AIProviderKind {
         didSet { UserDefaults.standard.set(aiProvider.rawValue, forKey: "nb.aiProvider") }
+    }
+    var webAgent: WebAgentService {
+        didSet { UserDefaults.standard.set(webAgent.rawValue, forKey: "nb.webAgent") }
     }
     var aiEndpoint: String {
         didSet { UserDefaults.standard.set(aiEndpoint, forKey: "nb.aiEndpoint") }
@@ -239,8 +292,17 @@ final class BuddyPreferences {
             self.enabledTabs = Set(BuddyTab.mainTabs)
         }
 
-        let provider = AIProviderKind(rawValue: d.string(forKey: "nb.aiProvider") ?? "") ?? .openAICompatible
+        let savedProvRaw = d.string(forKey: "nb.aiProvider") ?? ""
+        let provider: AIProviderKind
+        if savedProvRaw == "OpenAI / Local" {
+            provider = .local
+        } else if savedProvRaw == "Anthropic" {
+            provider = .anthropic
+        } else {
+            provider = AIProviderKind(rawValue: savedProvRaw) ?? .local
+        }
         self.aiProvider = provider
+        self.webAgent = WebAgentService(rawValue: d.string(forKey: "nb.webAgent") ?? "") ?? .chatgpt
         self.aiEndpoint = d.string(forKey: "nb.aiEndpoint") ?? provider.defaultEndpoint
         self.aiModel = d.string(forKey: "nb.aiModel") ?? provider.defaultModel
         self.aiApiKey = d.string(forKey: "nb.aiApiKey") ?? ""
@@ -269,7 +331,22 @@ final class BuddyPreferences {
 
     func switchProvider(_ provider: AIProviderKind) {
         aiProvider = provider
-        aiEndpoint = provider.defaultEndpoint
-        aiModel = provider.defaultModel
+        if provider == .webBrowser {
+            aiEndpoint = webAgent.signInURL.absoluteString
+            aiModel = webAgent.rawValue
+        } else {
+            aiEndpoint = provider.defaultEndpoint
+            aiModel = provider.defaultModel
+        }
+    }
+
+    func selectDiscoveredModel(_ model: DiscoveredModel) {
+        if model.source == "Lapis" {
+            aiProvider = .lapis
+        } else {
+            aiProvider = .local
+        }
+        aiEndpoint = model.chatEndpoint
+        aiModel = model.name
     }
 }

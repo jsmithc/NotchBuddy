@@ -33,6 +33,7 @@ final class BuddyState {
     let updater = UpdateManager()
     let hud = SystemHUDMonitor()
     let telemetry = SystemTelemetryMonitor()
+    let modelScanner = LocalModelScanner()
 
     private var caffeineProcess: Process?
 
@@ -64,6 +65,10 @@ final class BuddyState {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
         self.hud.enabled = prefs.enableHUDs
+        self.aiChat.onStartTimerMinutes = { [weak self] mins in
+            self?.timer.setPreset(minutes: mins)
+            self?.timer.start()
+        }
         updateSystemPill()
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
