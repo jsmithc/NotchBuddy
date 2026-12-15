@@ -8,7 +8,11 @@ struct HomeTabView: View {
     private var accent: Color { state.prefs.accent.color }
 
     private var leftWidth: CGFloat {
-        state.prefs.widthPreset == .compact ? 210 : 244
+        switch state.prefs.widthPreset {
+        case .compact: return 200
+        case .standard: return 236
+        case .wide: return 268
+        }
     }
 
     private var dateSubtitle: String {
@@ -19,7 +23,7 @@ struct HomeTabView: View {
 
     var body: some View {
         let actions = state.prefs.homeActions.count == 4 ? state.prefs.homeActions : HomeActionKind.defaultFour
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             // LEFT SIDE: 4 Customizable Quick Action Tiles (exact 2x2 flush with right widget)
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
@@ -495,8 +499,7 @@ private struct QuickActionTile: View {
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(RoundedRectangle(cornerRadius: 14))
-        .scaleEffect(hovered ? 1.02 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: hovered)
+        .animation(.easeOut(duration: 0.12), value: hovered)
         .onHover { hovered = $0 }
     }
 }
@@ -606,9 +609,9 @@ struct AudioTabView: View {
                 }
                 .foregroundStyle(.white)
             }
-            .padding(13)
+            .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
             // Right: Output Switcher + Volume + Mute/Mic
             VStack(alignment: .leading, spacing: 8) {
@@ -687,10 +690,10 @@ struct AudioTabView: View {
                     .help(state.audio.isMicMuted ? "Unmute Microphone" : "Mute Microphone")
                 }
             }
-            .padding(13)
-            .frame(width: 204)
+            .padding(12)
+            .frame(width: 200)
             .frame(maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
@@ -856,20 +859,20 @@ private struct ClipboardTileCard: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .padding(8)
+        .padding(9)
         .frame(height: 92)
         .background(
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: 12)
                 .fill(isJustCopied ? Color.green.opacity(0.14) : Color.white.opacity(hovered ? 0.11 : 0.065))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11)
+            RoundedRectangle(cornerRadius: 12)
                 .stroke(
                     isJustCopied ? Color.green.opacity(0.55) : Color.white.opacity(hovered ? 0.16 : 0.06),
                     lineWidth: 0.75
                 )
         )
-        .contentShape(RoundedRectangle(cornerRadius: 11))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hovered = $0 }
         .onTapGesture { onCopy() }
         .onDrag { provider() }
@@ -1185,7 +1188,6 @@ private struct FolderDropSpot: View {
                 .buttonStyle(.plain)
             }
         }
-        .scaleEffect(isTargeted ? 1.04 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isTargeted)
         .onHover { isHovered = $0 }
         .onTapGesture { onOpen() }
@@ -1217,18 +1219,18 @@ private struct CacheFileCard: View {
                 Image(nsImage: item.icon)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 36, height: 36)
+                    .frame(width: 34, height: 34)
+                    .frame(maxWidth: .infinity)
                     .padding(.top, 4)
 
                 if hovered {
                     Button(action: onRemove) {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
+                            .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.9))
                             .background(Color.black.opacity(0.6), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .offset(x: 10, y: -2)
                 }
             }
 
@@ -1237,15 +1239,14 @@ private struct CacheFileCard: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-                .frame(width: 78)
+                .frame(width: 76)
 
             Text(item.formattedSize)
                 .font(.system(size: 8.5, design: .monospaced))
                 .foregroundStyle(accent.opacity(0.9))
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 6)
-        .frame(width: 90, height: 102)
+        .padding(6)
+        .frame(width: 88, height: 100)
         .background(Color.white.opacity(hovered ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 11))
         .onHover { hovered = $0 }
         .onTapGesture(count: 2) { onOpen() }

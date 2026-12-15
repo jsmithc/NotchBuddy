@@ -235,11 +235,15 @@ struct NotchBuddyView: View {
     }
 
     private var expandedWorkspace: some View {
-        VStack(spacing: 8) {
+        let earInset: CGFloat = 15
+        let contentMargin: CGFloat = 12
+        let sidePadding = earInset + contentMargin // 27pt -> exact 12pt visible margin inside NotchShape walls
+
+        return VStack(spacing: 10) {
             // Top Header Row: Left & Right wings strictly flanking the physical camera notch
             HStack(spacing: 0) {
                 // LEFT WING: Workspace Tab Buttons
-                HStack(spacing: 2.5) {
+                HStack(spacing: 2) {
                     ForEach(state.prefs.visibleMainTabs) { tab in
                         let isSelected = (state.selectedTab == tab)
                         let showLabel = isSelected && state.prefs.widthPreset != .compact
@@ -251,7 +255,7 @@ struct NotchBuddyView: View {
                                 state.onRequestKeyFocus?()
                             }
                         } label: {
-                            HStack(spacing: 3.5) {
+                            HStack(spacing: 3) {
                                 Image(systemName: tab.icon)
                                     .font(.system(size: 10, weight: .semibold))
                                 if showLabel {
@@ -268,7 +272,7 @@ struct NotchBuddyView: View {
                                         .foregroundStyle(.white)
                                 }
                             }
-                            .padding(.horizontal, showLabel ? 7 : 5.5)
+                            .padding(.horizontal, showLabel ? 6.5 : 5)
                             .frame(height: 22)
                             .background(
                                 isSelected ? accent.opacity(0.26) : Color.white.opacity(0.06),
@@ -291,7 +295,7 @@ struct NotchBuddyView: View {
 
                 // CENTER DEAD-ZONE: Reserved exclusively for the physical MacBook notch
                 Color.clear
-                    .frame(width: geometry.notchWidth + 16, height: geometry.notchHeight)
+                    .frame(width: geometry.notchWidth + 12, height: geometry.notchHeight)
 
                 // RIGHT WING: Update badge, compact status, Customize & Pin buttons
                 HStack(spacing: 5) {
@@ -365,9 +369,9 @@ struct NotchBuddyView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(height: geometry.notchHeight)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, sidePadding)
 
-            // Active Tab Content (sits cleanly below the notch)
+            // Active Tab Content (exact 12pt uniform margin inside NotchShape left/right/bottom walls)
             Group {
                 switch state.selectedTab {
                 case .home:
@@ -386,8 +390,8 @@ struct NotchBuddyView: View {
                     CustomizeTabView(state: state)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 14)
+            .padding(.horizontal, sidePadding)
+            .padding(.bottom, contentMargin)
         }
     }
 
