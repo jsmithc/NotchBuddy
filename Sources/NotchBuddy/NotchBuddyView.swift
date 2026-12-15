@@ -180,14 +180,16 @@ struct NotchBuddyView: View {
     }
 
     private var expandedWorkspace: some View {
-        VStack(spacing: 10) {
-            // Header Bar
-            HStack(spacing: 6) {
-                // Main Tabs
+        VStack(spacing: 8) {
+            // Top Header Row: Left & Right wings strictly flanking the physical camera notch
+            HStack(spacing: 0) {
+                // LEFT WING: Workspace Tab Buttons
                 HStack(spacing: 3) {
                     ForEach(state.prefs.visibleMainTabs) { tab in
+                        let isSelected = (state.selectedTab == tab)
+                        let showLabel = isSelected && state.prefs.widthPreset != .compact
                         Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                 state.selectedTab = tab
                             }
                             if tab == .aiChat || tab == .clipboard || tab == .tools {
@@ -196,115 +198,121 @@ struct NotchBuddyView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: tab.icon)
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(tab.rawValue)
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                if showLabel {
+                                    Text(tab.shortTitle)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
                                 if tab == .ramShelf && !state.ramShelf.items.isEmpty {
                                     Text("\(state.ramShelf.items.count)")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(accent.opacity(0.85), in: Capsule())
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .padding(.horizontal, 3.5)
+                                        .padding(.vertical, 0.5)
+                                        .background(accent.opacity(0.9), in: Capsule())
                                         .foregroundStyle(.white)
                                 }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4.5)
+                            .padding(.horizontal, showLabel ? 8 : 6.5)
+                            .frame(height: 22)
                             .background(
-                                state.selectedTab == tab
-                                    ? accent.opacity(0.24)
-                                    : Color.clear,
+                                isSelected ? accent.opacity(0.26) : Color.white.opacity(0.06),
                                 in: Capsule()
                             )
                             .overlay(
                                 Capsule()
                                     .stroke(
-                                        state.selectedTab == tab ? accent.opacity(0.55) : Color.clear,
+                                        isSelected ? accent.opacity(0.6) : Color.clear,
                                         lineWidth: 0.75
                                     )
                             )
-                            .foregroundStyle(state.selectedTab == tab ? .white : .white.opacity(0.58))
+                            .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
                         }
                         .buttonStyle(.plain)
+                        .help(tab.rawValue)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 4)
+                // CENTER DEAD-ZONE: Reserved exclusively for the physical MacBook notch
+                Color.clear
+                    .frame(width: geometry.notchWidth + 16, height: geometry.notchHeight)
 
-                // Update Available Pill
-                if let release = state.updater.availableRelease {
-                    Button {
-                        state.selectedTab = .settings
-                    } label: {
-                        Label("v\(release.version)", systemImage: "arrow.down.circle.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.green.opacity(0.24), in: Capsule())
-                            .foregroundStyle(.green)
-                    }
-                    .buttonStyle(.plain)
-                    .help("NotchBuddy v\(release.version) is available")
-                }
-
-                // Compact Status
+                // RIGHT WING: Update badge, compact status, Customize & Pin buttons
                 HStack(spacing: 5) {
-                    Text(state.clockText)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.6))
-                    HStack(spacing: 2) {
-                        Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
-                            .font(.system(size: 9))
-                            .foregroundStyle(state.isPluggedIn ? .green : .white.opacity(0.6))
-                        Text("\(state.batteryPercent)%")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.65))
-                    }
-                }
-
-                // Customize Toggle
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        if state.selectedTab == .settings {
-                            state.selectedTab = state.prefs.visibleMainTabs.first ?? .audio
-                        } else {
+                    if let release = state.updater.availableRelease {
+                        Button {
                             state.selectedTab = .settings
-                            state.onRequestKeyFocus?()
+                        } label: {
+                            Label(release.version, systemImage: "arrow.down.circle.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .padding(.horizontal, 6)
+                                .frame(height: 22)
+                                .background(Color.green.opacity(0.24), in: Capsule())
+                                .foregroundStyle(.green)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Update to v\(release.version)")
+                    } else {
+                        HStack(spacing: 4) {
+                            Text(state.clockText)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.6))
+                                .lineLimit(1)
+                            HStack(spacing: 2) {
+                                Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
+                                    .font(.system(size: 8.5))
+                                    .foregroundStyle(state.isPluggedIn ? .green : .white.opacity(0.6))
+                                Text("\(state.batteryPercent)%")
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
                         }
                     }
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(state.selectedTab == .settings ? accent : .white.opacity(0.75))
-                        .frame(width: 24, height: 22)
-                        .background(
-                            state.selectedTab == .settings ? accent.opacity(0.22) : Color.white.opacity(0.08),
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Customize NotchBuddy")
 
-                // Pin Toggle
-                Button {
-                    state.isPinned.toggle()
-                } label: {
-                    Image(systemName: state.isPinned ? "pin.fill" : "pin")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(state.isPinned ? .orange : .white.opacity(0.75))
-                        .frame(width: 24, height: 22)
-                        .background(
-                            state.isPinned ? Color.orange.opacity(0.20) : Color.white.opacity(0.08),
-                            in: Capsule()
-                        )
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            if state.selectedTab == .settings {
+                                state.selectedTab = state.prefs.visibleMainTabs.first ?? .audio
+                            } else {
+                                state.selectedTab = .settings
+                                state.onRequestKeyFocus?()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(state.selectedTab == .settings ? accent : .white.opacity(0.75))
+                            .frame(width: 24, height: 22)
+                            .background(
+                                state.selectedTab == .settings ? accent.opacity(0.24) : Color.white.opacity(0.08),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Customize NotchBuddy")
+
+                    Button {
+                        state.isPinned.toggle()
+                    } label: {
+                        Image(systemName: state.isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(state.isPinned ? .orange : .white.opacity(0.75))
+                            .frame(width: 24, height: 22)
+                            .background(
+                                state.isPinned ? Color.orange.opacity(0.22) : Color.white.opacity(0.08),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(state.isPinned ? "Unpin Notch" : "Pin Notch Open")
                 }
-                .buttonStyle(.plain)
-                .help(state.isPinned ? "Unpin Notch" : "Pin Notch Open")
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .padding(.top, geometry.notchHeight + 6)
-            .padding(.horizontal, 22)
+            .frame(height: geometry.notchHeight)
+            .padding(.horizontal, 18)
 
-            // Active Tab Content
+            // Active Tab Content (sits cleanly below the notch)
             Group {
                 switch state.selectedTab {
                 case .audio:
@@ -321,7 +329,7 @@ struct NotchBuddyView: View {
                     CustomizeTabView(state: state)
                 }
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 20)
             .padding(.bottom, 14)
         }
     }

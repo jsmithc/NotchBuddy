@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-1.0.1}"
+APP_VERSION="${VERSION:-1.0.2}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"

@@ -22,6 +22,17 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    var shortTitle: String {
+        switch self {
+        case .audio: return "Audio"
+        case .clipboard: return "Clip"
+        case .ramShelf: return "RAM"
+        case .aiChat: return "AI"
+        case .tools: return "More"
+        case .settings: return "Edit"
+        }
+    }
+
     static var mainTabs: [BuddyTab] {
         [.audio, .clipboard, .ramShelf, .aiChat, .tools]
     }
@@ -66,9 +77,9 @@ enum BuddyWidthPreset: String, CaseIterable, Identifiable {
 
     var height: CGFloat {
         switch self {
-        case .compact: return 268
-        case .standard: return 290
-        case .wide: return 312
+        case .compact: return 244
+        case .standard: return 266
+        case .wide: return 288
         }
     }
 }
