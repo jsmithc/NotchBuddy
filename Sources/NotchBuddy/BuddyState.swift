@@ -45,6 +45,8 @@ final class BuddyState {
 
     private var clockTimer: Timer?
     private var collapseWork: DispatchWorkItem?
+    private var lastCollapsedAt: Date?
+    private let resumeTabWindow: TimeInterval = 10.0
     private let formatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "h:mm a"
@@ -78,8 +80,11 @@ final class BuddyState {
         if let tab {
             selectedTab = tab
         } else if !isExpanded {
-            // Open to Home as the main landing page when enabled
-            selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
+            let withinResumeWindow = lastCollapsedAt.map { Date().timeIntervalSince($0) <= resumeTabWindow } ?? false
+            let canResumeCurrent = withinResumeWindow && (selectedTab == .settings || prefs.visibleMainTabs.contains(selectedTab))
+            if !canResumeCurrent {
+                selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
+            }
         } else if selectedTab != .settings && !prefs.visibleMainTabs.contains(selectedTab) {
             selectedTab = prefs.visibleMainTabs.first ?? .home
         }
@@ -106,6 +111,7 @@ final class BuddyState {
                 guard !self.isPinned, !self.isDragTargeted else { return }
                 self.isTypingFieldActive = false
                 self.showMirror = false
+                self.lastCollapsedAt = Date()
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {
                     self.isExpanded = false
                 }
@@ -126,6 +132,7 @@ final class BuddyState {
             isPinned = false
             isTypingFieldActive = false
             showMirror = false
+            lastCollapsedAt = Date()
             withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {
                 isExpanded = false
             }
