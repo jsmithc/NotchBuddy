@@ -4,7 +4,7 @@ import Observation
 enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     case audio = "Audio"
     case clipboard = "Clipboard"
-    case ramShelf = "RAM Shelf"
+    case files = "Files"
     case aiChat = "AI Chat"
     case tools = "More"
     case settings = "Customize"
@@ -15,7 +15,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .audio: return "waveform"
         case .clipboard: return "doc.on.clipboard"
-        case .ramShelf: return "memorychip"
+        case .files: return "folder.fill"
         case .aiChat: return "sparkles"
         case .tools: return "square.grid.2x2"
         case .settings: return "slider.horizontal.3"
@@ -26,7 +26,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .audio: return "Audio"
         case .clipboard: return "Clip"
-        case .ramShelf: return "RAM"
+        case .files: return "Files"
         case .aiChat: return "AI"
         case .tools: return "More"
         case .settings: return "Edit"
@@ -34,7 +34,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     }
 
     static var mainTabs: [BuddyTab] {
-        [.audio, .clipboard, .ramShelf, .aiChat, .tools]
+        [.audio, .clipboard, .files, .aiChat, .tools]
     }
 }
 
@@ -153,7 +153,10 @@ final class BuddyPreferences {
         self.widthPreset = BuddyWidthPreset(rawValue: d.string(forKey: "nb.widthPreset") ?? "") ?? .standard
 
         if let savedTabs = d.stringArray(forKey: "nb.enabledTabs") {
-            let parsed = Set(savedTabs.compactMap(BuddyTab.init(rawValue:)))
+            let parsed = Set(savedTabs.compactMap { raw -> BuddyTab? in
+                if raw == "RAM Shelf" { return .files }
+                return BuddyTab(rawValue: raw)
+            })
             self.enabledTabs = parsed.isEmpty ? Set(BuddyTab.mainTabs) : parsed
         } else {
             self.enabledTabs = Set(BuddyTab.mainTabs)

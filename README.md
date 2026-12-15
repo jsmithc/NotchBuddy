@@ -5,7 +5,9 @@ A customizable native macOS mod for notched MacBooks that turns the camera notch
 ## Features
 
 - **Clipboard History:** Automatically tracks your recent text & link copies (up to 40 items) with live search, 1-click copy, and pinned snippets.
-- **RAM Shelf:** Drag and drop files behind the notch to cache them directly in RAM (up to 256 MB with live memory badge). Drag files back out into any app, copy to clipboard, or share via AirDrop—even if the original file moves on disk.
+- **Files (Drop Folders + Cache):**
+  - **Left side — Drop To Folders:** Drag files directly onto customizable folder drop targets (`Downloads`, `Documents`, `Desktop`, `Trash`, or any custom folder via `+`) to move or trash them instantly.
+  - **Right side — File Cache:** Drop files to cache them in memory (up to 256 MB), then drag them out into any app, onto a folder target, copy to clipboard, or share via AirDrop.
 - **Audio Control:** View and control currently playing tracks from Spotify and Apple Music, plus a system output volume slider and mute button.
 - **AI Agent Quick Chat:** Chat with AI agents right from the notch with selectable personas (`Assistant`, `Coder`, `Concise`), 1-click clipboard attachment, and support for **Ollama / Local OpenAI-compatible servers**, **OpenAI**, **Anthropic**, and **Google Gemini**.
 - **More Utilities:** Persistent **Scratchpad**, **Quick Timer** (countdown peeks on the collapsed notch wing), and toggleable **Quick Mirror** (front-camera preview, only active when toggled on).

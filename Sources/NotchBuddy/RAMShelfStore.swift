@@ -3,9 +3,9 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-/// File stored directly in RAM (`Data`) so it persists even if moved/deleted on disk,
-/// and materializes on demand when dragged out, opened, or AirDropped.
-struct RAMFileItem: Identifiable {
+/// File stored directly in memory cache (`Data`) so it persists even if moved/deleted on disk,
+/// and materializes on demand when dragged out, dropped into a folder, opened, or AirDropped.
+struct CacheFileItem: Identifiable {
     let id = UUID()
     let name: String
     let data: Data
@@ -22,14 +22,14 @@ struct RAMFileItem: Identifiable {
 
 @MainActor
 @Observable
-final class RAMShelfStore {
-    var items: [RAMFileItem] = []
+final class FileCacheStore {
+    var items: [CacheFileItem] = []
     var statusMessage: String?
 
-    let maxTotalBytes: Int = 256 * 1024 * 1024 // 256 MB RAM safety cap
+    let maxTotalBytes: Int = 256 * 1024 * 1024 // 256 MB cache cap
 
-    private let tempDir: URL = {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("NotchBuddyRAMShelf", isDirectory: true)
+    let tempDir: URL = {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("NotchBuddyFileCache", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -38,17 +38,29 @@ final class RAMShelfStore {
         items.reduce(0) { $0 + $1.sizeBytes }
     }
 
-    var formattedTotalRAM: String {
+    var formattedTotalCache: String {
         ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .memory)
+    }
+
+    func isCacheTempURL(_ url: URL) -> Bool {
+        url.standardizedFileURL.path.hasPrefix(tempDir.standardizedFileURL.path)
+    }
+
+    func removeByTempURL(_ url: URL) {
+        let parentID = url.deletingLastPathComponent().lastPathComponent
+        if let match = items.first(where: { $0.id.uuidString == parentID }) {
+            remove(match)
+        }
     }
 
     func ingestFiles(_ urls: [URL]) {
         for url in urls {
             let standardized = url.standardizedFileURL
+            if isCacheTempURL(standardized) { continue }
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir),
                   !isDir.boolValue else {
-                showStatus("Folders aren't cached in RAM (drop files)")
+                showStatus("Drop files here (or drop onto folders on the left)")
                 continue
             }
 
@@ -57,19 +69,18 @@ final class RAMShelfStore {
                 continue
             }
 
-            // Copy bytes into heap RAM so it's independent of disk
-            let ramCopy = Data(data)
-            if totalBytes + ramCopy.count > maxTotalBytes {
-                showStatus("RAM shelf limit (256 MB) reached")
+            let copy = Data(data)
+            if totalBytes + copy.count > maxTotalBytes {
+                showStatus("Cache limit (256 MB) reached")
                 continue
             }
 
             let ext = standardized.pathExtension
             let type = UTType(filenameExtension: ext) ?? .data
             let icon = NSWorkspace.shared.icon(forFile: standardized.path)
-            let item = RAMFileItem(
+            let item = CacheFileItem(
                 name: standardized.lastPathComponent,
-                data: ramCopy,
+                data: copy,
                 utType: type,
                 icon: icon,
                 addedAt: Date()
@@ -78,8 +89,7 @@ final class RAMShelfStore {
         }
     }
 
-    /// Materializes a RAM item into a clean temporary file for drag-out, open, or AirDrop.
-    func materialize(_ item: RAMFileItem) -> URL? {
+    func materialize(_ item: CacheFileItem) -> URL? {
         let subDir = tempDir.appendingPathComponent(item.id.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
         let dest = subDir.appendingPathComponent(item.name)
@@ -91,19 +101,19 @@ final class RAMShelfStore {
         }
     }
 
-    func itemProvider(for item: RAMFileItem) -> NSItemProvider {
+    func itemProvider(for item: CacheFileItem) -> NSItemProvider {
         if let url = materialize(item) {
             return NSItemProvider(object: url as NSURL)
         }
         return NSItemProvider(item: item.data as NSData, typeIdentifier: item.utType.identifier)
     }
 
-    func open(_ item: RAMFileItem) {
+    func open(_ item: CacheFileItem) {
         guard let url = materialize(item) else { return }
         NSWorkspace.shared.open(url)
     }
 
-    func copyToClipboard(_ item: RAMFileItem) {
+    func copyToClipboard(_ item: CacheFileItem) {
         let pb = NSPasteboard.general
         pb.clearContents()
         if let image = NSImage(data: item.data) {
@@ -118,7 +128,7 @@ final class RAMShelfStore {
         }
     }
 
-    func shareViaAirDrop(_ targets: [RAMFileItem]) {
+    func shareViaAirDrop(_ targets: [CacheFileItem]) {
         let urls = targets.compactMap { materialize($0) }
         guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
         if service.canPerform(withItems: urls) {
@@ -126,7 +136,7 @@ final class RAMShelfStore {
         }
     }
 
-    func remove(_ item: RAMFileItem) {
+    func remove(_ item: CacheFileItem) {
         items.removeAll { $0.id == item.id }
         let subDir = tempDir.appendingPathComponent(item.id.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: subDir)

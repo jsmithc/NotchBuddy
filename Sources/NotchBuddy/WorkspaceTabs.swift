@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - 1. Audio Tab
 struct AudioTabView: View {
@@ -264,81 +265,177 @@ private struct ClipboardRow: View {
     }
 }
 
-// MARK: - 3. RAM Shelf Tab
-struct RAMShelfTabView: View {
+// MARK: - 3. Files Tab (Left: Customizable Drop Folders · Right: Quick File Cache)
+struct FilesTabView: View {
     let state: BuddyState
+    @State private var cacheTargeted = false
+
     private var accent: Color { state.prefs.accent.color }
+    private var leftColumnWidth: CGFloat {
+        state.prefs.widthPreset == .compact ? 196 : 230
+    }
+
+    private let folderColumns = [
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6)
+    ]
 
     var body: some View {
-        VStack(spacing: 8) {
-            if state.ramShelf.items.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "memorychip")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(state.isDragTargeted ? accent : .white.opacity(0.55))
-                    Text("Drop files into RAM Storage")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
-                    Text("Cached in memory (up to 256 MB) · drag out anywhere or AirDrop")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.48))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
-                        .foregroundStyle(state.isDragTargeted ? accent : Color.white.opacity(0.18))
-                )
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(state.ramShelf.items) { item in
-                            RAMFileCard(
-                                item: item,
-                                accent: accent,
-                                provider: { state.ramShelf.itemProvider(for: item) },
-                                onOpen: { state.ramShelf.open(item) },
-                                onCopy: { state.ramShelf.copyToClipboard(item) },
-                                onAirDrop: { state.ramShelf.shareViaAirDrop([item]) },
-                                onRemove: { state.ramShelf.remove(item) }
-                            )
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                HStack(spacing: 8) {
-                    Label("\(state.ramShelf.formattedTotalRAM) in RAM", systemImage: "memorychip")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(accent)
-
-                    if let msg = state.ramShelf.statusMessage {
-                        Text("· \(msg)")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .lineLimit(1)
-                    }
+        HStack(spacing: 10) {
+            // LEFT SIDE: Customizable Folder Drop Targets
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Label("Drop To", systemImage: "folder.badge.plus")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
 
                     Spacer()
 
                     Button {
-                        state.ramShelf.shareViaAirDrop(state.ramShelf.items)
+                        state.dropFolders.addCustomFolder()
                     } label: {
-                        Label("AirDrop All", systemImage: "airplayaudio")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(accent.opacity(0.24), in: Capsule())
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 20, height: 18)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Add custom folder")
+
+                    Button {
+                        state.dropFolders.resetDefaults()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .frame(width: 20, height: 18)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reset default folders")
+                }
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVGrid(columns: folderColumns, spacing: 6) {
+                        ForEach(state.dropFolders.folders) { folder in
+                            FolderDropSpot(
+                                folder: folder,
+                                accent: accent,
+                                onOpen: { state.dropFolders.open(folder) },
+                                onRemove: { state.dropFolders.remove(folder) },
+                                onDropURLs: { urls in
+                                    state.dropFolders.handleDrop(urls: urls, into: folder, cache: state.fileCache)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if let msg = state.dropFolders.lastActionMessage {
+                    Text(msg)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
+                }
+            }
+            .padding(10)
+            .frame(width: leftColumnWidth)
+            .frame(maxHeight: .infinity)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+
+            // RIGHT SIDE: In-Memory File Cache
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Label("Cache", systemImage: "tray.full.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+
+                    if !state.fileCache.items.isEmpty {
+                        Text(state.fileCache.formattedTotalCache)
+                            .font(.system(size: 9.5, design: .monospaced))
                             .foregroundStyle(accent)
                     }
-                    .buttonStyle(.plain)
 
-                    Button("Purge RAM") {
-                        state.ramShelf.clear()
+                    Spacer()
+
+                    if !state.fileCache.items.isEmpty {
+                        Button {
+                            state.fileCache.shareViaAirDrop(state.fileCache.items)
+                        } label: {
+                            Image(systemName: "airplayaudio")
+                                .font(.system(size: 10, weight: .semibold))
+                                .frame(width: 22, height: 18)
+                                .background(accent.opacity(0.24), in: Capsule())
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
+                        .help("AirDrop all cached files")
+
+                        Button("Clear") {
+                            state.fileCache.clear()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
+                }
+
+                if state.fileCache.items.isEmpty {
+                    VStack(spacing: 5) {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(cacheTargeted ? accent : .white.opacity(0.5))
+                        Text("Drop files to cache")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                        Text("Quick memory shelf · drag out anywhere or onto a folder")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11)
+                            .strokeBorder(style: StrokeStyle(lineWidth: 1.1, dash: [4, 4]))
+                            .foregroundStyle(cacheTargeted ? accent : Color.white.opacity(0.16))
+                    )
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(state.fileCache.items) { item in
+                                CacheFileCard(
+                                    item: item,
+                                    accent: accent,
+                                    provider: { state.fileCache.itemProvider(for: item) },
+                                    onOpen: { state.fileCache.open(item) },
+                                    onCopy: { state.fileCache.copyToClipboard(item) },
+                                    onAirDrop: { state.fileCache.shareViaAirDrop([item]) },
+                                    onRemove: { state.fileCache.remove(item) }
+                                )
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
+                if let msg = state.fileCache.statusMessage {
+                    Text(msg)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .lineLimit(1)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(cacheTargeted ? accent : Color.clear, lineWidth: 1.4)
+            )
+            .onDrop(of: [.fileURL], isTargeted: $cacheTargeted) { providers in
+                extractFileURLs(from: providers) { urls in
+                    state.fileCache.ingestFiles(urls)
                 }
             }
         }
@@ -346,8 +443,76 @@ struct RAMShelfTabView: View {
     }
 }
 
-private struct RAMFileCard: View {
-    let item: RAMFileItem
+private struct FolderDropSpot: View {
+    let folder: DropFolder
+    let accent: Color
+    let onOpen: () -> Void
+    let onRemove: () -> Void
+    let onDropURLs: @MainActor ([URL]) -> Void
+
+    @State private var isTargeted = false
+    @State private var isHovered = false
+
+    private var tint: Color {
+        folder.isTrash ? Color.red : accent
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 4) {
+                Image(systemName: folder.icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isTargeted ? .white : tint)
+                Text(folder.name)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(
+                        isTargeted
+                            ? tint.opacity(0.35)
+                            : Color.white.opacity(isHovered ? 0.12 : 0.07)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(
+                        isTargeted ? tint : Color.white.opacity(0.08),
+                        lineWidth: isTargeted ? 1.5 : 0.6
+                    )
+            )
+
+            if isHovered {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .scaleEffect(isTargeted ? 1.04 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: isTargeted)
+        .onHover { isHovered = $0 }
+        .onTapGesture { onOpen() }
+        .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+            extractFileURLs(from: providers, onReady: onDropURLs)
+        }
+        .contextMenu {
+            Button("Open in Finder", action: onOpen)
+            Divider()
+            Button("Remove Spot", role: .destructive, action: onRemove)
+        }
+    }
+}
+
+private struct CacheFileCard: View {
+    let item: CacheFileItem
     let accent: Color
     let provider: () -> NSItemProvider
     let onOpen: () -> Void
@@ -363,7 +528,7 @@ private struct RAMFileCard: View {
                 Image(nsImage: item.icon)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
                     .padding(.top, 4)
 
                 if hovered {
@@ -374,7 +539,7 @@ private struct RAMFileCard: View {
                             .background(Color.black.opacity(0.6), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .offset(x: 12, y: -2)
+                    .offset(x: 10, y: -2)
                 }
             }
 
@@ -383,16 +548,16 @@ private struct RAMFileCard: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-                .frame(width: 82)
+                .frame(width: 78)
 
             Text(item.formattedSize)
-                .font(.system(size: 9, design: .monospaced))
+                .font(.system(size: 8.5, design: .monospaced))
                 .foregroundStyle(accent.opacity(0.9))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
-        .frame(width: 96, height: 106)
-        .background(Color.white.opacity(hovered ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 12))
+        .frame(width: 90, height: 102)
+        .background(Color.white.opacity(hovered ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 11))
         .onHover { hovered = $0 }
         .onTapGesture(count: 2) { onOpen() }
         .onDrag { provider() }
@@ -401,9 +566,34 @@ private struct RAMFileCard: View {
             Button("Copy to Clipboard", action: onCopy)
             Button("Share via AirDrop", action: onAirDrop)
             Divider()
-            Button("Remove from RAM", role: .destructive, action: onRemove)
+            Button("Remove from Cache", role: .destructive, action: onRemove)
         }
     }
+}
+
+@MainActor
+private func extractFileURLs(from providers: [NSItemProvider], onReady: @escaping @MainActor ([URL]) -> Void) -> Bool {
+    let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+    guard !matching.isEmpty else { return false }
+
+    for provider in matching {
+        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            var resolved: URL?
+            if let data = item as? Data {
+                resolved = URL(dataRepresentation: data, relativeTo: nil)
+            } else if let url = item as? URL {
+                resolved = url
+            } else if let str = item as? String {
+                resolved = URL(string: str)
+            }
+            if let url = resolved {
+                Task { @MainActor in
+                    onReady([url])
+                }
+            }
+        }
+    }
+    return true
 }
 
 // MARK: - 4. AI Chat Tab

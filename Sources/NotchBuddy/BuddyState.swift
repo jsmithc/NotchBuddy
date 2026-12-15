@@ -23,7 +23,8 @@ final class BuddyState {
     let prefs = BuddyPreferences()
     let audio = AudioController()
     let clipboard = ClipboardMonitor()
-    let ramShelf = RAMShelfStore()
+    let fileCache = FileCacheStore()
+    let dropFolders = DropFoldersStore()
     let aiChat = AIChatController()
     let timer = TimerController()
     let updater = UpdateManager()
@@ -57,7 +58,7 @@ final class BuddyState {
         clipboard.stop()
         timer.pause()
         updater.stop()
-        ramShelf.clear()
+        fileCache.clear()
     }
 
     func expand(tab: BuddyTab? = nil) {

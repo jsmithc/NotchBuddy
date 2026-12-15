@@ -52,7 +52,7 @@ struct NotchBuddyView: View {
 
     private var hasWingActivity: Bool {
         guard state.prefs.showWings else { return false }
-        return state.audio.track.isPlaying || state.timer.isRunning || !state.ramShelf.items.isEmpty
+        return state.audio.track.isPlaying || state.timer.isRunning || !state.fileCache.items.isEmpty
     }
 
     private var collapsedWidth: CGFloat {
@@ -111,7 +111,7 @@ struct NotchBuddyView: View {
                     set: { targeted in
                         state.isDragTargeted = targeted
                         if targeted {
-                            state.expand(tab: .ramShelf)
+                            state.expand(tab: .files)
                         }
                     }
                 )) { providers in
@@ -147,11 +147,11 @@ struct NotchBuddyView: View {
                 HStack(spacing: 5) {
                     if state.audio.track.isPlaying {
                         BuddyEqualizer(isPlaying: true, color: accent)
-                    } else if !state.ramShelf.items.isEmpty {
-                        Image(systemName: "memorychip")
+                    } else if !state.fileCache.items.isEmpty {
+                        Image(systemName: "folder.fill")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(accent)
-                        Text("\(state.ramShelf.items.count)")
+                        Text("\(state.fileCache.items.count)")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.9))
                     }
@@ -204,8 +204,8 @@ struct NotchBuddyView: View {
                                         .font(.system(size: 10.5, weight: .semibold))
                                         .lineLimit(1)
                                 }
-                                if tab == .ramShelf && !state.ramShelf.items.isEmpty {
-                                    Text("\(state.ramShelf.items.count)")
+                                if tab == .files && !state.fileCache.items.isEmpty {
+                                    Text("\(state.fileCache.items.count)")
                                         .font(.system(size: 8.5, weight: .bold))
                                         .padding(.horizontal, 3.5)
                                         .padding(.vertical, 0.5)
@@ -319,8 +319,8 @@ struct NotchBuddyView: View {
                     AudioTabView(state: state)
                 case .clipboard:
                     ClipboardTabView(state: state)
-                case .ramShelf:
-                    RAMShelfTabView(state: state)
+                case .files:
+                    FilesTabView(state: state)
                 case .aiChat:
                     AIChatTabView(state: state)
                 case .tools:
@@ -349,7 +349,7 @@ struct NotchBuddyView: View {
                 }
                 if let url = resolved {
                     Task { @MainActor in
-                        state.ramShelf.ingestFiles([url])
+                        state.fileCache.ingestFiles([url])
                     }
                 }
             }

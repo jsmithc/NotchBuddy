@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             if notchRect.contains(point) {
                 if isDragging {
-                    state.expand(tab: .ramShelf)
+                    state.expand(tab: .files)
                 } else if isClick || state.prefs.hoverToOpen {
                     state.expand()
                 }
