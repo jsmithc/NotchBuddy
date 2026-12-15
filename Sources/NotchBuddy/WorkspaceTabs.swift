@@ -1309,7 +1309,9 @@ struct BuddyChatTabView: View {
     @State private var onboardingName = ""
 
     private var accent: Color { state.prefs.accent.color }
-    private var petColor: Color { state.prefs.buddyPetColor.resolvedColor(accent: accent) }
+    private var petColor: Color {
+        state.prefs.activeCustomStyle?.primaryColor ?? state.prefs.buddyPetColor.resolvedColor(accent: accent)
+    }
     private var displayName: String {
         let trimmed = state.prefs.buddyName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Buddy" : trimmed
@@ -1324,6 +1326,7 @@ struct BuddyChatTabView: View {
                     accessory: state.prefs.buddyAccessory,
                     color: petColor,
                     mood: state.aiChat.currentMood,
+                    customStyle: state.prefs.activeCustomStyle,
                     size: state.prefs.widthPreset == .compact ? 54 : 64,
                     interactive: true
                 )
@@ -1333,12 +1336,13 @@ struct BuddyChatTabView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
-                Text(state.aiChat.currentMood.label)
+                Text(state.prefs.activeCustomStyle?.name ?? state.aiChat.currentMood.label)
                     .font(.system(size: 9, weight: .semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(petColor.opacity(0.22), in: Capsule())
                     .foregroundStyle(petColor)
+                    .lineLimit(1)
 
                 Spacer(minLength: 0)
 
@@ -1476,106 +1480,161 @@ struct BuddyChatTabView: View {
     }
 
     private var petStudioPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Customize Your Buddy")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                Spacer()
-                TextField("Name", text: Binding(
-                    get: { state.prefs.buddyName },
-                    set: { state.prefs.buddyName = $0 }
-                ))
-                .textFieldStyle(.plain)
-                .font(.system(size: 10.5, weight: .semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .frame(width: 104)
-                .background(Color.white.opacity(0.10), in: Capsule())
-                .focused($inputFocused)
-                .onChange(of: inputFocused) { _, focused in state.isTypingFieldActive = focused }
-            }
-
-            // 5 Animated Pet Choices
-            HStack(spacing: 6) {
-                ForEach(BuddyPetKind.allCases) { kind in
-                    let selected = (state.prefs.buddyPetKind == kind)
-                    Button {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                            state.prefs.buddyPetKind = kind
-                        }
-                    } label: {
-                        VStack(spacing: 3) {
-                            BuddyPetView(
-                                kind: kind,
-                                accessory: state.prefs.buddyAccessory,
-                                color: petColor,
-                                mood: .idle,
-                                size: 28,
-                                interactive: false
-                            )
-                            Text(kind.rawValue)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(selected ? .white : .white.opacity(0.7))
-                            Text(kind.subtitle)
-                                .font(.system(size: 8))
-                                .foregroundStyle(.white.opacity(0.45))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(selected ? petColor : Color.clear, lineWidth: 1.1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            // Pet Color Swatches
-            HStack(spacing: 6) {
-                Text("Color")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                ForEach(BuddyPetColor.allCases) { c in
-                    let swatch = c.resolvedColor(accent: accent)
-                    let selected = (state.prefs.buddyPetColor == c)
-                    Button {
-                        state.prefs.buddyPetColor = c
-                    } label: {
-                        Circle()
-                            .fill(swatch)
-                            .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(.white, lineWidth: selected ? 2 : 0))
-                    }
-                    .buttonStyle(.plain)
-                    .help(c.rawValue)
-                }
-            }
-
-            // Accessories
-            HStack(spacing: 5) {
-                Text("Gear")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                ForEach(BuddyAccessory.allCases) { acc in
-                    let selected = (state.prefs.buddyAccessory == acc)
-                    Button(acc.rawValue) {
-                        state.prefs.buddyAccessory = acc
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .padding(.horizontal, 7)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Customize Your Buddy")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    TextField("Name", text: Binding(
+                        get: { state.prefs.buddyName },
+                        set: { state.prefs.buddyName = $0 }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
-                    .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
-                    .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                    .frame(width: 104)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .focused($inputFocused)
+                    .onChange(of: inputFocused) { _, focused in state.isTypingFieldActive = focused }
+                }
+
+                // 5 Built-In Animated Pet Choices
+                HStack(spacing: 6) {
+                    ForEach(BuddyPetKind.allCases) { kind in
+                        let selected = (state.prefs.activeCustomStyleID == nil && state.prefs.buddyPetKind == kind)
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                state.prefs.activeCustomStyleID = nil
+                                state.prefs.buddyPetKind = kind
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                BuddyPetView(
+                                    kind: kind,
+                                    accessory: state.prefs.buddyAccessory,
+                                    color: state.prefs.buddyPetColor.resolvedColor(accent: accent),
+                                    mood: .idle,
+                                    size: 26,
+                                    interactive: false
+                                )
+                                Text(kind.rawValue)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(selected ? petColor : Color.clear, lineWidth: 1.1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // AI-Designed Custom Styles Gallery
+                if !state.prefs.customBuddyStyles.isEmpty {
+                    HStack {
+                        Text("Custom Designed Styles")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.65))
+                        Spacer()
+                        Text("Right-click to delete")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.white.opacity(0.4))
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(state.prefs.customBuddyStyles) { custom in
+                                let selected = (state.prefs.activeCustomStyleID == custom.id)
+                                Button {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                        state.prefs.activeCustomStyleID = custom.id
+                                    }
+                                } label: {
+                                    VStack(spacing: 2) {
+                                        BuddyPetView(
+                                            kind: .orb,
+                                            accessory: state.prefs.buddyAccessory,
+                                            color: custom.primaryColor,
+                                            mood: .idle,
+                                            customStyle: custom,
+                                            size: 26,
+                                            interactive: false
+                                        )
+                                        Text(custom.name)
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(selected ? .white : .white.opacity(0.78))
+                                            .lineLimit(1)
+                                    }
+                                    .frame(width: 68)
+                                    .padding(.vertical, 5)
+                                    .background(selected ? custom.primaryColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(selected ? custom.primaryColor : Color.clear, lineWidth: 1.1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Equip", action: { state.prefs.activeCustomStyleID = custom.id })
+                                    Button("Delete Style", role: .destructive, action: { state.prefs.deleteCustomStyle(custom.id) })
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text("Tip: Tell \(displayName) in chat to design a custom look (e.g. \"Be a neon cyber fox!\")")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+
+                // Pet Color Swatches (for preset pets)
+                HStack(spacing: 6) {
+                    Text("Color")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Spacer()
+                    ForEach(BuddyPetColor.allCases) { c in
+                        let swatch = c.resolvedColor(accent: accent)
+                        let selected = (state.prefs.buddyPetColor == c)
+                        Button {
+                            state.prefs.buddyPetColor = c
+                        } label: {
+                            Circle()
+                                .fill(swatch)
+                                .frame(width: 15, height: 15)
+                                .overlay(Circle().stroke(.white, lineWidth: selected ? 2 : 0))
+                        }
+                        .buttonStyle(.plain)
+                        .help(c.rawValue)
+                    }
+                }
+
+                // Accessories
+                HStack(spacing: 5) {
+                    Text("Gear")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Spacer()
+                    ForEach(BuddyAccessory.allCases) { acc in
+                        let selected = (state.prefs.buddyAccessory == acc)
+                        Button(acc.rawValue) {
+                            state.prefs.buddyAccessory = acc
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
+                        .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                    }
                 }
             }
-
-            Spacer(minLength: 0)
         }
     }
 

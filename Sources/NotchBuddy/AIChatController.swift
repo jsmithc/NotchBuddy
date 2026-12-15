@@ -66,6 +66,7 @@ final class AIChatController {
     }
 
     var onStartTimerMinutes: (@MainActor @Sendable (Int) -> Void)?
+    var onApplyCustomStyle: (@MainActor @Sendable (CustomBuddyStyle) -> Void)?
 
     func clear() {
         messages.removeAll()
@@ -144,6 +145,7 @@ final class AIChatController {
         let currentPersona = persona
         let buddyName = prefs.buddyName
         let timerCallback = onStartTimerMinutes
+        let styleCallback = onApplyCustomStyle
 
         Task {
             do {
@@ -166,6 +168,12 @@ final class AIChatController {
                             }
                             return AgentTools.defaultMacAction(action)
                         }
+                    },
+                    onDesignStyle: { style in
+                        await MainActor.run {
+                            styleCallback?(style)
+                        }
+                        return "Saved and equipped custom animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), aura=\(style.aura.rawValue))."
                     },
                     onToolStatus: { status in
                         await MainActor.run { self.activeToolStatus = status }
@@ -231,6 +239,7 @@ final class AIChatController {
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)? = nil,
+        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -263,6 +272,7 @@ final class AIChatController {
                 history: history,
                 latestAttachment: latestAttachment,
                 onMacAction: onMacAction,
+                onDesignStyle: onDesignStyle,
                 onToolStatus: onToolStatus,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
@@ -277,6 +287,7 @@ final class AIChatController {
                 history: history,
                 latestAttachment: latestAttachment,
                 onMacAction: onMacAction,
+                onDesignStyle: onDesignStyle,
                 onToolStatus: onToolStatus,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
@@ -291,6 +302,7 @@ final class AIChatController {
                 history: history,
                 latestAttachment: latestAttachment,
                 onMacAction: onMacAction,
+                onDesignStyle: onDesignStyle,
                 onToolStatus: onToolStatus,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
@@ -315,6 +327,7 @@ final class AIChatController {
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)?,
+        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -415,10 +428,10 @@ final class AIChatController {
                 var observationBlocks: [String] = []
                 for tc in toolCalls.prefix(2) {
                     await onToolStatus(statusLabel(for: tc))
-                    let (output, event) = await AgentTools.execute(tc) { act in
+                    let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }
+                    }, onDesignStyle: onDesignStyle)
                     await onToolEvent(event)
                     observationBlocks.append("Tool `\(tc.name)` result:\n\(output)")
                 }
@@ -451,10 +464,10 @@ final class AIChatController {
 
                 for tc in toolCalls.prefix(3) {
                     await onToolStatus(statusLabel(for: tc))
-                    let (output, event) = await AgentTools.execute(tc) { act in
+                    let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }
+                    }, onDesignStyle: onDesignStyle)
                     await onToolEvent(event)
                     apiMessages.append([
                         "role": "tool",
@@ -618,6 +631,7 @@ final class AIChatController {
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)?,
+        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -705,10 +719,10 @@ final class AIChatController {
             var toolResults: [[String: Any]] = []
             for tc in toolCalls.prefix(3) {
                 await onToolStatus(statusLabel(for: tc))
-                let (output, event) = await AgentTools.execute(tc) { act in
+                let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }
+                }, onDesignStyle: onDesignStyle)
                 await onToolEvent(event)
                 toolResults.append([
                     "type": "tool_result",
@@ -731,6 +745,7 @@ final class AIChatController {
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)?,
+        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -809,10 +824,10 @@ final class AIChatController {
             var responseParts: [[String: Any]] = []
             for tc in toolCalls.prefix(3) {
                 await onToolStatus(statusLabel(for: tc))
-                let (output, event) = await AgentTools.execute(tc) { act in
+                let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }
+                }, onDesignStyle: onDesignStyle)
                 await onToolEvent(event)
                 responseParts.append([
                     "functionResponse": [
@@ -834,6 +849,7 @@ final class AIChatController {
         case "get_current_time": return "Checking time…"
         case "get_clipboard": return "Reading clipboard…"
         case "run_macos_action": return "Running \(call.arguments["action"] ?? "action")…"
+        case "design_buddy_style": return "Designing \(call.arguments["name"] ?? "new look")…"
         default: return "Running \(call.name)…"
         }
     }

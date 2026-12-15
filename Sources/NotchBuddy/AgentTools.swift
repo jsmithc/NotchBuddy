@@ -82,7 +82,7 @@ enum PromptBuilder {
             MANDATORY RULES:
             1. NEVER guess or hallucinate facts, winners, dates, software versions, prices, specs, people, or news.
             2. Follow this exact 4-step reasoning loop (keep internal thoughts brief, 2–4 short lines):
-               - STEP 1 (DECIDE): Does the question need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Need exact time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
+               - STEP 1 (DECIDE): Does the question need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style` immediately with exact enum values and bright `#RRGGBB` hex colors. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
                - STEP 2 (ACT): Invoke the tool right away with a clean, specific query/expression. Do not write a guessed answer before calling the tool.
                - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output. If snippets are unclear, run one refined `web_search` or `fetch_url`.
                - STEP 4 (ANSWER): Write a direct, concise answer citing the source domain/title when using web search. If the search found no proof, explicitly say you could not verify it.\(xmlFallbackNote)
@@ -96,7 +96,7 @@ enum PromptBuilder {
             \(personaDirective)
             Today: \(currentDateString).
             \(searchBias)
-            Tools: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action`.
+            Tools: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action`, and `design_buddy_style` (call whenever asked to design/change your animated pet look using exact enums and vivid `#RRGGBB` colors).
             Keep reasoning brief. Verify claims strictly against tool results, cite sources concisely, and never fabricate facts.\(xmlFallbackNote)
             """
 
@@ -104,7 +104,7 @@ enum PromptBuilder {
             return """
             \(personaDirective)
             Today: \(currentDateString).
-            You have autonomous tool access: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, and `run_macos_action` (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`).
+            You have autonomous tool access: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action` (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`), and `design_buddy_style` (design, save, and live-equip a custom animated pet look whenever the user asks to style or theme you).
             Proactively search or chain `web_search` → `fetch_url` when accuracy matters, verify rather than guess, cite sources briefly, and keep replies crisp for a compact macOS notch panel.\(xmlFallbackNote)
             """
         }
@@ -172,7 +172,29 @@ enum AgentTools {
                     "action": ["type": "string", "description": "Action string such as 'mute', 'start_timer:10', 'open_url:https://apple.com', or 'copy_text:hello'"]
                 ],
                 required: ["action"]
-            )
+            ),
+            [
+                "type": "function",
+                "function": [
+                    "name": "design_buddy_style",
+                    "description": "Design, save, and immediately equip a custom animated pet appearance for yourself based on the user's requested theme or vibe.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "name": ["type": "string", "description": "Short 1-2 word style name (e.g. 'Neon Fox', 'Matcha Frog')"],
+                            "body_shape": ["type": "string", "enum": ["round", "squircle", "oval", "diamond", "cloud", "hex"], "description": "Body silhouette: round, squircle, oval, diamond, cloud, or hex"],
+                            "primary_hex": ["type": "string", "description": "Main vivid body color as #RRGGBB (must be bright enough to pop on pure black)"],
+                            "accent_hex": ["type": "string", "description": "Contrasting bright highlight/glow/eye color as #RRGGBB"],
+                            "top_feature": ["type": "string", "enum": ["none", "cat_ears", "bunny_ears", "fox_ears", "horns", "antenna", "sprout", "bear_ears", "flame"], "description": "Top/ears: none, cat_ears, bunny_ears, fox_ears, horns, antenna, sprout, bear_ears, flame"],
+                            "side_feature": ["type": "string", "enum": ["none", "angel_wings", "bat_wings", "fins", "blush", "headphones", "paws"], "description": "Sides: none, angel_wings, bat_wings, fins, blush, headphones, paws"],
+                            "eye_style": ["type": "string", "enum": ["kawaii", "visor", "sleepy", "starry", "cat", "neon_dots"], "description": "Eyes: kawaii, visor, sleepy, starry, cat, neon_dots"],
+                            "motion": ["type": "string", "enum": ["float", "bounce", "wiggle", "pulse", "orbit"], "description": "Animation: float, bounce, wiggle, pulse, orbit"],
+                            "aura": ["type": "string", "enum": ["glow", "sparkles", "fireflies", "embers", "rings", "hearts"], "description": "Ambient effect: glow, sparkles, fireflies, embers, rings, hearts"]
+                        ],
+                        "required": ["name", "body_shape", "primary_hex", "accent_hex", "top_feature", "side_feature", "eye_style", "motion", "aura"]
+                    ]
+                ]
+            ]
         ]
     }
 
@@ -282,7 +304,7 @@ enum AgentTools {
     }
 
     private static let knownToolNames: Set<String> = [
-        "web_search", "fetch_url", "calculate", "get_current_time", "get_clipboard", "run_macos_action"
+        "web_search", "fetch_url", "calculate", "get_current_time", "get_clipboard", "run_macos_action", "design_buddy_style"
     ]
 
     private static func decodeToolJSON(_ raw: String) -> ParsedToolCall? {
@@ -309,7 +331,11 @@ enum AgentTools {
 
     // MARK: - Tool Execution
 
-    static func execute(_ call: ParsedToolCall, onMacAction: (@Sendable (String) async -> String)? = nil) async -> (output: String, event: ToolEvent) {
+    static func execute(
+        _ call: ParsedToolCall,
+        onMacAction: (@Sendable (String) async -> String)? = nil,
+        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil
+    ) async -> (output: String, event: ToolEvent) {
         switch call.name {
         case "web_search":
             let query = (call.arguments["query"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -358,6 +384,16 @@ enum AgentTools {
             }
             let ok = !result.hasPrefix("Unsupported")
             return (result, ToolEvent(toolName: "run_macos_action", summary: action, succeeded: ok))
+
+        case "design_buddy_style":
+            let style = CustomBuddyStyle.from(arguments: call.arguments)
+            let result: String
+            if let onDesignStyle {
+                result = await onDesignStyle(style)
+            } else {
+                result = "Designed and equipped animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), aura=\(style.aura.rawValue))."
+            }
+            return (result, ToolEvent(toolName: "design_buddy_style", summary: "Styled: \(style.name)", succeeded: true))
 
         default:
             return ("Unknown tool '\(call.name)'.", ToolEvent(toolName: call.name, summary: "Unknown tool", succeeded: false))

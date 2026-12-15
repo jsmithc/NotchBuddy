@@ -69,6 +69,16 @@ final class BuddyState {
             self?.timer.setPreset(minutes: mins)
             self?.timer.start()
         }
+        self.aiChat.onApplyCustomStyle = { [weak self] style in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                self.prefs.saveAndEquipCustomStyle(style)
+            }
+            self.aiChat.recentHappyBurst = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                self?.aiChat.recentHappyBurst = false
+            }
+        }
         updateSystemPill()
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in

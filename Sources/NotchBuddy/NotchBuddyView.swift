@@ -194,6 +194,7 @@ struct NotchBuddyView: View {
                             accessory: state.prefs.buddyAccessory,
                             color: state.prefs.buddyPetColor.resolvedColor(accent: accent),
                             mood: state.aiChat.currentMood,
+                            customStyle: state.prefs.activeCustomStyle,
                             size: 18,
                             interactive: false
                         )

@@ -270,6 +270,18 @@ final class BuddyPreferences {
     var hasNamedBuddy: Bool {
         didSet { UserDefaults.standard.set(hasNamedBuddy, forKey: "nb.hasNamedBuddy") }
     }
+    var customBuddyStyles: [CustomBuddyStyle] {
+        didSet {
+            if let data = try? JSONEncoder().encode(customBuddyStyles) {
+                UserDefaults.standard.set(data, forKey: "nb.customBuddyStyles")
+            }
+        }
+    }
+    var activeCustomStyleID: UUID? {
+        didSet {
+            UserDefaults.standard.set(activeCustomStyleID?.uuidString ?? "", forKey: "nb.activeCustomStyleID")
+        }
+    }
     var scratchpadText: String {
         didSet { UserDefaults.standard.set(scratchpadText, forKey: "nb.scratchpad") }
     }
@@ -333,6 +345,17 @@ final class BuddyPreferences {
         self.buddyPetColor = BuddyPetColor(rawValue: d.string(forKey: "nb.buddyPetColor") ?? "") ?? .matchAccent
         self.buddyName = d.string(forKey: "nb.buddyName") ?? "Buddy"
         self.hasNamedBuddy = d.bool(forKey: "nb.hasNamedBuddy")
+        if let styleData = d.data(forKey: "nb.customBuddyStyles"),
+           let decoded = try? JSONDecoder().decode([CustomBuddyStyle].self, from: styleData) {
+            self.customBuddyStyles = decoded
+        } else {
+            self.customBuddyStyles = []
+        }
+        if let idStr = d.string(forKey: "nb.activeCustomStyleID"), !idStr.isEmpty {
+            self.activeCustomStyleID = UUID(uuidString: idStr)
+        } else {
+            self.activeCustomStyleID = nil
+        }
         self.scratchpadText = d.string(forKey: "nb.scratchpad") ?? ""
     }
 
@@ -348,6 +371,30 @@ final class BuddyPreferences {
             }
         } else {
             enabledTabs.insert(tab)
+        }
+    }
+
+    var activeCustomStyle: CustomBuddyStyle? {
+        guard let id = activeCustomStyleID else { return nil }
+        return customBuddyStyles.first(where: { $0.id == id })
+    }
+
+    func saveAndEquipCustomStyle(_ style: CustomBuddyStyle) {
+        if let idx = customBuddyStyles.firstIndex(where: { $0.name.lowercased() == style.name.lowercased() }) {
+            customBuddyStyles[idx] = style
+        } else {
+            customBuddyStyles.insert(style, at: 0)
+            if customBuddyStyles.count > 12 {
+                customBuddyStyles = Array(customBuddyStyles.prefix(12))
+            }
+        }
+        activeCustomStyleID = style.id
+    }
+
+    func deleteCustomStyle(_ id: UUID) {
+        customBuddyStyles.removeAll { $0.id == id }
+        if activeCustomStyleID == id {
+            activeCustomStyleID = nil
         }
     }
 
