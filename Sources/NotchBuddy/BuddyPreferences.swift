@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 
 enum BuddyTab: String, CaseIterable, Codable, Identifiable {
+    case home = "Home"
     case audio = "Audio"
     case clipboard = "Clipboard"
     case files = "Files"
@@ -13,6 +14,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
 
     var icon: String {
         switch self {
+        case .home: return "house.fill"
         case .audio: return "waveform"
         case .clipboard: return "doc.on.clipboard"
         case .files: return "folder.fill"
@@ -24,6 +26,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
 
     var shortTitle: String {
         switch self {
+        case .home: return "Home"
         case .audio: return "Audio"
         case .clipboard: return "Clip"
         case .files: return "Files"
@@ -34,7 +37,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     }
 
     static var mainTabs: [BuddyTab] {
-        [.audio, .clipboard, .files, .aiChat, .tools]
+        [.home, .audio, .clipboard, .files, .aiChat, .tools]
     }
 }
 
@@ -153,12 +156,17 @@ final class BuddyPreferences {
         self.widthPreset = BuddyWidthPreset(rawValue: d.string(forKey: "nb.widthPreset") ?? "") ?? .standard
 
         if let savedTabs = d.stringArray(forKey: "nb.enabledTabs") {
-            let parsed = Set(savedTabs.compactMap { raw -> BuddyTab? in
+            var parsed = Set(savedTabs.compactMap { raw -> BuddyTab? in
                 if raw == "RAM Shelf" { return .files }
                 return BuddyTab(rawValue: raw)
             })
+            if !d.bool(forKey: "nb.migratedHomeTab") {
+                parsed.insert(.home)
+                d.set(true, forKey: "nb.migratedHomeTab")
+            }
             self.enabledTabs = parsed.isEmpty ? Set(BuddyTab.mainTabs) : parsed
         } else {
+            d.set(true, forKey: "nb.migratedHomeTab")
             self.enabledTabs = Set(BuddyTab.mainTabs)
         }
 
@@ -172,7 +180,7 @@ final class BuddyPreferences {
 
     var visibleMainTabs: [BuddyTab] {
         let list = BuddyTab.mainTabs.filter { enabledTabs.contains($0) }
-        return list.isEmpty ? [.audio] : list
+        return list.isEmpty ? [.home] : list
     }
 
     func toggleTab(_ tab: BuddyTab) {

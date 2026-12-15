@@ -184,7 +184,7 @@ struct NotchBuddyView: View {
             // Top Header Row: Left & Right wings strictly flanking the physical camera notch
             HStack(spacing: 0) {
                 // LEFT WING: Workspace Tab Buttons
-                HStack(spacing: 3) {
+                HStack(spacing: 2.5) {
                     ForEach(state.prefs.visibleMainTabs) { tab in
                         let isSelected = (state.selectedTab == tab)
                         let showLabel = isSelected && state.prefs.widthPreset != .compact
@@ -196,12 +196,12 @@ struct NotchBuddyView: View {
                                 state.onRequestKeyFocus?()
                             }
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 3.5) {
                                 Image(systemName: tab.icon)
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                                 if showLabel {
                                     Text(tab.shortTitle)
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 10, weight: .semibold))
                                         .lineLimit(1)
                                 }
                                 if tab == .files && !state.fileCache.items.isEmpty {
@@ -213,7 +213,7 @@ struct NotchBuddyView: View {
                                         .foregroundStyle(.white)
                                 }
                             }
-                            .padding(.horizontal, showLabel ? 8 : 6.5)
+                            .padding(.horizontal, showLabel ? 7 : 5.5)
                             .frame(height: 22)
                             .background(
                                 isSelected ? accent.opacity(0.26) : Color.white.opacity(0.06),
@@ -315,6 +315,8 @@ struct NotchBuddyView: View {
             // Active Tab Content (sits cleanly below the notch)
             Group {
                 switch state.selectedTab {
+                case .home:
+                    HomeTabView(state: state)
                 case .audio:
                     AudioTabView(state: state)
                 case .clipboard:

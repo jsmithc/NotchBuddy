@@ -2,6 +2,427 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - 0. Home Tab (Left: 4 Quick Action Tiles · Right: Live Dynamic Wing Widget)
+struct HomeTabView: View {
+    let state: BuddyState
+    private var accent: Color { state.prefs.accent.color }
+
+    private var leftWidth: CGFloat {
+        state.prefs.widthPreset == .compact ? 210 : 244
+    }
+
+    private let tileColumns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
+
+    private var dateSubtitle: String {
+        let df = DateFormatter()
+        df.dateFormat = "EEEE, MMM d"
+        return df.string(from: Date())
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // LEFT SIDE: 4 Quick Action Tiles (2x2)
+            LazyVGrid(columns: tileColumns, spacing: 8) {
+                QuickActionTile(
+                    title: state.audio.isMuted ? "Unmute" : "Mute",
+                    icon: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    tint: state.audio.isMuted ? .red : accent,
+                    isActive: state.audio.isMuted
+                ) {
+                    state.audio.toggleMute()
+                }
+
+                QuickActionTile(
+                    title: "Screenshot",
+                    icon: "viewfinder",
+                    tint: .cyan,
+                    isActive: false
+                ) {
+                    triggerRegionScreenshot()
+                }
+
+                QuickActionTile(
+                    title: state.showMirror ? "Mirror On" : "Mirror",
+                    icon: state.showMirror ? "video.fill" : "camera.viewfinder",
+                    tint: .green,
+                    isActive: state.showMirror
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        state.showMirror.toggle()
+                    }
+                }
+
+                QuickActionTile(
+                    title: "Sleep",
+                    icon: "moon.fill",
+                    tint: .indigo,
+                    isActive: false
+                ) {
+                    sleepDisplay()
+                }
+            }
+            .frame(width: leftWidth)
+            .frame(maxHeight: .infinity)
+
+            // RIGHT SIDE: Live Widget (expands what the dynamic wings show)
+            liveWingWidget
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var liveWingWidget: some View {
+        if state.showMirror {
+            ZStack(alignment: .topTrailing) {
+                CameraMirrorView()
+                Button {
+                    withAnimation { state.showMirror = false }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(8)
+                }
+                .buttonStyle(.plain)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+        } else if state.audio.track.isPlaying {
+            // Expanded Live Audio Wing
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11)
+                            .fill(
+                                LinearGradient(
+                                    colors: [accent.opacity(0.85), accent.opacity(0.35)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 44, height: 44)
+                        BuddyEqualizer(isPlaying: true, color: .white)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text("LIVE NOW")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(accent)
+                            if state.audio.track.app != .none {
+                                Text("· \(state.audio.track.app.rawValue)")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                        }
+                        Text(state.audio.track.title)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(state.audio.track.artist)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 18) {
+                    Button { state.audio.previousTrack() } label: {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 14))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { state.audio.togglePlayPause() } label: {
+                        Image(systemName: "pause.circle.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { state.audio.nextTrack() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 14))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    if state.timer.isRunning {
+                        Text(state.timer.formattedRemaining)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.22), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .foregroundStyle(.white)
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        } else if state.timer.isRunning {
+            // Expanded Live Timer Wing
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("LIVE TIMER", systemImage: "timer")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Text("\(Int(state.timer.totalSeconds / 60))m")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+
+                Text(state.timer.formattedRemaining)
+                    .font(.system(size: 36, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
+                GeometryReader { geo in
+                    let pct = state.timer.totalSeconds > 0
+                        ? Double(state.timer.totalSeconds - state.timer.remainingSeconds) / Double(state.timer.totalSeconds)
+                        : 0
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.10))
+                        Capsule().fill(Color.orange)
+                            .frame(width: max(0, geo.size.width * min(max(pct, 0), 1)))
+                    }
+                }
+                .frame(height: 5)
+
+                HStack(spacing: 8) {
+                    Button {
+                        state.timer.toggle()
+                    } label: {
+                        Label("Pause", systemImage: "pause.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(Color.orange.opacity(0.25), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        state.timer.reset()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 28, height: 24)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        } else if !state.fileCache.items.isEmpty {
+            // Expanded Live File Cache Wing
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("LIVE CACHE", systemImage: "tray.full.fill")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(accent)
+                    Spacer()
+                    Text("\(state.fileCache.items.count) files · \(state.fileCache.formattedTotalCache)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(state.fileCache.items.prefix(4)) { item in
+                        VStack(spacing: 3) {
+                            Image(nsImage: item.icon)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 32, height: 32)
+                            Text(item.name)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .lineLimit(1)
+                                .frame(width: 60)
+                        }
+                        .padding(6)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                        .onDrag { state.fileCache.itemProvider(for: item) }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 8) {
+                    Button {
+                        state.selectedTab = .files
+                    } label: {
+                        Text("Open Files")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(accent.opacity(0.24), in: Capsule())
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        state.fileCache.shareViaAirDrop(state.fileCache.items)
+                    } label: {
+                        Label("AirDrop", systemImage: "airplayaudio")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        } else {
+            // Idle Live Overview Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.clockText)
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text(dateSubtitle)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
+                            .font(.system(size: 11))
+                            .foregroundStyle(state.isPluggedIn ? .green : accent)
+                        Text("\(state.batteryPercent)%")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                }
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    Button {
+                        state.timer.setPreset(minutes: 15)
+                        state.timer.start()
+                    } label: {
+                        Label("15m Timer", systemImage: "timer")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Color.orange.opacity(0.20), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        state.selectedTab = .aiChat
+                        state.onRequestKeyFocus?()
+                    } label: {
+                        Label("Ask AI", systemImage: "sparkles")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(accent.opacity(0.22), in: Capsule())
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        state.selectedTab = .clipboard
+                    } label: {
+                        Label("Clips", systemImage: "doc.on.clipboard")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
+
+    private func triggerRegionScreenshot() {
+        state.toggleExpanded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-ic"]
+            try? proc.run()
+        }
+    }
+
+    private func sleepDisplay() {
+        state.toggleExpanded()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        proc.arguments = ["displaysleepnow"]
+        try? proc.run()
+    }
+}
+
+private struct QuickActionTile: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let isActive: Bool
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(isActive ? .white : tint)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(
+                        isActive
+                            ? tint.opacity(0.32)
+                            : Color.white.opacity(hovered ? 0.13 : 0.07)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(
+                        isActive ? tint.opacity(0.7) : Color.white.opacity(0.07),
+                        lineWidth: isActive ? 1.2 : 0.6
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(hovered ? 1.02 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: hovered)
+        .onHover { hovered = $0 }
+    }
+}
+
 // MARK: - 1. Audio Tab
 struct AudioTabView: View {
     let state: BuddyState

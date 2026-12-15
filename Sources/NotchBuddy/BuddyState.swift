@@ -12,7 +12,7 @@ final class BuddyState {
     var isPinned: Bool = false
     var isDragTargeted: Bool = false
     var isTypingFieldActive: Bool = false
-    var selectedTab: BuddyTab = .audio
+    var selectedTab: BuddyTab = .home
     var showMirror: Bool = false
     var launchAtLogin: Bool = false
 
@@ -42,7 +42,7 @@ final class BuddyState {
 
     init() {
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
-        self.selectedTab = prefs.visibleMainTabs.first ?? .audio
+        self.selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
         updateSystemPill()
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
@@ -66,8 +66,11 @@ final class BuddyState {
         collapseWork = nil
         if let tab {
             selectedTab = tab
+        } else if !isExpanded {
+            // Open to Home as the main landing page when enabled
+            selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)
         } else if selectedTab != .settings && !prefs.visibleMainTabs.contains(selectedTab) {
-            selectedTab = prefs.visibleMainTabs.first ?? .audio
+            selectedTab = prefs.visibleMainTabs.first ?? .home
         }
         if !isExpanded {
             updateSystemPill()

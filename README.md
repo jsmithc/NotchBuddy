@@ -4,6 +4,7 @@ A customizable native macOS mod for notched MacBooks that turns the camera notch
 
 ## Features
 
+- **Home Dashboard:** Opens by default with 4 Quick Action tiles on the left (`Mute`, `Screenshot`, `Mirror`, `Sleep`) and a **Live Wing Widget** on the right that expands whatever is currently active on the dynamic wings (Now Playing audio, active Timer countdown, or cached Files—plus quick shortcuts when idle).
 - **Clipboard History:** Automatically tracks your recent text & link copies (up to 40 items) with live search, 1-click copy, and pinned snippets.
 - **Files (Drop Folders + Cache):**
   - **Left side — Drop To Folders:** Drag files directly onto customizable folder drop targets (`Downloads`, `Documents`, `Desktop`, `Trash`, or any custom folder via `+`) to move or trash them instantly.
