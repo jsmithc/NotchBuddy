@@ -6,7 +6,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     case audio = "Audio"
     case clipboard = "Clipboard"
     case files = "Files"
-    case aiChat = "AI Chat"
+    case buddy = "Buddy"
     case tools = "More"
     case settings = "Customize"
 
@@ -18,7 +18,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
         case .audio: return "waveform"
         case .clipboard: return "doc.on.clipboard"
         case .files: return "folder.fill"
-        case .aiChat: return "sparkles"
+        case .buddy: return "pawprint.fill"
         case .tools: return "square.grid.2x2"
         case .settings: return "slider.horizontal.3"
         }
@@ -30,14 +30,14 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
         case .audio: return "Audio"
         case .clipboard: return "Clip"
         case .files: return "Files"
-        case .aiChat: return "AI"
+        case .buddy: return "Buddy"
         case .tools: return "More"
         case .settings: return "Edit"
         }
     }
 
     static var mainTabs: [BuddyTab] {
-        [.home, .audio, .clipboard, .files, .aiChat, .tools]
+        [.home, .audio, .clipboard, .files, .buddy, .tools]
     }
 }
 
@@ -255,6 +255,18 @@ final class BuddyPreferences {
     var aiApiKey: String {
         didSet { UserDefaults.standard.set(aiApiKey, forKey: "nb.aiApiKey") }
     }
+    var buddyPetKind: BuddyPetKind {
+        didSet { UserDefaults.standard.set(buddyPetKind.rawValue, forKey: "nb.buddyPetKind") }
+    }
+    var buddyAccessory: BuddyAccessory {
+        didSet { UserDefaults.standard.set(buddyAccessory.rawValue, forKey: "nb.buddyAccessory") }
+    }
+    var buddyPetColor: BuddyPetColor {
+        didSet { UserDefaults.standard.set(buddyPetColor.rawValue, forKey: "nb.buddyPetColor") }
+    }
+    var buddyName: String {
+        didSet { UserDefaults.standard.set(buddyName, forKey: "nb.buddyName") }
+    }
     var scratchpadText: String {
         didSet { UserDefaults.standard.set(scratchpadText, forKey: "nb.scratchpad") }
     }
@@ -279,6 +291,7 @@ final class BuddyPreferences {
         if let savedTabs = d.stringArray(forKey: "nb.enabledTabs") {
             var parsed = Set(savedTabs.compactMap { raw -> BuddyTab? in
                 if raw == "RAM Shelf" { return .files }
+                if raw == "AI Chat" { return .buddy }
                 return BuddyTab(rawValue: raw)
             })
             if !d.bool(forKey: "nb.migratedHomeTabV2") {
@@ -286,9 +299,15 @@ final class BuddyPreferences {
                 d.set(true, forKey: "nb.migratedHomeTabV2")
                 d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
             }
+            if !d.bool(forKey: "nb.migratedBuddyTab") {
+                parsed.insert(.buddy)
+                d.set(true, forKey: "nb.migratedBuddyTab")
+                d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
+            }
             self.enabledTabs = parsed.isEmpty ? Set(BuddyTab.mainTabs) : parsed
         } else {
             d.set(true, forKey: "nb.migratedHomeTabV2")
+            d.set(true, forKey: "nb.migratedBuddyTab")
             self.enabledTabs = Set(BuddyTab.mainTabs)
         }
 
@@ -306,6 +325,10 @@ final class BuddyPreferences {
         self.aiEndpoint = d.string(forKey: "nb.aiEndpoint") ?? provider.defaultEndpoint
         self.aiModel = d.string(forKey: "nb.aiModel") ?? provider.defaultModel
         self.aiApiKey = d.string(forKey: "nb.aiApiKey") ?? ""
+        self.buddyPetKind = BuddyPetKind(rawValue: d.string(forKey: "nb.buddyPetKind") ?? "") ?? .orb
+        self.buddyAccessory = BuddyAccessory(rawValue: d.string(forKey: "nb.buddyAccessory") ?? "") ?? .none
+        self.buddyPetColor = BuddyPetColor(rawValue: d.string(forKey: "nb.buddyPetColor") ?? "") ?? .matchAccent
+        self.buddyName = d.string(forKey: "nb.buddyName") ?? "Buddy"
         self.scratchpadText = d.string(forKey: "nb.scratchpad") ?? ""
     }
 

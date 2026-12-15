@@ -60,6 +60,7 @@ struct NotchBuddyView: View {
         return state.audio.track.isPlaying
             || state.timer.isRunning
             || !state.fileCache.items.isEmpty
+            || state.aiChat.isSending
             || state.prefs.showTelemetry
     }
 
@@ -187,7 +188,16 @@ struct NotchBuddyView: View {
                 .padding(.trailing, 12)
             } else if hasWingActivity {
                 HStack(spacing: 5) {
-                    if state.audio.track.isPlaying {
+                    if state.aiChat.isSending {
+                        BuddyPetView(
+                            kind: state.prefs.buddyPetKind,
+                            accessory: state.prefs.buddyAccessory,
+                            color: state.prefs.buddyPetColor.resolvedColor(accent: accent),
+                            mood: state.aiChat.currentMood,
+                            size: 18,
+                            interactive: false
+                        )
+                    } else if state.audio.track.isPlaying {
                         BuddyEqualizer(isPlaying: true, color: accent)
                     } else if !state.fileCache.items.isEmpty {
                         Image(systemName: "folder.fill")
@@ -206,7 +216,12 @@ struct NotchBuddyView: View {
                 Spacer(minLength: geometry.notchWidth)
 
                 HStack(spacing: 4) {
-                    if state.timer.isRunning {
+                    if state.aiChat.isSending {
+                        Text(state.aiChat.currentMood.label)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(state.prefs.buddyPetColor.resolvedColor(accent: accent))
+                            .lineLimit(1)
+                    } else if state.timer.isRunning {
                         Text(state.timer.formattedRemaining)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(Color.orange)
@@ -251,7 +266,7 @@ struct NotchBuddyView: View {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                 state.selectedTab = tab
                             }
-                            if tab == .aiChat || tab == .clipboard || tab == .tools {
+                            if tab == .buddy || tab == .clipboard || tab == .tools {
                                 state.onRequestKeyFocus?()
                             }
                         } label: {
@@ -382,8 +397,8 @@ struct NotchBuddyView: View {
                     ClipboardTabView(state: state)
                 case .files:
                     FilesTabView(state: state)
-                case .aiChat:
-                    AIChatTabView(state: state)
+                case .buddy:
+                    BuddyChatTabView(state: state)
                 case .tools:
                     ToolsTabView(state: state)
                 case .settings:

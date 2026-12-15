@@ -41,6 +41,29 @@ final class AIChatController {
     var persona: AgentPersona = .assistant
     var isSending: Bool = false
     var activeToolStatus: String?
+    var recentHappyBurst: Bool = false
+
+    var currentMood: BuddyMood {
+        if recentHappyBurst { return .happy }
+        if let status = activeToolStatus?.lowercased() {
+            if status.contains("search") || status.contains("read") || status.contains("check") || status.contains("calc") || status.contains("run") {
+                return .searching
+            }
+            if status.contains("think") {
+                return .thinking
+            }
+        }
+        if isSending {
+            if let last = messages.last, last.role == .assistant, !last.text.isEmpty {
+                return .speaking
+            }
+            return .thinking
+        }
+        if !draft.trimmingCharacters(in: .whitespaces).isEmpty {
+            return .listening
+        }
+        return .idle
+    }
 
     var onStartTimerMinutes: (@MainActor @Sendable (Int) -> Void)?
 
@@ -119,6 +142,7 @@ final class AIChatController {
         let model = prefs.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = prefs.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentPersona = persona
+        let buddyName = prefs.buddyName
         let timerCallback = onStartTimerMinutes
 
         Task {
@@ -129,6 +153,7 @@ final class AIChatController {
                     model: model,
                     apiKey: apiKey,
                     persona: currentPersona,
+                    buddyName: buddyName,
                     history: history,
                     latestAttachment: attachment,
                     onMacAction: { action in
@@ -174,6 +199,10 @@ final class AIChatController {
                     }
                     self.activeToolStatus = nil
                     self.isSending = false
+                    self.recentHappyBurst = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                        self?.recentHappyBurst = false
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -181,6 +210,10 @@ final class AIChatController {
                     self.messages.append(ChatMessage(role: .error, text: error.localizedDescription, attachmentName: nil, timestamp: Date()))
                     self.activeToolStatus = nil
                     self.isSending = false
+                    self.recentHappyBurst = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                        self?.recentHappyBurst = false
+                    }
                 }
             }
         }
@@ -194,6 +227,7 @@ final class AIChatController {
         model: String,
         apiKey: String,
         persona: AgentPersona,
+        buddyName: String = "Buddy",
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)? = nil,
@@ -208,6 +242,7 @@ final class AIChatController {
         df.dateFormat = "EEEE, MMM d, yyyy h:mm a zzz"
         let systemPrompt = PromptBuilder.systemPrompt(
             persona: persona,
+            buddyName: buddyName,
             tier: tier,
             isLocalOrCluster: (provider == .local || provider == .lapis),
             currentDateString: df.string(from: Date()),

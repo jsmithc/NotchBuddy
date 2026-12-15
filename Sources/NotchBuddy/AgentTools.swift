@@ -50,19 +50,21 @@ enum ModelSizeTier: String, Sendable {
 enum PromptBuilder {
     static func systemPrompt(
         persona: AgentPersona,
+        buddyName: String = "Buddy",
         tier: ModelSizeTier,
         isLocalOrCluster: Bool,
         currentDateString: String,
         useXMLToolFallback: Bool = false
     ) -> String {
+        let name = buddyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Buddy" : buddyName
         let personaDirective: String = {
             switch persona {
             case .assistant:
-                return "You are NotchBuddy, a helpful, concise macOS notch assistant."
+                return "You are \(name), the user's friendly, concise NotchBuddy macOS companion."
             case .coder:
-                return "You are NotchBuddy Coder: direct, accurate code and shell answers with minimal fluff."
+                return "You are \(name) (NotchBuddy Coder): direct, accurate code and shell answers with minimal fluff."
             case .concise:
-                return "You are NotchBuddy Concise: reply in 1–3 crisp sentences or tight bullets."
+                return "You are \(name) (NotchBuddy Concise): reply in 1–3 crisp sentences or tight bullets."
             }
         }()
 

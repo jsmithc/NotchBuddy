@@ -385,10 +385,10 @@ struct HomeTabView: View {
                     .buttonStyle(.plain)
 
                     Button {
-                        state.selectedTab = .aiChat
+                        state.selectedTab = .buddy
                         state.onRequestKeyFocus?()
                     } label: {
-                        Label("Ask AI", systemImage: "sparkles")
+                        Label("Ask \(state.prefs.buddyName.isEmpty ? "Buddy" : state.prefs.buddyName)", systemImage: "pawprint.fill")
                             .font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -1301,23 +1301,193 @@ private func extractFileURLs(from providers: [NSItemProvider], onReady: @escapin
     return true
 }
 
-// MARK: - 4. AI Chat Tab (Live Token Streaming + Vision/File Context)
-struct AIChatTabView: View {
+// MARK: - 4. Buddy Tab (Animated Pet Companion + Streaming + Tools + Web Search)
+struct BuddyChatTabView: View {
     let state: BuddyState
     @FocusState private var inputFocused: Bool
+    @State private var showPetStudio = false
 
     private var accent: Color { state.prefs.accent.color }
+    private var petColor: Color { state.prefs.buddyPetColor.resolvedColor(accent: accent) }
+    private var displayName: String {
+        let trimmed = state.prefs.buddyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Buddy" : trimmed
+    }
 
     var body: some View {
-        VStack(spacing: 7) {
+        HStack(spacing: 10) {
+            // LEFT COLUMN: Live Animated Buddy Pet Stage
+            VStack(spacing: 6) {
+                BuddyPetView(
+                    kind: state.prefs.buddyPetKind,
+                    accessory: state.prefs.buddyAccessory,
+                    color: petColor,
+                    mood: state.aiChat.currentMood,
+                    size: state.prefs.widthPreset == .compact ? 54 : 64,
+                    interactive: true
+                )
+
+                Text(displayName)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(state.aiChat.currentMood.label)
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(petColor.opacity(0.22), in: Capsule())
+                    .foregroundStyle(petColor)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+                        showPetStudio.toggle()
+                    }
+                } label: {
+                    Label(showPetStudio ? "Chat" : "Style", systemImage: showPetStudio ? "bubble.left.fill" : "paintpalette.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4.5)
+                        .background(showPetStudio ? petColor.opacity(0.30) : Color.white.opacity(0.10), in: Capsule())
+                        .foregroundStyle(showPetStudio ? .white : .white.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(10)
+            .frame(width: state.prefs.widthPreset == .compact ? 112 : 128)
+            .frame(maxHeight: .infinity)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+
+            // RIGHT COLUMN: Pet Customizer Studio OR Live Buddy Chat
+            if showPetStudio {
+                petStudioPanel
+                    .padding(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                chatPanel
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var petStudioPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Customize Your Buddy")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                TextField("Name", text: Binding(
+                    get: { state.prefs.buddyName },
+                    set: { state.prefs.buddyName = $0 }
+                ))
+                .textFieldStyle(.plain)
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .frame(width: 104)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .focused($inputFocused)
+                .onChange(of: inputFocused) { _, focused in state.isTypingFieldActive = focused }
+            }
+
+            // 5 Animated Pet Choices
             HStack(spacing: 6) {
+                ForEach(BuddyPetKind.allCases) { kind in
+                    let selected = (state.prefs.buddyPetKind == kind)
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            state.prefs.buddyPetKind = kind
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            BuddyPetView(
+                                kind: kind,
+                                accessory: state.prefs.buddyAccessory,
+                                color: petColor,
+                                mood: .idle,
+                                size: 28,
+                                interactive: false
+                            )
+                            Text(kind.rawValue)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                            Text(kind.subtitle)
+                                .font(.system(size: 8))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(selected ? petColor : Color.clear, lineWidth: 1.1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // Pet Color Swatches
+            HStack(spacing: 6) {
+                Text("Color")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                ForEach(BuddyPetColor.allCases) { c in
+                    let swatch = c.resolvedColor(accent: accent)
+                    let selected = (state.prefs.buddyPetColor == c)
+                    Button {
+                        state.prefs.buddyPetColor = c
+                    } label: {
+                        Circle()
+                            .fill(swatch)
+                            .frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(.white, lineWidth: selected ? 2 : 0))
+                    }
+                    .buttonStyle(.plain)
+                    .help(c.rawValue)
+                }
+            }
+
+            // Accessories
+            HStack(spacing: 5) {
+                Text("Gear")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                ForEach(BuddyAccessory.allCases) { acc in
+                    let selected = (state.prefs.buddyAccessory == acc)
+                    Button(acc.rawValue) {
+                        state.prefs.buddyAccessory = acc
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
+                    .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var chatPanel: some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 5) {
                 ForEach(AgentPersona.allCases) { persona in
                     Button(persona.rawValue) { state.aiChat.persona = persona }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 7)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 3)
-                        .background(state.aiChat.persona == persona ? accent.opacity(0.28) : Color.white.opacity(0.07), in: Capsule())
+                        .background(state.aiChat.persona == persona ? petColor.opacity(0.28) : Color.white.opacity(0.07), in: Capsule())
                         .foregroundStyle(state.aiChat.persona == persona ? .white : .white.opacity(0.6))
                 }
 
@@ -1353,7 +1523,7 @@ struct AIChatTabView: View {
                     Button("Scan Local & Lapis Models") {
                         state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
                     }
-                    Button("AI Setup...") {
+                    Button("Buddy Setup...") {
                         state.selectedTab = .settings
                     }
                 } label: {
@@ -1377,7 +1547,7 @@ struct AIChatTabView: View {
                 if !state.aiChat.messages.isEmpty {
                     Button("Clear") { state.aiChat.clear() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.55))
                 }
             }
@@ -1386,12 +1556,13 @@ struct AIChatTabView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     if state.aiChat.messages.isEmpty {
                         VStack(spacing: 4) {
-                            Text("Quick Streaming Chat · \(state.aiChat.persona.rawValue)")
+                            Text("Hey! I'm \(displayName) — tap me to pet!")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.85))
-                            Text("Tap the paperclip to attach a cached file or screenshot (Vision supported)")
+                                .foregroundStyle(.white.opacity(0.88))
+                            Text("Web search, tools & Vision ready · click Style to change my look")
                                 .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(.white.opacity(0.48))
+                                .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
@@ -1399,7 +1570,7 @@ struct AIChatTabView: View {
                         LazyVStack(alignment: .leading, spacing: 6) {
                             ForEach(state.aiChat.messages) { msg in
                                 HStack(alignment: .top, spacing: 6) {
-                                    if msg.role == .user { Spacer(minLength: 40) }
+                                    if msg.role == .user { Spacer(minLength: 28) }
 
                                     VStack(alignment: .leading, spacing: 3) {
                                         if let attName = msg.attachmentName {
@@ -1415,7 +1586,7 @@ struct AIChatTabView: View {
                                                         .padding(.horizontal, 6)
                                                         .padding(.vertical, 2)
                                                         .background(Color.white.opacity(0.10), in: Capsule())
-                                                        .foregroundStyle(ev.succeeded ? accent : .orange)
+                                                        .foregroundStyle(ev.succeeded ? petColor : .orange)
                                                         .lineLimit(1)
                                                 }
                                             }
@@ -1440,12 +1611,12 @@ struct AIChatTabView: View {
                                         RoundedRectangle(cornerRadius: 10)
                                             .fill(
                                                 msg.role == .user
-                                                    ? accent.opacity(0.30)
+                                                    ? petColor.opacity(0.28)
                                                     : (msg.role == .error ? Color.red.opacity(0.14) : Color.white.opacity(0.08))
                                             )
                                     )
 
-                                    if msg.role != .user { Spacer(minLength: 30) }
+                                    if msg.role != .user { Spacer(minLength: 20) }
                                 }
                                 .id(msg.id)
                             }
@@ -1463,7 +1634,7 @@ struct AIChatTabView: View {
                 HStack(spacing: 6) {
                     Label(att.name, systemImage: att.imagePNG != nil ? "photo.fill" : "doc.text.fill")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(petColor)
                     Button { state.aiChat.pendingAttachment = nil } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
@@ -1474,7 +1645,7 @@ struct AIChatTabView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(accent.opacity(0.14), in: Capsule())
+                .background(petColor.opacity(0.14), in: Capsule())
             }
 
             HStack(spacing: 6) {
@@ -1483,14 +1654,14 @@ struct AIChatTabView: View {
                 } label: {
                     Image(systemName: "paperclip")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(state.aiChat.pendingAttachment != nil ? accent : .white.opacity(0.75))
+                        .foregroundStyle(state.aiChat.pendingAttachment != nil ? petColor : .white.opacity(0.75))
                         .frame(width: 26, height: 26)
                         .background(Color.white.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Attach latest cached file or clipboard image/text")
 
-                TextField("Ask your AI agent...", text: Binding(
+                TextField("Ask \(displayName) anything...", text: Binding(
                     get: { state.aiChat.draft },
                     set: { state.aiChat.draft = $0 }
                 ))
@@ -1511,14 +1682,13 @@ struct AIChatTabView: View {
                     } else {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(petColor)
                     }
                 }
                 .buttonStyle(.plain)
                 .disabled(state.aiChat.isSending)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -1767,7 +1937,7 @@ struct CustomizeTabView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
-                        Text("AI Agent")
+                        Text("Buddy Setup")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.88))
                         Spacer()

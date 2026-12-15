@@ -161,7 +161,7 @@ final class BuddyState {
             }
             onLayoutChange?()
         }
-        if selectedTab == .aiChat || selectedTab == .settings {
+        if selectedTab == .buddy || selectedTab == .settings {
             onRequestKeyFocus?()
         }
     }
