@@ -1,0 +1,146 @@
+import AppKit
+import Foundation
+import IOKit
+import Observation
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+@Observable
+final class BuddyState {
+    var isExpanded: Bool = false
+    var isPinned: Bool = false
+    var isDragTargeted: Bool = false
+    var isTypingFieldActive: Bool = false
+    var selectedTab: BuddyTab = .audio
+    var showMirror: Bool = false
+    var launchAtLogin: Bool = false
+
+    var batteryPercent: Int = 100
+    var isPluggedIn: Bool = false
+    var clockText: String = ""
+
+    let prefs = BuddyPreferences()
+    let audio = AudioController()
+    let clipboard = ClipboardMonitor()
+    let ramShelf = RAMShelfStore()
+    let aiChat = AIChatController()
+    let timer = TimerController()
+    let updater = UpdateManager()
+
+    var onLayoutChange: (() -> Void)?
+    var onRequestKeyFocus: (() -> Void)?
+
+    private var clockTimer: Timer?
+    private var collapseWork: DispatchWorkItem?
+    private let formatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "h:mm a"
+        return df
+    }()
+
+    init() {
+        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        self.selectedTab = prefs.visibleMainTabs.first ?? .audio
+        updateSystemPill()
+
+        clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.updateSystemPill() }
+        }
+        if let clockTimer { RunLoop.main.add(clockTimer, forMode: .common) }
+    }
+
+    func stop() {
+        clockTimer?.invalidate()
+        clockTimer = nil
+        audio.stop()
+        clipboard.stop()
+        timer.pause()
+        updater.stop()
+        ramShelf.clear()
+    }
+
+    func expand(tab: BuddyTab? = nil) {
+        collapseWork?.cancel()
+        collapseWork = nil
+        if let tab {
+            selectedTab = tab
+        } else if selectedTab != .settings && !prefs.visibleMainTabs.contains(selectedTab) {
+            selectedTab = prefs.visibleMainTabs.first ?? .audio
+        }
+        if !isExpanded {
+            updateSystemPill()
+            audio.refresh()
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.84, blendDuration: 0.12)) {
+                isExpanded = true
+            }
+            onLayoutChange?()
+        }
+        if selectedTab == .aiChat || selectedTab == .settings {
+            onRequestKeyFocus?()
+        }
+    }
+
+    func scheduleCollapse(delay: TimeInterval = 0.14) {
+        guard !isPinned, !isDragTargeted else { return }
+        collapseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.isPinned, !self.isDragTargeted else { return }
+                self.isTypingFieldActive = false
+                self.showMirror = false
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {
+                    self.isExpanded = false
+                }
+                self.onLayoutChange?()
+            }
+        }
+        collapseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func cancelCollapse() {
+        collapseWork?.cancel()
+        collapseWork = nil
+    }
+
+    func toggleExpanded() {
+        if isExpanded {
+            isPinned = false
+            isTypingFieldActive = false
+            showMirror = false
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {
+                isExpanded = false
+            }
+            onLayoutChange?()
+        } else {
+            expand()
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        }
+    }
+
+    func updateSystemPill() {
+        clockText = formatter.string(from: Date())
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return }
+        defer { IOObjectRelease(service) }
+        var propsRef: Unmanaged<CFMutableDictionary>?
+        if IORegistryEntryCreateCFProperties(service, &propsRef, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+           let props = propsRef?.takeRetainedValue() as? [String: Any] {
+            batteryPercent = (props["CurrentCapacity"] as? NSNumber)?.intValue ?? batteryPercent
+            isPluggedIn = (props["ExternalConnected"] as? Bool) ?? isPluggedIn
+        }
+    }
+}

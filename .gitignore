@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+.swiftpm/
+NotchBuddy.app/
+*.zip
+*.sha256
+*.xcodeproj/
+*.xcworkspace/
