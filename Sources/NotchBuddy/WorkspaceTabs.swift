@@ -11,11 +11,6 @@ struct HomeTabView: View {
         state.prefs.widthPreset == .compact ? 210 : 244
     }
 
-    private let tileColumns = [
-        GridItem(.flexible(), spacing: 7),
-        GridItem(.flexible(), spacing: 7)
-    ]
-
     private var dateSubtitle: String {
         let df = DateFormatter()
         df.dateFormat = "EEEE, MMM d"
@@ -23,46 +18,52 @@ struct HomeTabView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            // LEFT SIDE: 4 Quick Action Tiles (2x2)
-            LazyVGrid(columns: tileColumns, spacing: 7) {
-                QuickActionTile(
-                    title: state.audio.isMuted ? "Unmute" : "Mute",
-                    icon: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    tint: state.audio.isMuted ? .red : accent,
-                    isActive: state.audio.isMuted
-                ) {
-                    state.audio.toggleMute()
-                }
+        HStack(alignment: .center, spacing: 10) {
+            // LEFT SIDE: 4 Quick Action Tiles (exact 2x2 grid aligned flush with right widget)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    QuickActionTile(
+                        title: state.audio.isMuted ? "Unmute" : "Mute",
+                        icon: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                        tint: state.audio.isMuted ? .red : accent,
+                        isActive: state.audio.isMuted
+                    ) {
+                        state.audio.toggleMute()
+                    }
 
-                QuickActionTile(
-                    title: "Screenshot",
-                    icon: "viewfinder",
-                    tint: .cyan,
-                    isActive: false
-                ) {
-                    triggerRegionScreenshot()
-                }
-
-                QuickActionTile(
-                    title: state.showMirror ? "Mirror On" : "Mirror",
-                    icon: state.showMirror ? "video.fill" : "camera.viewfinder",
-                    tint: .green,
-                    isActive: state.showMirror
-                ) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        state.showMirror.toggle()
+                    QuickActionTile(
+                        title: "Screenshot",
+                        icon: "viewfinder",
+                        tint: .cyan,
+                        isActive: false
+                    ) {
+                        triggerRegionScreenshot()
                     }
                 }
+                .frame(maxHeight: .infinity)
 
-                QuickActionTile(
-                    title: "Sleep",
-                    icon: "moon.fill",
-                    tint: .indigo,
-                    isActive: false
-                ) {
-                    sleepDisplay()
+                HStack(spacing: 8) {
+                    QuickActionTile(
+                        title: state.showMirror ? "Mirror On" : "Mirror",
+                        icon: state.showMirror ? "video.fill" : "camera.viewfinder",
+                        tint: .green,
+                        isActive: state.showMirror
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            state.showMirror.toggle()
+                        }
+                    }
+
+                    QuickActionTile(
+                        title: "Sleep",
+                        icon: "moon.fill",
+                        tint: .indigo,
+                        isActive: false
+                    ) {
+                        sleepDisplay()
+                    }
                 }
+                .frame(maxHeight: .infinity)
             }
             .frame(width: leftWidth)
             .frame(maxHeight: .infinity)
@@ -166,6 +167,7 @@ struct HomeTabView: View {
                 .foregroundStyle(.white)
             }
             .padding(11)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else if state.timer.isRunning {
             // Expanded Live Timer Wing
@@ -223,6 +225,7 @@ struct HomeTabView: View {
                 }
             }
             .padding(11)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else if !state.fileCache.items.isEmpty {
             // Expanded Live File Cache Wing
@@ -286,6 +289,7 @@ struct HomeTabView: View {
                 }
             }
             .padding(11)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         } else {
             // Idle Live Overview Card
@@ -356,6 +360,7 @@ struct HomeTabView: View {
                 }
             }
             .padding(11)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }
     }
@@ -399,10 +404,9 @@ private struct QuickActionTile: View {
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 58)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 14)
                     .fill(
                         isActive
                             ? tint.opacity(0.32)
@@ -418,6 +422,8 @@ private struct QuickActionTile: View {
             )
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
         .scaleEffect(hovered ? 1.02 : 1.0)
         .animation(.easeOut(duration: 0.14), value: hovered)
         .onHover { hovered = $0 }
