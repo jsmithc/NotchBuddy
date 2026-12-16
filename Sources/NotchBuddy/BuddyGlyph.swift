@@ -2,7 +2,15 @@ import SwiftUI
 
 extension BuddyPetKind {
     var glyphName: String {
-        switch self { case .orb: return "orb"; case .cat: return "cat"; case .pup: return "dog"; case .spirit: return "ghost"; case .bot: return "robot" }
+        switch self {
+        case .orb: return "orb"
+        case .cat: return "cat"
+        case .pup: return "dog"
+        case .spirit: return "ghost"
+        case .bot: return "robot"
+        case .eva02: return "eva02"
+        case .shinji: return "shinji"
+        }
     }
 }
 
@@ -45,32 +53,41 @@ struct BuddyGlyph: View {
             }
 
             let face = customStyle?.iconFace ?? .dots
-            switch face {
-            case .visor:
-                context.fill(Path(roundedRect: CGRect(x: 7, y: 12, width: 10, height: 3), cornerRadius: 1.5), with: .color(.black.opacity(0.9)))
-            case .dots:
-                for x in [8.2, 13.8] {
-                    context.fill(Path(roundedRect: CGRect(x: x, y: 11.8, width: 2, height: 2.9), cornerRadius: 1), with: .color(.black.opacity(0.9)))
+            if customStyle == nil && name == "eva02" {
+                // Iconic 4 optical sensor dots of Evangelion Unit-02
+                for y in [10.4, 13.8] {
+                    for x in [7.8, 14.0] {
+                        context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2.2, height: 2.0)), with: .color(.black.opacity(0.92)))
+                    }
                 }
-            case .snout:
-                for x in [8.4, 13.8] {
-                    context.fill(Path(ellipseIn: CGRect(x: x, y: 10.6, width: 1.9, height: 2.4)), with: .color(.black.opacity(0.9)))
+            } else {
+                switch face {
+                case .visor:
+                    context.fill(Path(roundedRect: CGRect(x: 7, y: 12, width: 10, height: 3), cornerRadius: 1.5), with: .color(.black.opacity(0.9)))
+                case .dots:
+                    for x in [8.2, 13.8] {
+                        context.fill(Path(roundedRect: CGRect(x: x, y: 11.8, width: 2, height: 2.9), cornerRadius: 1), with: .color(.black.opacity(0.9)))
+                    }
+                case .snout:
+                    for x in [8.4, 13.8] {
+                        context.fill(Path(ellipseIn: CGRect(x: x, y: 10.6, width: 1.9, height: 2.4)), with: .color(.black.opacity(0.9)))
+                    }
+                    // Crisp snout nostrils at lower muzzle
+                    context.fill(Path(ellipseIn: CGRect(x: 9.6, y: 16.4, width: 1.5, height: 1.8)), with: .color(.black.opacity(0.88)))
+                    context.fill(Path(ellipseIn: CGRect(x: 12.9, y: 16.4, width: 1.5, height: 1.8)), with: .color(.black.opacity(0.88)))
+                case .beak:
+                    for x in [8.0, 14.0] {
+                        context.fill(Path(ellipseIn: CGRect(x: x, y: 11.2, width: 2, height: 2.4)), with: .color(.black.opacity(0.9)))
+                    }
+                    var beak = Path()
+                    beak.move(to: CGPoint(x: 10.2, y: 14.5))
+                    beak.addLine(to: CGPoint(x: 13.8, y: 14.5))
+                    beak.addLine(to: CGPoint(x: 12.0, y: 17.6))
+                    beak.closeSubpath()
+                    context.fill(beak, with: .color(.black.opacity(0.9)))
+                case .none:
+                    break
                 }
-                // Crisp snout nostrils at lower muzzle
-                context.fill(Path(ellipseIn: CGRect(x: 9.6, y: 16.4, width: 1.5, height: 1.8)), with: .color(.black.opacity(0.88)))
-                context.fill(Path(ellipseIn: CGRect(x: 12.9, y: 16.4, width: 1.5, height: 1.8)), with: .color(.black.opacity(0.88)))
-            case .beak:
-                for x in [8.0, 14.0] {
-                    context.fill(Path(ellipseIn: CGRect(x: x, y: 11.2, width: 2, height: 2.4)), with: .color(.black.opacity(0.9)))
-                }
-                var beak = Path()
-                beak.move(to: CGPoint(x: 10.2, y: 14.5))
-                beak.addLine(to: CGPoint(x: 13.8, y: 14.5))
-                beak.addLine(to: CGPoint(x: 12.0, y: 17.6))
-                beak.closeSubpath()
-                context.fill(beak, with: .color(.black.opacity(0.9)))
-            case .none:
-                break
             }
         }
         .accessibilityHidden(true)

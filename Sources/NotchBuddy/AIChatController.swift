@@ -53,8 +53,13 @@ struct ChatSession: Identifiable, Codable {
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     var isSending: Bool = false
+    var isStreamingText: Bool = false
     var loadingStatus: String?
     var activeToolStatus: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, messages, draft, pendingAttachment, persona, createdAt, updatedAt
+    }
 
     init(id: UUID = UUID(), title: String = "New Chat", persona: AgentPersona = .assistant) {
         self.id = id
@@ -149,22 +154,23 @@ final class AIChatController {
         sessions.indices.contains(activeIndex) ? sessions[activeIndex].activeToolStatus : nil
     }
 
+    var isStreamingText: Bool {
+        sessions.indices.contains(activeIndex) ? sessions[activeIndex].isStreamingText : false
+    }
+
     var currentMood: BuddyMood {
-        if recentHappyBurst { return .happy }
+        if loadingStatus != nil { return .thinking }
         if let status = activeToolStatus?.lowercased() {
-            if status.contains("search") || status.contains("read") || status.contains("check") || status.contains("calc") || status.contains("run") {
+            if status.contains("search") || status.contains("read") || status.contains("screen") || status.contains("grep") || status.contains("list") || status.contains("check") || status.contains("calc") || status.contains("run") {
                 return .searching
-            }
-            if status.contains("think") {
-                return .thinking
-            }
-        }
-        if isSending {
-            if let last = messages.last, last.role == .assistant, !last.text.isEmpty {
-                return .speaking
             }
             return .thinking
         }
+        if isSending {
+            // ONLY appear to be talking while response tokens are actively streaming to the user!
+            return isStreamingText ? .speaking : .thinking
+        }
+        if recentHappyBurst { return .happy }
         if !draft.trimmingCharacters(in: .whitespaces).isEmpty {
             return .listening
         }
@@ -319,6 +325,7 @@ final class AIChatController {
         sessions[sessionIdx].messages.append(assistantPlaceholder)
         let targetID = assistantPlaceholder.id
         sessions[sessionIdx].isSending = true
+        sessions[sessionIdx].isStreamingText = false
         sessions[sessionIdx].activeToolStatus = nil
         sessions[sessionIdx].updatedAt = Date()
 
@@ -336,7 +343,7 @@ final class AIChatController {
             defer {
                 if managedLocal { LocalModelRuntime.shared.finish(idleSeconds: idleSeconds) }
                 self.tasks[targetSessionID] = nil
-                self.mutateSession(targetSessionID) { $0.loadingStatus = nil; $0.isSending = false }
+                self.mutateSession(targetSessionID) { $0.loadingStatus = nil; $0.isSending = false; $0.isStreamingText = false }
             }
             do {
                 await self.beforeSend?()
@@ -387,7 +394,13 @@ final class AIChatController {
                     },
                     onToolStatus: { status in
                         await MainActor.run {
-                            self.mutateSession(targetSessionID) { $0.activeToolStatus = status; if status != nil { $0.loadingStatus = nil } }
+                            self.mutateSession(targetSessionID) {
+                                $0.activeToolStatus = status
+                                if status != nil {
+                                    $0.loadingStatus = nil
+                                    $0.isStreamingText = false
+                                }
+                            }
                         }
                     },
                     onToolEvent: { event in
@@ -405,6 +418,7 @@ final class AIChatController {
                                 if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
                                     session.messages[idx].text = ""
                                 }
+                                session.isStreamingText = false
                             }
                         }
                     },
@@ -412,7 +426,11 @@ final class AIChatController {
                         await MainActor.run {
                             self.mutateSession(targetSessionID) { session in
                                 if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
+                                    let grew = fullCleanText != session.messages[idx].text && !fullCleanText.isEmpty
                                     session.messages[idx].text = fullCleanText
+                                    if grew && session.activeToolStatus == nil {
+                                        session.isStreamingText = true
+                                    }
                                 }
                                 session.loadingStatus = nil
                                 session.updatedAt = Date()
@@ -428,6 +446,7 @@ final class AIChatController {
                         }
                         session.activeToolStatus = nil
                         session.isSending = false
+                        session.isStreamingText = false
                         session.updatedAt = Date()
                     }
                     self.recentHappyBurst = true
@@ -444,11 +463,11 @@ final class AIChatController {
                         if !cancelled { session.messages.append(ChatMessage(role: .error, text: error.localizedDescription, attachmentName: nil, timestamp: Date())) }
                         session.activeToolStatus = nil
                         session.isSending = false
+                        session.isStreamingText = false
                         session.updatedAt = Date()
                     }
-                    self.recentHappyBurst = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                        self?.recentHappyBurst = false
+                    if !cancelled {
+                        self.recentHappyBurst = false
                     }
                 }
             }
@@ -511,6 +530,7 @@ final class AIChatController {
                 endpoint: endpoint,
                 model: resolvedModel,
                 apiKey: apiKey,
+                persona: persona,
                 systemPrompt: systemPrompt,
                 history: history,
                 latestAttachment: latestAttachment,
@@ -526,6 +546,7 @@ final class AIChatController {
                 endpoint: endpoint,
                 model: resolvedModel,
                 apiKey: apiKey,
+                persona: persona,
                 systemPrompt: systemPrompt,
                 history: history,
                 latestAttachment: latestAttachment,
@@ -589,9 +610,16 @@ final class AIChatController {
             }
         }
 
-        let maxRounds = 4
+        let maxRounds = (persona == .coder) ? 12 : 5
         var useNativeTools = provider != .lapisCrew
-        let maxTokens: Int = (tier == .small) ? 1024 : (tier == .medium ? 1536 : 2048)
+        var allowVisionPayloads = true
+        let toolsSchema = AgentTools.openAIToolsSchema(for: persona)
+        let maxTokens: Int = {
+            if persona == .coder {
+                return (tier == .small) ? 2048 : (tier == .medium ? 3072 : 4096)
+            }
+            return (tier == .small) ? 1024 : (tier == .medium ? 1536 : 2048)
+        }()
 
         for round in 0..<maxRounds {
             let result = try await streamOpenAITurn(
@@ -600,7 +628,8 @@ final class AIChatController {
                 apiKey: apiKey,
                 messages: apiMessages,
                 includeTools: useNativeTools,
-                temperature: tier == .small ? 0.2 : 0.5,
+                toolsSchema: toolsSchema,
+                temperature: persona == .coder ? 0.15 : (tier == .small ? 0.2 : 0.5),
                 maxTokens: maxTokens,
                 onThinking: {
                     await onToolStatus("Thinking…")
@@ -610,6 +639,13 @@ final class AIChatController {
                     await onTextUpdate(visible)
                 }
             )
+
+            // If server rejected multimodal image_url (text-only local model), strip image blocks and retry cleanly with OCR text!
+            if result.rejectedToolsSchema && allowVisionPayloads && Self.containsImagePayload(apiMessages) {
+                allowVisionPayloads = false
+                apiMessages = Self.stripImagePayloads(apiMessages)
+                continue
+            }
 
             // If server rejected `tools` schema (older local backends), switch system prompt to XML fallback and retry once
             if result.rejectedToolsSchema && useNativeTools {
@@ -650,26 +686,37 @@ final class AIChatController {
 
             // Execute tool calls and feed observations back
             await onResetAnswerText()
+            let maxCallsPerRound = (persona == .coder) ? 4 : 3
 
             if usedTextFallback {
                 apiMessages.append(["role": "assistant", "content": result.rawContent])
                 var observationBlocks: [String] = []
-                for tc in toolCalls.prefix(2) {
+                var capturedImages: [Data] = []
+                for tc in toolCalls.prefix(maxCallsPerRound) {
                     await onToolStatus(statusLabel(for: tc))
-                    let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
+                    let exec = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle)
-                    await onToolEvent(event)
-                    observationBlocks.append("Tool `\(tc.name)` result:\n\(output)")
+                    await onToolEvent(exec.event)
+                    observationBlocks.append("Tool `\(tc.name)` result:\n\(exec.output)")
+                    if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                 }
                 let reminder = (round == maxRounds - 2)
                     ? "\n\nNow provide your final verified answer concisely without calling more tools."
-                    : "\n\nVerify the observation above. If you have enough evidence, write your final concise answer (no <tool_call> tags). Otherwise make one refined tool call."
-                apiMessages.append([
-                    "role": "user",
-                    "content": observationBlocks.joined(separator: "\n\n") + reminder
-                ])
+                    : "\n\nVerify the observation above. If you have enough evidence, write your final concise answer (no <tool_call> tags). Otherwise make your next targeted tool call."
+                let obsText = observationBlocks.joined(separator: "\n\n") + reminder
+                if let img = capturedImages.last, allowVisionPayloads {
+                    apiMessages.append([
+                        "role": "user",
+                        "content": [
+                            ["type": "text", "text": obsText],
+                            ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(img.base64EncodedString())"]]
+                        ]
+                    ])
+                } else {
+                    apiMessages.append(["role": "user", "content": obsText])
+                }
             } else {
                 // Standard OpenAI tool_calls + role:"tool" messages
                 let assistantToolCallsPayload: [[String: Any]] = toolCalls.map { tc in
@@ -690,18 +737,29 @@ final class AIChatController {
                     "tool_calls": assistantToolCallsPayload
                 ])
 
-                for tc in toolCalls.prefix(3) {
+                var capturedImages: [Data] = []
+                for tc in toolCalls.prefix(maxCallsPerRound) {
                     await onToolStatus(statusLabel(for: tc))
-                    let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
+                    let exec = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle)
-                    await onToolEvent(event)
+                    await onToolEvent(exec.event)
+                    if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                     apiMessages.append([
                         "role": "tool",
                         "tool_call_id": tc.id,
                         "name": tc.name,
-                        "content": output
+                        "content": exec.output
+                    ])
+                }
+                if let img = capturedImages.last, allowVisionPayloads {
+                    apiMessages.append([
+                        "role": "user",
+                        "content": [
+                            ["type": "text", "text": "Here is the live screenshot captured by `capture_screen`. Inspect it together with the OCR text above to answer the user accurately."],
+                            ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(img.base64EncodedString())"]]
+                        ]
                     ])
                 }
             }
@@ -715,12 +773,30 @@ final class AIChatController {
         let rejectedToolsSchema: Bool
     }
 
+    nonisolated private static func containsImagePayload(_ messages: [[String: Any]]) -> Bool {
+        messages.contains { msg in
+            guard let arr = msg["content"] as? [[String: Any]] else { return false }
+            return arr.contains { ($0["type"] as? String) == "image_url" }
+        }
+    }
+
+    nonisolated private static func stripImagePayloads(_ messages: [[String: Any]]) -> [[String: Any]] {
+        messages.map { msg in
+            guard let arr = msg["content"] as? [[String: Any]] else { return msg }
+            let texts = arr.compactMap { $0["text"] as? String }
+            var copy = msg
+            copy["content"] = texts.joined(separator: "\n")
+            return copy
+        }
+    }
+
     nonisolated static func streamOpenAITurn(
         url: URL,
         model: String,
         apiKey: String,
         messages: [[String: Any]],
         includeTools: Bool,
+        toolsSchema: [[String: Any]]? = nil,
         temperature: Double,
         maxTokens: Int,
         session: URLSession = .shared,
@@ -756,7 +832,7 @@ final class AIChatController {
             req.setValue("nb-" + UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         }
         if includeTools {
-            body["tools"] = AgentTools.openAIToolsSchema
+            body["tools"] = toolsSchema ?? AgentTools.openAIToolsSchema
             body["tool_choice"] = "auto"
         }
         if !isOllama, url.host == "localhost" || url.host == "127.0.0.1" {
@@ -792,7 +868,7 @@ final class AIChatController {
             throw NSError(domain: "NotchBuddyCrew", code: 202, userInfo: [NSLocalizedDescriptionKey: "Crew request \(crewRequestID) is still pending. Its reference is saved; check its receipt before retrying."])
         }
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            if includeTools && crewKey == nil && (http.statusCode == 400 || http.statusCode == 422) {
+            if crewKey == nil && (http.statusCode == 400 || http.statusCode == 422) && (includeTools || Self.containsImagePayload(messages)) {
                 return OpenAITurnResult(rawContent: "", nativeToolCalls: [], rejectedToolsSchema: true)
             }
             var errorBody = ""
@@ -971,6 +1047,7 @@ final class AIChatController {
         endpoint: String,
         model: String,
         apiKey: String,
+        persona: AgentPersona,
         systemPrompt: String,
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
@@ -1007,19 +1084,20 @@ final class AIChatController {
             return ["role": role, "content": msg.text]
         }
 
-        for _ in 0..<4 {
+        let maxRounds = (persona == .coder) ? 12 : 5
+        for _ in 0..<maxRounds {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = 60
+            req.timeoutInterval = 90
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
             let body: [String: Any] = [
                 "model": model,
-                "max_tokens": 1024,
+                "max_tokens": persona == .coder ? 4096 : 1536,
                 "system": systemPrompt,
-                "tools": AgentTools.anthropicToolsSchema,
+                "tools": AgentTools.anthropicToolsSchema(for: persona),
                 "messages": apiMessages
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1061,18 +1139,29 @@ final class AIChatController {
             apiMessages.append(["role": "assistant", "content": blocks])
 
             var toolResults: [[String: Any]] = []
-            for tc in toolCalls.prefix(3) {
+            for tc in toolCalls.prefix(persona == .coder ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
-                let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
+                let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle)
-                await onToolEvent(event)
-                toolResults.append([
-                    "type": "tool_result",
-                    "tool_use_id": tc.id,
-                    "content": output
-                ])
+                await onToolEvent(exec.event)
+                if let img = exec.attachedImageJPEG {
+                    toolResults.append([
+                        "type": "tool_result",
+                        "tool_use_id": tc.id,
+                        "content": [
+                            ["type": "text", "text": exec.output],
+                            ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": img.base64EncodedString()]]
+                        ]
+                    ])
+                } else {
+                    toolResults.append([
+                        "type": "tool_result",
+                        "tool_use_id": tc.id,
+                        "content": exec.output
+                    ])
+                }
             }
             apiMessages.append(["role": "user", "content": toolResults])
             await onToolStatus(nil)
@@ -1085,6 +1174,7 @@ final class AIChatController {
         endpoint: String,
         model: String,
         apiKey: String,
+        persona: AgentPersona,
         systemPrompt: String,
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
@@ -1116,15 +1206,16 @@ final class AIChatController {
             return ["role": msg.role == .user ? "user" : "model", "parts": parts]
         }
 
-        for _ in 0..<4 {
+        let maxRounds = (persona == .coder) ? 12 : 5
+        for _ in 0..<maxRounds {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = 60
+            req.timeoutInterval = 90
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
             let body: [String: Any] = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
-                "tools": AgentTools.geminiToolsSchema,
+                "tools": AgentTools.geminiToolsSchema(for: persona),
                 "contents": contents
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1166,19 +1257,24 @@ final class AIChatController {
             contents.append(["role": "model", "parts": parts])
 
             var responseParts: [[String: Any]] = []
-            for tc in toolCalls.prefix(3) {
+            for tc in toolCalls.prefix(persona == .coder ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
-                let (output, event) = await AgentTools.execute(tc, onMacAction: { act in
+                let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle)
-                await onToolEvent(event)
+                await onToolEvent(exec.event)
                 responseParts.append([
                     "functionResponse": [
                         "name": tc.name,
-                        "response": ["result": output]
+                        "response": ["result": exec.output]
                     ]
                 ])
+                if let img = exec.attachedImageJPEG {
+                    responseParts.append([
+                        "inlineData": ["mimeType": "image/jpeg", "data": img.base64EncodedString()]
+                    ])
+                }
             }
             contents.append(["role": "user", "parts": responseParts])
             await onToolStatus(nil)
@@ -1189,6 +1285,13 @@ final class AIChatController {
         switch call.name {
         case "web_search": return "Searching: \(call.arguments["query"] ?? "web")…"
         case "fetch_url": return "Reading webpage…"
+        case "capture_screen": return "Viewing screen…"
+        case "list_dir": return "Listing \(call.arguments["path"] ?? "files")…"
+        case "grep_search": return "Searching code: \(call.arguments["pattern"] ?? "")…"
+        case "read_file": return "Reading \(URL(fileURLWithPath: call.arguments["path"] ?? "").lastPathComponent)…"
+        case "edit_file": return "Editing \(URL(fileURLWithPath: call.arguments["path"] ?? "").lastPathComponent)…"
+        case "write_file": return "Writing \(URL(fileURLWithPath: call.arguments["path"] ?? "").lastPathComponent)…"
+        case "run_shell": return "Running command…"
         case "calculate": return "Calculating \(call.arguments["expression"] ?? "")…"
         case "get_current_time": return "Checking time…"
         case "get_clipboard": return "Reading clipboard…"

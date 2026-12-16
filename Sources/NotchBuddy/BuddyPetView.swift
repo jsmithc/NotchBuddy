@@ -6,6 +6,8 @@ enum BuddyPetKind: String, CaseIterable, Codable, Identifiable {
     case pup = "Biscuit"
     case spirit = "Bloop"
     case bot = "Byte"
+    case eva02 = "Unit-02"
+    case shinji = "Shinji"
 
     var id: String { rawValue }
 
@@ -16,6 +18,8 @@ enum BuddyPetKind: String, CaseIterable, Codable, Identifiable {
         case .pup: return "Pup"
         case .spirit: return "Spirit"
         case .bot: return "Bot"
+        case .eva02: return "EVA-02"
+        case .shinji: return "Pilot"
         }
     }
 }
@@ -32,22 +36,38 @@ enum BuddyAccessory: String, CaseIterable, Codable, Identifiable {
 
 enum BuddyPetColor: String, CaseIterable, Codable, Identifiable {
     case matchAccent = "Accent"
-    case lavender = "Lavender"
-    case mint = "Mint"
+    case crimson = "Crimson"
     case coral = "Coral"
+    case amber = "Amber"
     case gold = "Gold"
+    case mint = "Mint"
+    case emerald = "Emerald"
+    case teal = "Teal"
     case sky = "Sky"
+    case cobalt = "Cobalt"
+    case indigo = "Indigo"
+    case lavender = "Lavender"
+    case magenta = "Magenta"
+    case pearl = "Pearl"
 
     var id: String { rawValue }
 
     func resolvedColor(accent: Color) -> Color {
         switch self {
         case .matchAccent: return accent
-        case .lavender: return Color(red: 0.72, green: 0.52, blue: 1.00)
-        case .mint: return Color(red: 0.24, green: 0.88, blue: 0.68)
-        case .coral: return Color(red: 1.00, green: 0.45, blue: 0.45)
-        case .gold: return Color(red: 1.00, green: 0.78, blue: 0.24)
+        case .crimson: return Color(red: 0.90, green: 0.17, blue: 0.24)
+        case .coral: return Color(red: 1.00, green: 0.45, blue: 0.42)
+        case .amber: return Color(red: 1.00, green: 0.62, blue: 0.16)
+        case .gold: return Color(red: 1.00, green: 0.80, blue: 0.24)
+        case .mint: return Color(red: 0.26, green: 0.90, blue: 0.68)
+        case .emerald: return Color(red: 0.16, green: 0.78, blue: 0.46)
+        case .teal: return Color(red: 0.14, green: 0.78, blue: 0.84)
         case .sky: return Color(red: 0.30, green: 0.78, blue: 1.00)
+        case .cobalt: return Color(red: 0.24, green: 0.50, blue: 1.00)
+        case .indigo: return Color(red: 0.44, green: 0.42, blue: 1.00)
+        case .lavender: return Color(red: 0.72, green: 0.52, blue: 1.00)
+        case .magenta: return Color(red: 0.96, green: 0.36, blue: 0.76)
+        case .pearl: return Color(red: 0.92, green: 0.94, blue: 0.98)
         }
     }
 }
@@ -284,27 +304,46 @@ struct BuddyPetView: View {
                 // Byte: stabilized magnetic hover
                 k.dy = CGFloat(sin(t * 2.8)) * size * 0.055
                 k.tilt = sin(t * 1.4) * 2.2
+            case .eva02:
+                // Unit-02: poised EVA combat hover-stance with crisp micro-hydraulic breath
+                k.dy = CGFloat(sin(t * 2.2)) * size * 0.042
+                let brace = CGFloat(sin(t * 2.2 - 0.3)) * 0.022
+                k.sx = 1.0 + brace
+                k.sy = 1.0 - brace * 0.6
+                k.tilt = sin(t * 1.2) * 2.4
+            case .shinji:
+                // Mini Shinji: gentle thoughtful sway with soft breathing
+                k.dy = CGFloat(sin(t * 2.3)) * size * 0.045
+                k.tilt = sin(t * 1.6) * 4.2
+                let breath = CGFloat(sin(t * 2.3 - 0.5)) * 0.02
+                k.sx = 1.0 + breath
+                k.sy = 1.0 - breath * 0.5
             }
         }
 
-        // Mood overlays
+        // Mood overlays (strictly reactive to chat state; talking pulse ONLY while streaming!)
         switch effectiveMood {
         case .listening:
-            k.dy -= size * 0.03
-            k.tilt -= 4.5
+            k.dy -= size * 0.032
+            k.tilt -= 5.2
+            k.sx += 0.02
         case .thinking:
-            k.tilt += sin(t * 2.0) * 6.0
+            k.tilt += sin(t * 2.1) * 5.8
+            k.dy += CGFloat(sin(t * 1.7)) * size * 0.025
         case .searching:
-            k.tilt += sin(t * 4.2) * 7.5
+            k.tilt += sin(t * 4.2) * 7.2
             k.dy -= size * 0.03
         case .speaking:
-            let talkBounce = CGFloat(abs(sin(t * 7.5))) * 0.055
-            k.sx += talkBounce * 0.5
+            let talkBounce = CGFloat(abs(sin(t * 7.8))) * 0.062
+            k.sx += talkBounce * 0.45
             k.sy += talkBounce
+            k.dy -= CGFloat(abs(sin(t * 7.8))) * size * 0.028
         case .happy:
             let joy = CGFloat(abs(sin(t * 6.5)))
-            k.dy -= joy * size * 0.08
-            k.tilt += sin(t * 6.5) * 6.5
+            k.dy -= joy * size * 0.085
+            k.tilt += sin(t * 6.5) * 6.8
+            k.sx += CGFloat(1.0 - joy) * 0.04
+            k.sy += joy * 0.04
         case .idle:
             break
         }
@@ -394,6 +433,49 @@ struct BuddyPetView: View {
                             .foregroundStyle(activeAccent.opacity(sin(phase * .pi) * 0.88))
                             .offset(x: side * size, y: size * (0.08 - CGFloat(phase) * 0.52))
                     }
+                }
+            } else if size >= 24 {
+                switch kind {
+                case .orb:
+                    Circle()
+                        .stroke(
+                            AngularGradient(colors: [color.opacity(0), Color.white.opacity(0.42), color.opacity(0.65), color.opacity(0)], center: .center),
+                            lineWidth: max(1, size * 0.028)
+                        )
+                        .frame(width: size * 0.96, height: size * 0.96)
+                        .rotationEffect(.degrees((rawT * 42).truncatingRemainder(dividingBy: 360)))
+                case .spirit:
+                    ForEach(0..<3, id: \.self) { i in
+                        let phase = (t * 0.42 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1.0)
+                        let xOff = CGFloat([-0.42, 0.42, -0.26][i]) * size
+                        Circle()
+                            .stroke(Color.white.opacity(0.50 * sin(phase * .pi)), lineWidth: 1)
+                            .frame(width: max(3, size * 0.085), height: max(3, size * 0.085))
+                            .offset(x: xOff + CGFloat(sin(phase * 6)) * 2, y: size * (0.28 - CGFloat(phase) * 0.78))
+                    }
+                case .bot:
+                    Ellipse()
+                        .fill(RadialGradient(colors: [Color.cyan.opacity(0.52 + 0.20 * sin(t * 6)), Color.cyan.opacity(0)], center: .center, startRadius: 0, endRadius: size * 0.28))
+                        .frame(width: size * 0.54, height: size * 0.15)
+                        .offset(y: size * 0.45)
+                case .eva02:
+                    if effectiveMood == .thinking || effectiveMood == .searching || effectiveMood == .speaking || effectiveMood == .happy {
+                        let pulse = 0.90 + 0.12 * sin(t * 4.5)
+                        PetHexShape()
+                            .stroke(Color(red: 1.0, green: 0.48, blue: 0.18).opacity(0.52), lineWidth: max(1, size * 0.026))
+                            .frame(width: size * 1.08, height: size * 1.08)
+                            .scaleEffect(pulse)
+                            .rotationEffect(.degrees((rawT * 26).truncatingRemainder(dividingBy: 360)))
+                    }
+                case .shinji:
+                    if effectiveMood == .speaking || effectiveMood == .thinking || effectiveMood == .happy {
+                        let phase = (t * 0.50).truncatingRemainder(dividingBy: 1.0)
+                        Circle()
+                            .stroke(Color(red: 0.45, green: 0.78, blue: 1.0).opacity((1.0 - phase) * 0.48), lineWidth: max(1, size * 0.022))
+                            .frame(width: size * CGFloat(0.84 + phase * 0.36), height: size * CGFloat(0.84 + phase * 0.36))
+                    }
+                case .cat, .pup:
+                    EmptyView()
                 }
             }
         }

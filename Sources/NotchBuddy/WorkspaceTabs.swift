@@ -1438,38 +1438,41 @@ struct BuddyChatTabView: View {
                     .foregroundStyle(.white.opacity(0.58))
             }
 
-            // Quick 5-pet picker
-            HStack(spacing: 6) {
-                ForEach(BuddyPetKind.allCases) { kind in
-                    let selected = (state.prefs.buddyPetKind == kind)
-                    Button {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                            state.prefs.buddyPetKind = kind
-                            if onboardingName.trimmingCharacters(in: .whitespaces).isEmpty
-                                || BuddyPetKind.allCases.map(\.rawValue).contains(onboardingName) {
-                                onboardingName = kind.rawValue
+            // Quick 7-pet picker
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(BuddyPetKind.allCases) { kind in
+                        let selected = (state.prefs.buddyPetKind == kind)
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                state.prefs.buddyPetKind = kind
+                                if onboardingName.trimmingCharacters(in: .whitespaces).isEmpty
+                                    || BuddyPetKind.allCases.map(\.rawValue).contains(onboardingName) {
+                                    onboardingName = kind.rawValue
+                                }
                             }
+                        } label: {
+                            VStack(spacing: 2) {
+                                BuddyPetView(
+                                    kind: kind,
+                                    accessory: state.prefs.buddyAccessory,
+                                    color: petColor,
+                                    mood: .idle,
+                                    size: 24,
+                                    interactive: false
+                                )
+                                Text(kind.rawValue)
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                            }
+                            .frame(width: 58)
+                            .padding(.vertical, 4.5)
+                            .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? petColor : Color.clear, lineWidth: 1))
                         }
-                    } label: {
-                        VStack(spacing: 2) {
-                            BuddyPetView(
-                                kind: kind,
-                                accessory: state.prefs.buddyAccessory,
-                                color: petColor,
-                                mood: .idle,
-                                size: 24,
-                                interactive: false
-                            )
-                            Text(kind.rawValue)
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(selected ? .white : .white.opacity(0.7))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(selected ? petColor : Color.clear, lineWidth: 1))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -1544,8 +1547,8 @@ struct BuddyChatTabView: View {
                     .onChange(of: inputFocused) { _, focused in state.isTypingFieldActive = focused }
                 }
 
-                // 5 Built-In Animated Pet Choices
-                HStack(spacing: 6) {
+                // 7 Built-In Animated Companions (clean 2-row grid)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
                     ForEach(BuddyPetKind.allCases) { kind in
                         let selected = (state.prefs.activeCustomStyleID == nil && state.prefs.buddyPetKind == kind)
                         Button {
@@ -1564,11 +1567,12 @@ struct BuddyChatTabView: View {
                                     interactive: false
                                 )
                                 Text(kind.rawValue)
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(selected ? .white : .white.opacity(0.7))
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .foregroundStyle(selected ? .white : .white.opacity(0.72))
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 4.5)
                             .background(selected ? petColor.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10)
@@ -1637,25 +1641,27 @@ struct BuddyChatTabView: View {
                         .foregroundStyle(.white.opacity(0.5))
                 }
 
-                // Pet Color Swatches (for preset pets)
-                HStack(spacing: 6) {
+                // Expanded 14-Color Swatch Grid (for preset pets)
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Color")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.6))
-                    Spacer()
-                    ForEach(BuddyPetColor.allCases) { c in
-                        let swatch = c.resolvedColor(accent: accent)
-                        let selected = (state.prefs.buddyPetColor == c)
-                        Button {
-                            state.prefs.buddyPetColor = c
-                        } label: {
-                            Circle()
-                                .fill(swatch)
-                                .frame(width: 15, height: 15)
-                                .overlay(Circle().stroke(.white, lineWidth: selected ? 2 : 0))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
+                        ForEach(BuddyPetColor.allCases) { c in
+                            let swatch = c.resolvedColor(accent: accent)
+                            let selected = (state.prefs.buddyPetColor == c)
+                            Button {
+                                state.prefs.buddyPetColor = c
+                            } label: {
+                                Circle()
+                                    .fill(swatch)
+                                    .frame(width: 16, height: 16)
+                                    .overlay(Circle().stroke(.white, lineWidth: selected ? 2 : 0))
+                                    .overlay(Circle().stroke(.white.opacity(0.20), lineWidth: 0.6))
+                            }
+                            .buttonStyle(.plain)
+                            .help(c.rawValue)
                         }
-                        .buttonStyle(.plain)
-                        .help(c.rawValue)
                     }
                 }
 
@@ -1757,7 +1763,17 @@ struct BuddyChatTabView: View {
                                         if !msg.toolEvents.isEmpty {
                                             HStack(spacing: 4) {
                                                 ForEach(msg.toolEvents) { ev in
-                                                    Label(ev.summary, systemImage: ev.toolName == "web_search" ? "globe" : "wrench.and.screwdriver.fill")
+                                                    let iconName: String = {
+                                                        switch ev.toolName {
+                                                        case "web_search", "fetch_url": return "globe"
+                                                        case "capture_screen": return "display"
+                                                        case "run_shell": return "terminal.fill"
+                                                        case "edit_file", "write_file": return "pencil"
+                                                        case "read_file", "list_dir", "grep_search": return "doc.text.magnifyingglass"
+                                                        default: return "wrench.and.screwdriver.fill"
+                                                        }
+                                                    }()
+                                                    Label(ev.summary, systemImage: iconName)
                                                         .font(.system(size: 9, weight: .medium))
                                                         .padding(.horizontal, 6)
                                                         .padding(.vertical, 2)

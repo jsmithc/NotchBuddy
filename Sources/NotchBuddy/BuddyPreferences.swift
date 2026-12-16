@@ -322,6 +322,8 @@ final class BuddyPreferences {
         case .pup: return "dog"
         case .spirit: return "ghost"
         case .bot: return "robot"
+        case .eva02: return "eva02"
+        case .shinji: return "shinji"
         }
     }
     var buddyPetKind: BuddyPetKind {

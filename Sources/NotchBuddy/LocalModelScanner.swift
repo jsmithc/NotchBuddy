@@ -10,6 +10,7 @@ struct DiscoveredModel: Identifiable, Equatable, Codable, Sendable {
     let sizeLabel: String?
     var filePath: String? = nil
     var readiness: String? = nil
+    var seniority: String? = nil
 }
 
 struct RecommendedModel: Identifiable, Equatable, Sendable {
@@ -235,7 +236,7 @@ final class LocalModelScanner {
                     return nil
                 }
             }
-            return DiscoveredModel(name: id, source: resolvedSource, chatEndpoint: resolvedEndpoint, sizeLabel: nil, readiness: entry["readiness"] as? String)
+            return DiscoveredModel(name: id, source: resolvedSource, chatEndpoint: resolvedEndpoint, sizeLabel: nil, readiness: entry["readiness"] as? String, seniority: entry["seniority"] as? String)
         }
         if resolvedSource == "Lapis" {
             parsed.sort { a, b in

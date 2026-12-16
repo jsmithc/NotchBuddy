@@ -59,7 +59,12 @@ final class BuddyState {
         let provider = prefs.aiProvider, endpoint = prefs.aiEndpoint, configuredKey = prefs.aiApiKey
         if provider == .local { scanModels(); return }
         if provider == .lapis || provider == .lapisCrew {
-            Task { await accounts.refreshLapis(prefs: prefs, scanner: modelScanner) }
+            Task {
+                await accounts.refreshLapis(prefs: prefs, scanner: modelScanner)
+                if modelScanner.discoveredModels.contains(where: { $0.source == AIProviderKind.lapisCrew.rawValue }) {
+                    buddyRouter.noteCrewCatalogReachable(state: self)
+                }
+            }
             return
         }
         Task {
@@ -136,7 +141,12 @@ final class BuddyState {
                 guard let self else { return }
                 await self.buddyRouter.prepare(state: self)
             }
-            Task { await accounts.refreshLapis(prefs: prefs, scanner: modelScanner) }
+            Task {
+                await accounts.refreshLapis(prefs: prefs, scanner: modelScanner)
+                if modelScanner.discoveredModels.contains(where: { $0.source == AIProviderKind.lapisCrew.rawValue }) {
+                    buddyRouter.noteCrewCatalogReachable(state: self)
+                }
+            }
         }
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in

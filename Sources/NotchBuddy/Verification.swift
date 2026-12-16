@@ -46,11 +46,51 @@ import SwiftUI
             precondition(zebra.pattern == .zebraStripes && zebra.patternHex == "#121216")
             precondition(zebra.topFeature == .mane && zebra.muzzle == .snout && zebra.sideFeature == .tail)
             precondition(zebra.iconPattern == .stripes && zebra.iconFace == .snout && zebra.customLayers.count == 1)
-            // API route separation: Local vs Lapis Desktop API vs Crew API
+            // API route separation + Crew Auto junior/apprentice selection (never senior in Auto)
             precondition(AIProviderKind.lapis.defaultEndpoint == "https://lapis.im/v1/local/chat/completions")
             precondition(AIProviderKind.lapisCrew.defaultEndpoint == "https://lapis.im/api/crew/v1/chat/completions")
             precondition(BuddyPreferences.migrateLapisEndpoint("https://lapis.im/v1/chat/completions") == "https://lapis.im/v1/local/chat/completions")
             precondition(BuddyPreferences.isLegacyHostedLapisModel("lapis/space-bunny"))
+            let sampleCrew = [
+                DiscoveredModel(name: "frontier-senior-xl", source: "Lapis Crew", chatEndpoint: AIProviderKind.lapisCrew.defaultEndpoint, sizeLabel: nil, readiness: "ready", seniority: "senior"),
+                DiscoveredModel(name: "nemotron-3.5-lightning-free", source: "Lapis Crew", chatEndpoint: AIProviderKind.lapisCrew.defaultEndpoint, sizeLabel: nil, readiness: "ready", seniority: "junior"),
+                DiscoveredModel(name: "mimo-v2.6-flash", source: "Lapis Crew", chatEndpoint: AIProviderKind.lapisCrew.defaultEndpoint, sizeLabel: nil, readiness: "ready", seniority: "apprentice")
+            ]
+            precondition(AutomaticBuddyRouter.selectAutoCrewModel(from: sampleCrew) == "nemotron-3.5-lightning-free")
+            let apprenticeOnly = [sampleCrew[0], sampleCrew[2]]
+            precondition(AutomaticBuddyRouter.selectAutoCrewModel(from: apprenticeOnly) == "mimo-v2.6-flash")
+
+            // Streaming-only talking mood check
+            let moodChat = AIChatController()
+            moodChat.sessions[0].draft = ""
+            moodChat.sessions[0].isSending = true
+            moodChat.sessions[0].isStreamingText = false
+            moodChat.sessions[0].loadingStatus = "Loading model…"
+            precondition(moodChat.currentMood == .thinking)
+            moodChat.sessions[0].loadingStatus = nil
+            precondition(moodChat.currentMood == .thinking)
+            moodChat.sessions[0].isStreamingText = true
+            precondition(moodChat.currentMood == .speaking)
+            moodChat.sessions[0].activeToolStatus = "Viewing screen…"
+            precondition(moodChat.currentMood == .searching)
+            moodChat.sessions[0].activeToolStatus = nil
+            moodChat.sessions[0].isSending = false
+            moodChat.sessions[0].isStreamingText = false
+            precondition(moodChat.currentMood == .idle)
+
+            // Coder harness + screen tool verification
+            let coderNames = Set(AgentTools.openAIToolsSchema(for: .coder).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+            let chatNames = Set(AgentTools.openAIToolsSchema(for: .assistant).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+            precondition(["list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "capture_screen"].allSatisfy(coderNames.contains))
+            precondition(chatNames.contains("capture_screen") && !chatNames.contains("run_shell"))
+            let coderTmp = FileManager.default.temporaryDirectory.appendingPathComponent("nb-coder-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: coderTmp) }
+            let fileURL = coderTmp.appendingPathComponent("demo.swift")
+            precondition(CoderAndScreenTools.writeFile(path: fileURL.path, content: "let x = 1\nlet y = 2\n").event.succeeded)
+            precondition(CoderAndScreenTools.readFile(path: fileURL.path, startLine: 1, endLine: 2).output.contains("1: let x = 1"))
+            precondition(CoderAndScreenTools.editFile(path: fileURL.path, oldText: "let y = 2", newText: "let y = 42").event.succeeded)
+            precondition((try? String(contentsOf: fileURL, encoding: .utf8))?.contains("let y = 42") == true)
+            precondition(BuddyPetColor.allCases.count >= 12 && BuddyPetKind.allCases.count == 7)
             var legacy = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as! [String: Any]
             for key in ["iconShape", "iconFeature", "iconFace", "pattern", "patternHex", "muzzle", "iconPattern", "customLayers"] { legacy.removeValue(forKey: key) }
             let restored = try! JSONDecoder().decode(CustomBuddyStyle.self, from: JSONSerialization.data(withJSONObject: legacy))
@@ -460,19 +500,34 @@ import SwiftUI
             state.selectedTab = tab
             snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "standard-page-\(tab.rawValue).png")
         }
-        snapshot(HStack(spacing: 24) {
+        snapshot(HStack(spacing: 18) {
             ForEach(BuddyPetKind.allCases) { kind in
-                VStack(spacing: 14) {
-                    BuddyPetView(kind: kind, accessory: .none, color: .mint, mood: .idle, size: 88, interactive: false, fixedTime: 0.6)
-                    HStack(spacing: 12) {
-                        BuddyGlyph(name: kind.glyphName).frame(width: 13, height: 13)
-                        BuddyGlyph(name: kind.glyphName).frame(width: 18, height: 18)
-                        BuddyGlyph(name: kind.glyphName).frame(width: 26, height: 26)
+                VStack(spacing: 12) {
+                    BuddyPetView(kind: kind, accessory: .none, color: kind == .eva02 ? BuddyPetColor.crimson.resolvedColor(accent: .red) : .mint, mood: .idle, size: 84, interactive: false, fixedTime: 0.6)
+                    HStack(spacing: 10) {
+                        BuddyGlyph(name: kind.glyphName).frame(width: 14, height: 14)
+                        BuddyGlyph(name: kind.glyphName).frame(width: 22, height: 22)
                     }
-                    Text(kind.rawValue).font(.system(size: 12)).foregroundStyle(.white)
+                    Text(kind.rawValue).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.white)
                 }
             }
-        }.padding(24).background(.black), size: NSSize(width: 760, height: 210), name: "refined-avatars-icons.png")
+        }.padding(22).background(.black), size: NSSize(width: 900, height: 220), name: "refined-avatars-icons.png")
+
+        // Multi-mood showcase specifically for Unit-02 (with Asuka) & Mini Shinji
+        let evaMoods: [(String, BuddyMood)] = [("Idle", .idle), ("Thinking", .thinking), ("Searching", .searching), ("Streaming", .speaking), ("Happy", .happy)]
+        snapshot(VStack(alignment: .leading, spacing: 14) {
+            ForEach([BuddyPetKind.eva02, BuddyPetKind.shinji]) { kind in
+                HStack(spacing: 18) {
+                    Text(kind.rawValue).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 64, alignment: .leading)
+                    ForEach(evaMoods, id: \.0) { label, mood in
+                        VStack(spacing: 6) {
+                            BuddyPetView(kind: kind, accessory: .none, color: kind == .eva02 ? BuddyPetColor.crimson.resolvedColor(accent: .red) : BuddyPetColor.sky.resolvedColor(accent: .blue), mood: mood, size: 78, interactive: false, fixedTime: 0.72)
+                            Text(label).font(.system(size: 10)).foregroundStyle(.white.opacity(0.65))
+                        }
+                    }
+                }
+            }
+        }.padding(22).background(.black), size: NSSize(width: 660, height: 290), name: "eva-shinji-moods.png")
         let iconStyles = [
             CustomBuddyStyle.from(arguments: [
                 "name": "Savanna Zebra",
@@ -633,7 +688,7 @@ import SwiftUI
         state.isExpanded = true
         state.selectedTab = .audio
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "youtube-audio-page.png")
-        snapshot(HStack(spacing: 20) { ForEach(BuddyPetKind.allCases) { BuddyGlyph(name: $0.glyphName, color: .white).frame(width: 30, height: 30) }; CoffeeWingIcon(animate: false).frame(width: 30, height: 30) }.padding(20).background(.black), size: NSSize(width: 360, height: 80), name: "icons.png")
+        snapshot(HStack(spacing: 16) { ForEach(BuddyPetKind.allCases) { BuddyGlyph(name: $0.glyphName, color: .white).frame(width: 28, height: 28) }; CoffeeWingIcon(animate: false).frame(width: 28, height: 28) }.padding(20).background(.black), size: NSSize(width: 440, height: 80), name: "icons.png")
         state.stop()
         print("Rendered UI verification snapshots to \(path)")
     }

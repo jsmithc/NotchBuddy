@@ -60,9 +60,13 @@ struct ProviderModelSwitchers: View {
             Menu {
                 Button {
                     state.prefs.automaticBuddyRouting = true
-                    Task { await state.buddyRouter.prepare(state: state) }
+                    state.buddyRouter.resetProbeCache()
+                    Task {
+                        await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner)
+                        await state.buddyRouter.prepare(state: state)
+                    }
                 } label: {
-                    Label("Automatic · Crew online / Local offline", systemImage: state.prefs.automaticBuddyRouting ? "checkmark" : "circle")
+                    Label("Automatic · Crew (junior/apprentice) online / Local offline", systemImage: state.prefs.automaticBuddyRouting ? "checkmark" : "circle")
                 }
                 Divider()
                 ForEach([AIProviderKind.local, .lapis, .lapisCrew]) { provider in
@@ -292,13 +296,16 @@ struct CustomizeTabView: View {
                 ForEach(BuddyWidthPreset.allCases) { Text($0.rawValue).tag($0) }
             }.font(.system(size: 11))
             note("Buddy's tab icon follows the companion you choose.")
-            HStack {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(BuddyPetKind.allCases) { kind in
                     Button { state.prefs.buddyPetKind = kind; state.prefs.activeCustomStyleID = nil } label: {
-                        VStack(spacing: 5) {
+                        VStack(spacing: 4) {
                             BuddyGlyph(name: kind.glyphName, color: accent).frame(width: 22, height: 22)
-                            Text(kind.rawValue).font(.system(size: 10))
-                        }.padding(7).background(state.prefs.buddyPetKind == kind && state.prefs.activeCustomStyleID == nil ? accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            Text(kind.rawValue).font(.system(size: 9.5)).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(state.prefs.buddyPetKind == kind && state.prefs.activeCustomStyleID == nil ? accent.opacity(0.2) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain)
                 }
             }
@@ -307,9 +314,13 @@ struct CustomizeTabView: View {
     private var buddy: some View {
         VStack(alignment: .leading, spacing: 9) {
             ProviderModelSwitchers(state: state)
-            Toggle("Automatically use Crew online and Local offline", isOn: Binding(get: { state.prefs.automaticBuddyRouting }, set: { enabled in
+            Toggle("Automatically use Crew (junior/apprentice) online and Local offline", isOn: Binding(get: { state.prefs.automaticBuddyRouting }, set: { enabled in
                 state.prefs.automaticBuddyRouting = enabled
-                Task { await state.buddyRouter.prepare(state: state) }
+                if enabled { state.buddyRouter.resetProbeCache() }
+                Task {
+                    if enabled { await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner) }
+                    await state.buddyRouter.prepare(state: state)
+                }
             })).font(.system(size: 11))
             note(state.buddyRouter.status)
             if state.prefs.aiProvider == .lapisCrew {

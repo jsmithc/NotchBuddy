@@ -57,25 +57,33 @@ enum PromptBuilder {
         useXMLToolFallback: Bool = false
     ) -> String {
         let name = buddyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Buddy" : buddyName
-        let personaDirective: String = {
-            switch persona {
-            case .assistant:
-                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on replying directly, naturally, and helpfully to the user. You still have full tool capabilities, but only call a tool when the user clearly needs live web facts, exact math, a Mac action, or a Buddy style change — for normal conversation, brainstorming, writing, or explanations, answer directly without unnecessary tool calls."
-            case .coder:
-                return "You are \(name) (NotchBuddy Coder): direct, accurate code and shell answers with minimal fluff."
-            case .concise:
-                return "You are \(name) (NotchBuddy Concise): reply in 1–3 crisp sentences or tight bullets."
-            }
-        }()
-
         let xmlFallbackNote = useXMLToolFallback
             ? "\nTool call format (output ONLY this tag when calling a tool): <tool_call>{\"name\":\"tool_name\",\"arguments\":{\"key\":\"value\"}}</tool_call>"
             : ""
 
+        if persona == .coder {
+            return coderSystemPrompt(
+                name: name,
+                tier: tier,
+                currentDateString: currentDateString,
+                xmlFallbackNote: xmlFallbackNote
+            )
+        }
+
+        let personaDirective: String = {
+            switch persona {
+            case .assistant:
+                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on talking naturally with the user and helping with quick everyday tasks. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `design_buddy_style`), but ONLY call a tool when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, or a Buddy style change — for normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
+            case .coder:
+                return ""
+            case .concise:
+                return "You are \(name) (NotchBuddy Concise): reply in 1–3 crisp sentences or tight bullets. Call `capture_screen` if asked about the user's screen, `web_search` for uncertain facts, or `calculate` for math."
+            }
+        }()
+
         let styleGuide = buddyStyleGuide(tier: tier, xml: useXMLToolFallback)
         switch tier {
         case .small:
-            // Hyper-specific, token-efficient Chain-of-Reasoning + strict anti-hallucination prompt for 3B–12B models
             return """
             \(personaDirective)
             Today: \(currentDateString).
@@ -85,23 +93,22 @@ enum PromptBuilder {
             1. For regular conversation, opinions, brainstorming, or general help, reply directly and warmly without calling tools.
             2. NEVER guess or hallucinate real-world facts, winners, dates, software versions, prices, specs, people, or news.
             3. Follow this exact 4-step reasoning loop (keep internal thoughts brief, 2–4 short lines):
-               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
+               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
                - STEP 2 (ACT): When a tool is needed, invoke it right away with a clean, specific query/expression. Do not write a guessed answer before calling the tool.
-               - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output. If snippets are unclear, run one refined `web_search` or `fetch_url`.
-               - STEP 4 (ANSWER): Write a direct, concise answer citing the source domain/title when using web search. If the search found no proof, explicitly say you could not verify it.\(xmlFallbackNote)
+               - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output.
+               - STEP 4 (ANSWER): Write a direct, helpful answer citing the source domain/title when using web search. If unverified, say so explicitly.\(xmlFallbackNote)
             """
 
         case .medium:
             let searchBias = isLocalOrCluster
-                ? "You are running as a local/cluster model: always prefer `web_search` over memory for factual, version, news, or time-sensitive queries, and `calculate` for non-trivial math."
-                : "Use `web_search` whenever facts may be recent, specific, or uncertain, and `calculate` for exact math."
+                ? "You are running as a local/cluster model: prefer `web_search` over memory for factual, version, news, or time-sensitive queries, `capture_screen` whenever the user asks about what is on their screen, and `calculate` for non-trivial math."
+                : "Use `web_search` for recent/uncertain facts, `capture_screen` when the user refers to what's on their display, and `calculate` for exact math."
             return """
             \(personaDirective)
             Today: \(currentDateString).
             \(styleGuide)
             \(searchBias)
-            Tools: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action`, and `design_buddy_style` (call whenever asked to design/change your animated pet look using exact enums, a fitting fluid `motion` + `anim_speed`, and vivid `#RRGGBB` colors).
-            Keep reasoning brief. Verify claims strictly against tool results, cite sources concisely, and never fabricate facts.\(xmlFallbackNote)
+            Keep reasoning brief, reply directly for normal conversation, verify factual claims against tool results, and never fabricate facts.\(xmlFallbackNote)
             """
 
         case .large:
@@ -109,8 +116,47 @@ enum PromptBuilder {
             \(personaDirective)
             Today: \(currentDateString).
             \(styleGuide)
-            You have autonomous tool access: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action` (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`), and `design_buddy_style` (design, save, and live-equip a custom animated pet look whenever the user asks to style or theme you).
-            Proactively search or chain `web_search` → `fetch_url` when accuracy matters, verify rather than guess, cite sources briefly, and keep replies crisp for a compact macOS notch panel.\(xmlFallbackNote)
+            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`), and `design_buddy_style` when asked to style yourself. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
+            """
+        }
+    }
+
+    /// OpenCode / Claude Code-class software engineering agent harness prompt, calibrated by model tier.
+    private static func coderSystemPrompt(
+        name: String,
+        tier: ModelSizeTier,
+        currentDateString: String,
+        xmlFallbackNote: String
+    ) -> String {
+        let toolList = "`list_dir`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `design_buddy_style`"
+        switch tier {
+        case .small:
+            return """
+            You are \(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode.
+            Today: \(currentDateString).
+            Available tools: \(toolList).
+
+            STRICT ENGINEERING LOOP (keep internal thoughts tight, 2–4 short lines per turn):
+            1. INSPECT FIRST: Never guess file contents, paths, symbols, or errors. Call `list_dir`, `grep_search`, and `read_file` before proposing or making edits. If the user refers to an error/UI on screen, call `capture_screen`.
+            2. PLAN: Identify the exact root cause and minimal surgical change required.
+            3. EDIT: Use `edit_file` with exact verbatim `old_text` (include 2–3 surrounding lines so it is unique) for existing files; use `write_file` only for brand-new files.
+            4. VERIFY: After editing code, run the project's build, typecheck, or test command using `run_shell`. If it fails, inspect the error output, fix the root cause, and re-run until green.
+            5. REPORT: Concisely report exact files changed, root cause, and actual observed command/test results. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0.\(xmlFallbackNote)
+            """
+
+        case .medium, .large:
+            return """
+            You are \(name) (NotchBuddy Coder), a senior autonomous software engineering agent with the full workflow discipline of Claude Code and OpenCode.
+            Today: \(currentDateString).
+            Tools: \(toolList).
+
+            OPERATING PRINCIPLES:
+            - **Read before writing:** Always explore the workspace with `list_dir`, `grep_search`, and `read_file` to understand conventions, types, and callers before touching code.
+            - **Visual context:** If the user asks about an error, terminal, browser, or UI on their display, call `capture_screen` to inspect it directly.
+            - **Surgical, root-cause edits:** Prefer `edit_file` with exact surrounding context over full-file rewrites. Fix root causes cleanly rather than papering over symptoms; avoid unrelated refactors.
+            - **Autonomous verification:** After making edits, run real builds, linters, or test suites via `run_shell`. Read failures carefully, iterate until verified, and never fabricate command output or claim passing tests without observing exit code 0.
+            - **Documentation lookup:** Use `web_search` / `fetch_url` if you need up-to-date API or library docs rather than guessing.
+            - **Clear handoff:** End with a crisp engineering summary: files modified, what changed and why, and exact verification results.\(xmlFallbackNote)
             """
         }
     }
@@ -160,7 +206,11 @@ struct ToolEvent: Identifiable, Equatable, Sendable, Codable {
 
 enum AgentTools {
     static var openAIToolsSchema: [[String: Any]] {
-        [
+        openAIToolsSchema(for: .assistant)
+    }
+
+    static func openAIToolsSchema(for persona: AgentPersona) -> [[String: Any]] {
+        var tools: [[String: Any]] = [
             toolDef(
                 name: "web_search",
                 description: "Search the live web for up-to-date facts, news, documentation, release versions, prices, specs, or anything uncertain.",
@@ -176,6 +226,14 @@ enum AgentTools {
                     "url": ["type": "string", "description": "Full https:// or http:// URL to read"]
                 ],
                 required: ["url"]
+            ),
+            toolDef(
+                name: "capture_screen",
+                description: "Capture and view the user's current macOS screen (visual screenshot + OCR text + frontmost app). Call whenever the user asks about what is currently on their screen, error dialogs, code, UI, or says 'look at this'.",
+                params: [
+                    "mode": ["type": "string", "description": "Capture mode: 'full' (default)"]
+                ],
+                required: []
             ),
             toolDef(
                 name: "calculate",
@@ -205,7 +263,79 @@ enum AgentTools {
                 ],
                 required: ["action"]
             ),
-            [
+            designBuddyToolDef
+        ]
+
+        if persona == .coder {
+            tools.insert(contentsOf: coderToolDefs, at: 0)
+        }
+        return tools
+    }
+
+    private static var coderToolDefs: [[String: Any]] {
+        [
+            toolDef(
+                name: "list_dir",
+                description: "List files and folders inside a directory path (supports '~'). Use to explore project structure.",
+                params: [
+                    "path": ["type": "string", "description": "Directory path (absolute or starting with '~')"],
+                    "max_depth": ["type": "string", "description": "Recursion depth 1-4 (default '2')"]
+                ],
+                required: ["path"]
+            ),
+            toolDef(
+                name: "grep_search",
+                description: "Recursively search for a regex or text pattern across code files in a directory, returning file:line matches.",
+                params: [
+                    "pattern": ["type": "string", "description": "Extended regex or literal text to search for"],
+                    "path": ["type": "string", "description": "Root directory or file path to search"],
+                    "glob": ["type": "string", "description": "Optional filename glob filter (e.g. '*.swift', '*.ts', '*.py')"]
+                ],
+                required: ["pattern", "path"]
+            ),
+            toolDef(
+                name: "read_file",
+                description: "Read a file with 1-based line numbers. Always read a file before editing it.",
+                params: [
+                    "path": ["type": "string", "description": "Path to file (absolute or '~')"],
+                    "start_line": ["type": "string", "description": "Optional 1-based start line (default 1)"],
+                    "end_line": ["type": "string", "description": "Optional 1-based inclusive end line (up to 250 lines per call)"]
+                ],
+                required: ["path"]
+            ),
+            toolDef(
+                name: "edit_file",
+                description: "Surgically replace an exact verbatim snippet in an existing file. Include 2-3 surrounding lines in old_text so it matches uniquely.",
+                params: [
+                    "path": ["type": "string", "description": "Path to existing file"],
+                    "old_text": ["type": "string", "description": "Exact existing verbatim text to replace"],
+                    "new_text": ["type": "string", "description": "Replacement text"]
+                ],
+                required: ["path", "old_text", "new_text"]
+            ),
+            toolDef(
+                name: "write_file",
+                description: "Create a new file (creating parent folders automatically) or overwrite an entire file.",
+                params: [
+                    "path": ["type": "string", "description": "Destination file path"],
+                    "content": ["type": "string", "description": "Complete file contents"]
+                ],
+                required: ["path", "content"]
+            ),
+            toolDef(
+                name: "run_shell",
+                description: "Run a zsh command (e.g. swift build, npm test, pytest, git status, git diff) with 30s timeout and return exit code + stdout/stderr.",
+                params: [
+                    "command": ["type": "string", "description": "Shell command to execute"],
+                    "cwd": ["type": "string", "description": "Optional working directory (absolute or '~')"]
+                ],
+                required: ["command"]
+            )
+        ]
+    }
+
+    private static var designBuddyToolDef: [String: Any] {
+        [
                 "type": "function",
                 "function": [
                     "name": "design_buddy_style",
@@ -254,11 +384,12 @@ enum AgentTools {
                     ]
                 ]
             ]
-        ]
     }
 
-    static var anthropicToolsSchema: [[String: Any]] {
-        openAIToolsSchema.compactMap { entry in
+    static var anthropicToolsSchema: [[String: Any]] { anthropicToolsSchema(for: .assistant) }
+
+    static func anthropicToolsSchema(for persona: AgentPersona) -> [[String: Any]] {
+        openAIToolsSchema(for: persona).compactMap { entry in
             guard let fn = entry["function"] as? [String: Any],
                   let name = fn["name"] as? String,
                   let desc = fn["description"] as? String,
@@ -271,8 +402,10 @@ enum AgentTools {
         }
     }
 
-    static var geminiToolsSchema: [[String: Any]] {
-        let decls: [[String: Any]] = openAIToolsSchema.compactMap { entry in
+    static var geminiToolsSchema: [[String: Any]] { geminiToolsSchema(for: .assistant) }
+
+    static func geminiToolsSchema(for persona: AgentPersona) -> [[String: Any]] {
+        let decls: [[String: Any]] = openAIToolsSchema(for: persona).compactMap { entry in
             guard let fn = entry["function"] as? [String: Any],
                   let name = fn["name"] as? String,
                   let desc = fn["description"] as? String,
@@ -363,7 +496,9 @@ enum AgentTools {
     }
 
     private static let knownToolNames: Set<String> = [
-        "web_search", "fetch_url", "calculate", "get_current_time", "get_clipboard", "run_macos_action", "design_buddy_style"
+        "web_search", "fetch_url", "capture_screen", "calculate", "get_current_time", "get_clipboard",
+        "run_macos_action", "design_buddy_style",
+        "list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell"
     ]
 
     static func stringifyArg(_ value: Any) -> String {
@@ -404,44 +539,79 @@ enum AgentTools {
         _ call: ParsedToolCall,
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil
-    ) async -> (output: String, event: ToolEvent) {
+    ) async -> ToolExecutionResult {
         switch call.name {
         case "web_search":
             let query = (call.arguments["query"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty else {
-                return ("Error: empty search query.", ToolEvent(toolName: "web_search", summary: "Empty query", succeeded: false))
+                return ToolExecutionResult(output: "Error: empty search query.", event: ToolEvent(toolName: "web_search", summary: "Empty query", succeeded: false))
             }
             let result = await performWebSearch(query: query)
             let ok = !result.hasPrefix("Search error:")
-            return (result, ToolEvent(toolName: "web_search", summary: "Searched \"\(query)\"", succeeded: ok))
+            return ToolExecutionResult(output: result, event: ToolEvent(toolName: "web_search", summary: "Searched \"\(query)\"", succeeded: ok))
 
         case "fetch_url":
             let urlStr = (call.arguments["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let result = await performFetchURL(urlString: urlStr)
             let ok = !result.hasPrefix("Fetch error:")
             let host = URL(string: urlStr)?.host ?? urlStr
-            return (result, ToolEvent(toolName: "fetch_url", summary: "Read \(host)", succeeded: ok))
+            return ToolExecutionResult(output: result, event: ToolEvent(toolName: "fetch_url", summary: "Read \(host)", succeeded: ok))
+
+        case "capture_screen":
+            let mode = call.arguments["mode"] ?? "full"
+            return await CoderAndScreenTools.captureScreen(mode: mode)
+
+        case "list_dir":
+            let path = call.arguments["path"] ?? "~"
+            let depth = Int(call.arguments["max_depth"] ?? "") ?? 2
+            return CoderAndScreenTools.listDir(path: path, maxDepth: depth)
+
+        case "grep_search":
+            let pattern = call.arguments["pattern"] ?? ""
+            let path = call.arguments["path"] ?? "."
+            return await CoderAndScreenTools.grepSearch(pattern: pattern, path: path, glob: call.arguments["glob"])
+
+        case "read_file":
+            let path = call.arguments["path"] ?? ""
+            let sLine = Int(call.arguments["start_line"] ?? "")
+            let eLine = Int(call.arguments["end_line"] ?? "")
+            return CoderAndScreenTools.readFile(path: path, startLine: sLine, endLine: eLine)
+
+        case "edit_file":
+            let path = call.arguments["path"] ?? ""
+            let oldText = call.arguments["old_text"] ?? ""
+            let newText = call.arguments["new_text"] ?? ""
+            return CoderAndScreenTools.editFile(path: path, oldText: oldText, newText: newText)
+
+        case "write_file":
+            let path = call.arguments["path"] ?? ""
+            let content = call.arguments["content"] ?? ""
+            return CoderAndScreenTools.writeFile(path: path, content: content)
+
+        case "run_shell":
+            let command = call.arguments["command"] ?? ""
+            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"])
 
         case "calculate":
             let expr = (call.arguments["expression"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let result = evaluateMath(expr)
             let ok = !result.hasPrefix("Math error:")
-            return (result, ToolEvent(toolName: "calculate", summary: "\(expr) = \(result)", succeeded: ok))
+            return ToolExecutionResult(output: result, event: ToolEvent(toolName: "calculate", summary: "\(expr) = \(result)", succeeded: ok))
 
         case "get_current_time":
             let df = DateFormatter()
             df.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm:ss a zzz"
             let nowStr = df.string(from: Date())
-            return (nowStr, ToolEvent(toolName: "get_current_time", summary: "Checked time", succeeded: true))
+            return ToolExecutionResult(output: nowStr, event: ToolEvent(toolName: "get_current_time", summary: "Checked time", succeeded: true))
 
         case "get_clipboard":
             let text = await MainActor.run {
                 NSPasteboard.general.string(forType: .string) ?? ""
             }
             if text.isEmpty {
-                return ("Clipboard is empty (or contains non-text).", ToolEvent(toolName: "get_clipboard", summary: "Clipboard empty", succeeded: true))
+                return ToolExecutionResult(output: "Clipboard is empty (or contains non-text).", event: ToolEvent(toolName: "get_clipboard", summary: "Clipboard empty", succeeded: true))
             }
-            return (String(text.prefix(3000)), ToolEvent(toolName: "get_clipboard", summary: "Read clipboard (\(text.count)c)", succeeded: true))
+            return ToolExecutionResult(output: String(text.prefix(3000)), event: ToolEvent(toolName: "get_clipboard", summary: "Read clipboard (\(text.count)c)", succeeded: true))
 
         case "run_macos_action":
             let action = (call.arguments["action"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -452,7 +622,7 @@ enum AgentTools {
                 result = await defaultMacAction(action)
             }
             let ok = !result.hasPrefix("Unsupported")
-            return (result, ToolEvent(toolName: "run_macos_action", summary: action, succeeded: ok))
+            return ToolExecutionResult(output: result, event: ToolEvent(toolName: "run_macos_action", summary: action, succeeded: ok))
 
         case "design_buddy_style":
             let style = CustomBuddyStyle.from(arguments: call.arguments)
@@ -462,10 +632,10 @@ enum AgentTools {
             } else {
                 result = "Designed and equipped animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), pattern=\(style.pattern.rawValue)(\(style.patternHex)), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), muzzle=\(style.muzzle.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue), layers=\(style.customLayers.count), button icon=\(style.iconShape.rawValue)/\(style.iconFeature.rawValue)/\(style.iconPattern.rawValue)/\(style.iconFace.rawValue))."
             }
-            return (result, ToolEvent(toolName: "design_buddy_style", summary: "Styled: \(style.name)", succeeded: true))
+            return ToolExecutionResult(output: result, event: ToolEvent(toolName: "design_buddy_style", summary: "Styled: \(style.name)", succeeded: true))
 
         default:
-            return ("Unknown tool '\(call.name)'.", ToolEvent(toolName: call.name, summary: "Unknown tool", succeeded: false))
+            return ToolExecutionResult(output: "Unknown tool '\(call.name)'.", event: ToolEvent(toolName: call.name, summary: "Unknown tool", succeeded: false))
         }
     }
 

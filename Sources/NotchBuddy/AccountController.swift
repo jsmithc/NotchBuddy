@@ -150,11 +150,13 @@ final class AccountController {
             do {
                 let crewModels = try await LocalModelScanner.probe(endpoint: AIProviderKind.lapisCrew.defaultEndpoint, source: AIProviderKind.lapisCrew.rawValue, apiKey: key)
                 scanner.discoveredModels += crewModels
-                if prefs.aiProvider == .lapisCrew,
-                   prefs.aiModel != "auto",
-                   !crewModels.contains(where: { $0.name == prefs.aiModel }),
-                   let first = crewModels.first {
-                    prefs.selectDiscoveredModel(first)
+                if prefs.aiProvider == .lapisCrew {
+                    if prefs.automaticBuddyRouting {
+                        prefs.aiModel = AutomaticBuddyRouter.selectAutoCrewModel(from: crewModels)
+                    } else if prefs.aiModel != "auto",
+                              !crewModels.contains(where: { $0.name == prefs.aiModel }) {
+                        prefs.aiModel = AutomaticBuddyRouter.selectAutoCrewModel(from: crewModels)
+                    }
                 }
             } catch {
                 catalogErrors.append("Crew API: \(error.localizedDescription)")
