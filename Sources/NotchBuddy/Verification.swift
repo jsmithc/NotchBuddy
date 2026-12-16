@@ -175,7 +175,8 @@ import SwiftUI
                 return true
             }
             print("GUI app: \(report["path"] ?? "unknown"), PID \(pid)")
-            print("Accessibility: \(report["trusted"] ?? false); media-key tap: \(report["mediaKeyTap"] ?? false)")
+            let micTap = defaults?.bool(forKey: "nb.liveMicKeyTapActive") ?? false
+            print("Accessibility: \(report["trusted"] ?? false); media-key tap: \(report["mediaKeyTap"] ?? false); mic-key tap: \(micTap)")
             return true
         }
         if let idx = args.firstIndex(of: "--import-lapis-key"), args.count > idx + 1 {
@@ -698,6 +699,39 @@ import SwiftUI
         state.audio.track = AudioTrackInfo(app: .browser, title: "A video playing", artist: "YouTube · Safari", isPlaying: true, hasTrack: true, sourceURLString: "https://www.youtube.com/watch?v=abcdefghijk")
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "youtube-audio-page.png")
         snapshot(HStack(spacing: 16) { ForEach(BuddyPetKind.allCases) { BuddyGlyph(name: $0.glyphName, color: .white).frame(width: 28, height: 28) }; CoffeeWingIcon(animate: false).frame(width: 28, height: 28) }.padding(20).background(.black), size: NSSize(width: 440, height: 80), name: "icons.png")
+        // v1.9.0 visual snapshots: animated Buddy left wing + live progress right wing + voice drop-down pill + Buddy attachment chip
+        state.isExpanded = false
+        state.isCaffeineActive = true
+        state.audio.isMicMuted = true
+        state.audio.track = AudioTrackInfo()
+        state.prefs.showBuddyInLeftWing = true
+        state.prefs.buddyPetKind = .eva02
+        state.aiChat.sessions[0].isSending = true
+        state.aiChat.sessions[0].activeToolStatus = "Searching web…"
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "buddy-wings-searching.png")
+        state.isCaffeineActive = false
+        state.audio.isMicMuted = false
+        state.aiChat.sessions[0].activeToolStatus = nil
+        state.aiChat.sessions[0].isStreamingText = true
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "buddy-wings-replying.png")
+        state.aiChat.sessions[0].isSending = false
+        state.aiChat.sessions[0].isStreamingText = false
+        state.aiChat.recentCompletionLabel = "Done"
+        state.aiChat.recentCompletionSucceeded = true
+        state.aiChat.recentHappyBurst = true
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "buddy-wings-done.png")
+        state.aiChat.recentCompletionLabel = nil
+        state.aiChat.recentHappyBurst = false
+        state.voice.phase = .listening
+        state.voice.audioLevel = 0.72
+        state.voice.liveTranscript = "Hey Buddy, summarize this PDF and check my calendar"
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 120), name: "voice-dropdown-listening.png")
+        state.voice.phase = .idle
+        state.isExpanded = true
+        state.selectedTab = .buddy
+        state.aiChat.pendingAttachment = ChatAttachment(name: "architecture.pdf +2", imagePNG: nil, textContent: "Sample PDF text")
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-tab-attachment-voice.png")
+        state.aiChat.pendingAttachment = nil
         state.stop()
         print("Rendered UI verification snapshots to \(path)")
     }

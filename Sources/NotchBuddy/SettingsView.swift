@@ -323,6 +323,27 @@ struct CustomizeTabView: View {
                 }
             })).font(.system(size: 11))
             note(state.buddyRouter.status)
+            Divider().overlay(.white.opacity(0.1))
+            toggle("Microphone key (F5) push-to-talk", Binding(get: { state.prefs.micKeyPushToTalk }, set: { enabled in
+                state.prefs.micKeyPushToTalk = enabled
+                state.voice.enabled = enabled
+            }))
+            note(state.voice.statusMessage)
+            if state.prefs.micKeyPushToTalk && (!state.voice.isKeyTapActive || !state.voice.micAuthorized || !state.voice.speechAuthorized) {
+                HStack(spacing: 6) {
+                    if !state.voice.isKeyTapActive {
+                        Button("Open Accessibility") { state.hud.requestAccessibilityForHUDSuppression() }
+                    }
+                    if !state.voice.micAuthorized || !state.voice.speechAuthorized {
+                        Button("Enable Mic & Speech") { state.voice.requestVoicePermissions() }
+                    }
+                    Button("Recheck") {
+                        state.hud.recheckAccessibility()
+                        state.voice.recheckAccessibilityAndPermissions()
+                    }
+                }
+                .controlSize(.small)
+            }
             if state.prefs.aiProvider == .lapisCrew {
                 note("Auto ranks routes by response speed and failures. Models marked Unverified are configured in Crew but have not passed a live availability check.")
             }
@@ -380,6 +401,7 @@ struct CustomizeTabView: View {
     private var wings: some View {
         VStack(alignment: .leading, spacing: 12) {
             toggle("Show activity wings", Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
+            toggle("Animate Buddy in left wing", Binding(get: { state.prefs.showBuddyInLeftWing }, set: { state.prefs.showBuddyInLeftWing = $0 }))
             toggle("Show system telemetry", Binding(get: { state.prefs.showTelemetry }, set: { state.prefs.showTelemetry = $0 }))
             Picker("Volume & brightness indicators", selection: Binding(get: { state.prefs.enableHUDs }, set: { state.prefs.enableHUDs = $0; state.hud.enabled = $0 })) {
                 Text("macOS system").tag(false)
@@ -398,7 +420,7 @@ struct CustomizeTabView: View {
                     Button("Recheck") { state.hud.recheckAccessibility() }
                 }.controlSize(.small)
             }
-            note("Keep Awake shows a steaming coffee cup in the left wing.")
+            note("Left wing composes live animated Buddy, mic mute, and steaming Keep Awake side by side. Right wing shows live Buddy progress while Buddy listens or works.")
         }
     }
     private var other: some View {

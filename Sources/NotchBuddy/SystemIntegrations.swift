@@ -109,6 +109,7 @@ final class SystemHUDMonitor {
     var runningAppPath: String { Bundle.main.bundleURL.path }
     var onHUDShown: (() -> Void)?
     var onVolumeChanged: (() -> Void)?
+    var onAccessibilityRechecked: (() -> Void)?
 
     private var timer: Timer?
     private var axCheckTimer: Timer?
@@ -203,6 +204,7 @@ final class SystemHUDMonitor {
                 defaults.set(report, forKey: "nb.liveAccessibilityStatus")
             }
         }
+        onAccessibilityRechecked?()
     }
 
     private func tryStartMediaKeyTap() {

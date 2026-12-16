@@ -74,10 +74,109 @@ final class AIChatController {
     var sessions: [ChatSession] { didSet { scheduleSave() } }
     var activeSessionID: UUID
     var recentHappyBurst: Bool = false
+    var recentCompletionLabel: String? = nil
+    var recentCompletionSucceeded: Bool = true
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var completionClearTask: Task<Void, Never>?
     var anySending: Bool { sessions.contains { $0.isSending } }
     var loadingStatus: String? { activeSession?.loadingStatus }
+
+    /// The session currently doing live work (prefers the active session if sending, else the most recent sending session).
+    var activeWorkingSession: ChatSession? {
+        if let active = activeSession, active.isSending { return active }
+        return sessions.first(where: { $0.isSending })
+    }
+
+    struct WingProgressSnapshot: Equatable {
+        let label: String
+        let icon: String
+        let isIndeterminate: Bool
+        let isStreaming: Bool
+        let isDone: Bool
+        let isError: Bool
+    }
+
+    /// Real-time concise progress state for the collapsed right wing.
+    var liveWingProgress: WingProgressSnapshot? {
+        if let working = activeWorkingSession {
+            if let tool = working.activeToolStatus?.trimmingCharacters(in: .whitespacesAndNewlines), !tool.isEmpty {
+                let lower = tool.lowercased()
+                if lower.contains("search") || lower.contains("grep") {
+                    return WingProgressSnapshot(label: "Searching", icon: "magnifyingglass", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("fetch") || lower.contains("url") || lower.contains("page") {
+                    return WingProgressSnapshot(label: "Fetching", icon: "globe", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("screen") || lower.contains("view") {
+                    return WingProgressSnapshot(label: "Viewing", icon: "display", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("read") || lower.contains("list") || lower.contains("dir") {
+                    return WingProgressSnapshot(label: "Reading", icon: "doc.text", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("edit") || lower.contains("write") {
+                    return WingProgressSnapshot(label: "Editing", icon: "pencil", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("run") || lower.contains("shell") || lower.contains("command") {
+                    return WingProgressSnapshot(label: "Running", icon: "terminal.fill", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("style") || lower.contains("design") {
+                    return WingProgressSnapshot(label: "Styling", icon: "paintpalette.fill", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if lower.contains("calc") {
+                    return WingProgressSnapshot(label: "Solving", icon: "function", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                return WingProgressSnapshot(label: "Thinking", icon: "sparkles", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+            }
+            if working.isStreamingText {
+                return WingProgressSnapshot(label: "Replying", icon: "text.bubble.fill", isIndeterminate: false, isStreaming: true, isDone: false, isError: false)
+            }
+            if let loading = working.loadingStatus?.lowercased() {
+                if loading.contains("local") || loading.contains("prepar") || loading.contains("start") {
+                    return WingProgressSnapshot(label: "Loading", icon: "bolt.horizontal.fill", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+                if loading.contains("connect") || loading.contains("choos") {
+                    return WingProgressSnapshot(label: "Linking", icon: "antenna.radiowaves.left.and.right", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+                }
+            }
+            return WingProgressSnapshot(label: "Thinking", icon: "sparkles", isIndeterminate: true, isStreaming: false, isDone: false, isError: false)
+        }
+
+        if let doneLabel = recentCompletionLabel {
+            return WingProgressSnapshot(
+                label: doneLabel,
+                icon: recentCompletionSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                isIndeterminate: false,
+                isStreaming: false,
+                isDone: recentCompletionSucceeded,
+                isError: !recentCompletionSucceeded
+            )
+        }
+        return nil
+    }
+
+    func wingMood(voicePhase: BuddyVoiceController.Phase) -> BuddyMood {
+        switch voicePhase {
+        case .listening:
+            return .listening
+        case .transcribing:
+            return .thinking
+        case .idle, .error:
+            break
+        }
+        if let working = activeWorkingSession {
+            if working.loadingStatus != nil { return .thinking }
+            if let status = working.activeToolStatus?.lowercased() {
+                if status.contains("search") || status.contains("read") || status.contains("screen") || status.contains("grep") || status.contains("list") || status.contains("check") || status.contains("calc") || status.contains("run") {
+                    return .searching
+                }
+                return .thinking
+            }
+            return working.isStreamingText ? .speaking : .thinking
+        }
+        if recentHappyBurst { return .happy }
+        return currentMood
+    }
     private var archiveURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/NotchBuddy/chats.json")
     }
@@ -231,6 +330,39 @@ final class AIChatController {
         sessions[activeIndex].activeToolStatus = nil
         sessions[activeIndex].title = "New Chat"
         sessions[activeIndex].updatedAt = Date()
+    }
+
+    func attach(_ attachment: ChatAttachment, to explicitSessionID: UUID? = nil) {
+        let targetID = explicitSessionID ?? activeSessionID
+        guard let idx = sessions.firstIndex(where: { $0.id == targetID }) else { return }
+        sessions[idx].pendingAttachment = attachment
+        sessions[idx].updatedAt = Date()
+    }
+
+    @discardableResult
+    func sendVoicePrompt(_ prompt: String, using prefs: BuddyPreferences) -> UUID {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return activeSessionID }
+        // Reuse the active session if it's idle, otherwise spin up a fresh voice session
+        let targetID: UUID
+        if let active = activeSession, !active.isSending {
+            targetID = active.id
+        } else {
+            targetID = newChat()
+        }
+        send(prompt: trimmed, using: prefs, in: targetID)
+        return targetID
+    }
+
+    private func showTransientCompletion(label: String, succeeded: Bool) {
+        completionClearTask?.cancel()
+        recentCompletionLabel = label
+        recentCompletionSucceeded = succeeded
+        completionClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard let self, !Task.isCancelled else { return }
+            self.recentCompletionLabel = nil
+        }
     }
 
     func send(prompt: String, using prefs: BuddyPreferences, in sessionID: UUID) {
@@ -450,7 +582,8 @@ final class AIChatController {
                         session.updatedAt = Date()
                     }
                     self.recentHappyBurst = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    self.showTransientCompletion(label: "Done", succeeded: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
                         self?.recentHappyBurst = false
                     }
                 }
@@ -468,6 +601,7 @@ final class AIChatController {
                     }
                     if !cancelled {
                         self.recentHappyBurst = false
+                        self.showTransientCompletion(label: "Failed", succeeded: false)
                     }
                 }
             }
@@ -592,11 +726,17 @@ final class AIChatController {
             let isLast = (idx == slice.count - 1)
             let role = msg.role == .user ? "user" : "assistant"
             if isLast, let att = latestAttachment {
+                let combinedPrompt: String = {
+                    if let txt = att.textContent, !txt.isEmpty {
+                        return "\(msg.text)\n\n[\(att.name)]:\n\(txt)"
+                    }
+                    return msg.text
+                }()
                 if let png = att.imagePNG {
                     apiMessages.append([
                         "role": role,
                         "content": [
-                            ["type": "text", "text": msg.text],
+                            ["type": "text", "text": combinedPrompt],
                             ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(png.base64EncodedString())"]]
                         ]
                     ])
@@ -1069,12 +1209,18 @@ final class AIChatController {
         var apiMessages: [[String: Any]] = slice.enumerated().map { idx, msg in
             let role = msg.role == .user ? "user" : "assistant"
             if idx == slice.count - 1, let att = latestAttachment {
+                let combinedPrompt: String = {
+                    if let txt = att.textContent, !txt.isEmpty {
+                        return "\(msg.text)\n\n[\(att.name)]:\n\(txt)"
+                    }
+                    return msg.text
+                }()
                 if let png = att.imagePNG {
                     return [
                         "role": role,
                         "content": [
                             ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]],
-                            ["type": "text", "text": msg.text]
+                            ["type": "text", "text": combinedPrompt]
                         ]
                     ]
                 } else if let txt = att.textContent {
@@ -1197,8 +1343,17 @@ final class AIChatController {
         var contents: [[String: Any]] = slice.enumerated().map { idx, msg in
             var parts: [[String: Any]] = [["text": msg.text]]
             if idx == slice.count - 1, let att = latestAttachment {
+                let combinedPrompt: String = {
+                    if let txt = att.textContent, !txt.isEmpty {
+                        return "\(msg.text)\n\n[\(att.name)]:\n\(txt)"
+                    }
+                    return msg.text
+                }()
                 if let png = att.imagePNG {
-                    parts.append(["inlineData": ["mimeType": "image/png", "data": png.base64EncodedString()]])
+                    parts = [
+                        ["text": combinedPrompt],
+                        ["inlineData": ["mimeType": "image/png", "data": png.base64EncodedString()]]
+                    ]
                 } else if let txt = att.textContent {
                     parts = [["text": "\(msg.text)\n\n[\(att.name)]:\n\(txt)"]]
                 }

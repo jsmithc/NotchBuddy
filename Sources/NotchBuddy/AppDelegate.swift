@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.hud.onHUDShown = { [weak self] in
             self?.panel.orderFrontRegardless()
         }
+        state.voice.onVoiceHUDShown = { [weak self] in
+            self?.panel.orderFrontRegardless()
+        }
         state.onRequestKeyFocus = { [weak self] in
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)

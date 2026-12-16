@@ -49,13 +49,29 @@ struct NotchBuddyView: View {
     let geometry: NotchGeometry
 
     private var accent: Color { state.prefs.accent.color }
+    private var petColor: Color {
+        state.prefs.activeCustomStyle?.primaryColor ?? state.prefs.buddyPetColor.resolvedColor(accent: accent)
+    }
+    private var buddyWingMood: BuddyMood {
+        state.aiChat.wingMood(voicePhase: state.voice.phase)
+    }
+    private var isBuddyActiveInWing: Bool {
+        state.voice.phase.isActive
+            || state.aiChat.anySending
+            || state.aiChat.recentHappyBurst
+            || state.aiChat.recentCompletionLabel != nil
+    }
 
     private var hasHUD: Bool {
         state.prefs.enableHUDs && state.hud.activeHUD != nil
     }
 
+    private var showDropDownVoice: Bool {
+        !state.isExpanded && state.voice.phase != .idle
+    }
+
     private var showDropDownHUD: Bool {
-        hasHUD && !state.isExpanded
+        hasHUD && !state.isExpanded && !showDropDownVoice
     }
 
     private enum LeftWingItem: Hashable {
@@ -70,7 +86,7 @@ struct NotchBuddyView: View {
             switch self {
             case .caffeine: return 24
             case .micMuted: return 16
-            case .buddy: return 20
+            case .buddy: return 24
             case .equalizer: return 18
             case .fileCache: return 28
             case .telemetry: return 28
@@ -84,14 +100,18 @@ struct NotchBuddyView: View {
         if state.audio.isMicMuted {
             items.append(.micMuted)
         }
-        guard state.prefs.showWings else { return items }
+        guard state.prefs.showWings else {
+            if isBuddyActiveInWing { items.append(.buddy) }
+            return items
+        }
         if state.isCaffeineActive {
             items.append(.caffeine)
         }
-        // Compose secondary activity indicator side-by-side when active
-        if state.aiChat.anySending {
+        if isBuddyActiveInWing || state.prefs.showBuddyInLeftWing {
             items.append(.buddy)
-        } else if state.audio.track.isPlaying {
+        }
+        // Compose secondary activity indicator side-by-side when active
+        if state.audio.track.isPlaying {
             items.append(.equalizer)
         } else if !state.fileCache.items.isEmpty {
             items.append(.fileCache)
@@ -101,20 +121,32 @@ struct NotchBuddyView: View {
         return items
     }
 
+    private var rightWingProgress: AIChatController.WingProgressSnapshot? {
+        state.aiChat.liveWingProgress
+    }
+
     private var wingMetrics: WingMetrics {
         let items = leftWingItems
         let spacing: CGFloat = 6
         let left: CGFloat = items.isEmpty
             ? 0
             : items.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, items.count - 1))
-        let right: CGFloat = state.prefs.showWings
-            ? (state.audio.track.isPlaying ? 24 : state.aiChat.anySending ? 62 : state.timer.isRunning ? 42 : state.prefs.showTelemetry ? 36 : 0)
-            : 0
+        let right: CGFloat = {
+            if state.voice.phase.isActive { return 86 }
+            if rightWingProgress != nil { return 84 }
+            guard state.prefs.showWings else { return 0 }
+            if state.audio.track.isPlaying { return 24 }
+            if state.timer.isRunning { return 42 }
+            if state.prefs.showTelemetry { return 36 }
+            return 0
+        }()
         return WingMetrics(notchWidth: geometry.notchWidth, leftContent: left, rightContent: right)
     }
     private var hasWingActivity: Bool { wingMetrics.leftContent > 0 || wingMetrics.rightContent > 0 }
     private var collapsedWidth: CGFloat {
-        showDropDownHUD ? max(geometry.notchWidth + 64, 268) : wingMetrics.width
+        if showDropDownVoice { return max(geometry.notchWidth + 132, 336) }
+        if showDropDownHUD { return max(geometry.notchWidth + 64, 268) }
+        return wingMetrics.width
     }
 
     private var currentWidth: CGFloat {
@@ -123,13 +155,15 @@ struct NotchBuddyView: View {
 
     private var currentHeight: CGFloat {
         if state.isExpanded { return state.currentExpandedHeight }
+        if showDropDownVoice { return geometry.notchHeight + 42 }
         if showDropDownHUD { return geometry.notchHeight + 36 }
         return geometry.notchHeight
     }
 
     var body: some View {
-        let topEar: CGFloat = state.isExpanded ? 15 : (showDropDownHUD ? 12 : 9)
-        let bottomRadius: CGFloat = state.isExpanded ? 26 : (showDropDownHUD ? 16 : 11)
+        let hasDropDown = showDropDownHUD || showDropDownVoice
+        let topEar: CGFloat = state.isExpanded ? 15 : (hasDropDown ? 12 : 9)
+        let bottomRadius: CGFloat = state.isExpanded ? 26 : (hasDropDown ? 17 : 11)
 
         ZStack(alignment: .top) {
             Color.clear
@@ -141,20 +175,28 @@ struct NotchBuddyView: View {
                     NotchShape(topEarRadius: topEar, bottomCornerRadius: bottomRadius)
                         .fill(Color.black)
                         .shadow(
-                            color: .black.opacity(state.isExpanded ? 0.55 : (showDropDownHUD ? 0.45 : 0.0)),
-                            radius: state.isExpanded ? 20 : (showDropDownHUD ? 12 : 0),
+                            color: .black.opacity(state.isExpanded ? 0.55 : (hasDropDown ? 0.48 : 0.0)),
+                            radius: state.isExpanded ? 20 : (hasDropDown ? 13 : 0),
                             x: 0,
-                            y: state.isExpanded ? 10 : (showDropDownHUD ? 5 : 0)
+                            y: state.isExpanded ? 10 : (hasDropDown ? 5 : 0)
                         )
                 )
                 .overlay(alignment: .top) {
                     // 1. Collapsed dynamic wings (strictly framed to currentWidth x notchHeight)
-                    if !state.isExpanded && !showDropDownHUD {
+                    if !state.isExpanded && !hasDropDown {
                         collapsedWings.frame(width: currentWidth, height: geometry.notchHeight).allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .top) {
-                    // 2. Slim Drop-Down Volume / Brightness HUD directly below the physical notch
+                    // 2. Slim Drop-Down Voice Push-to-Talk Transcript Pill directly below the physical notch
+                    if showDropDownVoice {
+                        dropDownVoiceView
+                            .frame(width: currentWidth, height: currentHeight)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .overlay(alignment: .top) {
+                    // 3. Slim Drop-Down Volume / Brightness HUD directly below the physical notch
                     if let hud = state.hud.activeHUD, showDropDownHUD {
                         dropDownHUDView(hud)
                             .frame(width: currentWidth, height: currentHeight)
@@ -162,7 +204,7 @@ struct NotchBuddyView: View {
                     }
                 }
                 .overlay(alignment: .top) {
-                    // 3. Full Expanded NotchBuddy Workspace
+                    // 4. Full Expanded NotchBuddy Workspace
                     if state.isExpanded {
                         expandedWorkspace
                             .frame(width: state.prefs.widthPreset.width, height: state.currentExpandedHeight)
@@ -174,29 +216,33 @@ struct NotchBuddyView: View {
                         .stroke(
                             state.isDragTargeted
                                 ? accent
-                                : Color.white.opacity(state.isExpanded ? 0.13 : (showDropDownHUD ? 0.14 : 0.0)),
-                            lineWidth: state.isDragTargeted ? 1.8 : 0.75
+                                : (showDropDownVoice
+                                    ? petColor.opacity(0.45)
+                                    : Color.white.opacity(state.isExpanded ? 0.13 : (showDropDownHUD ? 0.14 : 0.0))),
+                            lineWidth: state.isDragTargeted ? 1.8 : (showDropDownVoice ? 1.0 : 0.75)
                         )
                 )
                 .clipShape(NotchShape(topEarRadius: topEar, bottomCornerRadius: bottomRadius))
                 .contentShape(Rectangle())
-                .onDrop(of: [.fileURL], isTargeted: Binding(
+                .onDrop(of: BuddyAttachmentLoader.acceptedDropTypes, isTargeted: Binding(
                     get: { state.isDragTargeted },
                     set: { targeted in
                         state.isDragTargeted = targeted
-                        if targeted {
-                            state.expand(tab: .files)
+                        if targeted && !state.isExpanded {
+                            let optionHeld = NSEvent.modifierFlags.contains(.option)
+                            state.expand(tab: optionHeld ? .buddy : .files)
                         }
                     }
                 )) { providers in
-                    handleFileDrop(providers: providers)
+                    handleNotchDrop(providers: providers)
                 }
-                .offset(x: state.isExpanded || showDropDownHUD ? 0 : wingMetrics.offset)
-                .opacity((state.isHiddenForFullscreen && !state.isExpanded && !hasHUD) ? 0 : 1)
+                .offset(x: state.isExpanded || hasDropDown ? 0 : wingMetrics.offset)
+                .opacity((state.isHiddenForFullscreen && !state.isExpanded && !hasHUD && !showDropDownVoice) ? 0 : 1)
                 .animation(.spring(response: 0.34, dampingFraction: 0.85), value: state.isExpanded)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
                 .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownHUD)
+                .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownVoice)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: wingMetrics.left)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: wingMetrics.right)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: state.prefs.widthPreset)
@@ -204,6 +250,70 @@ struct NotchBuddyView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
+    }
+
+    private var dropDownVoiceView: some View {
+        let isError: Bool = {
+            if case .error = state.voice.phase { return true }
+            return false
+        }()
+        let tint: Color = isError ? .orange : petColor
+        let displayText: String = {
+            switch state.voice.phase {
+            case .listening:
+                let t = state.voice.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? "Listening… release Mic key to send" : t
+            case .transcribing:
+                let t = state.voice.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? "Transcribing…" : t
+            case .error(let msg):
+                return msg
+            case .idle:
+                return ""
+            }
+        }()
+
+        return VStack(spacing: 0) {
+            Color.clear.frame(height: geometry.notchHeight)
+
+            HStack(spacing: 8) {
+                BuddyPetView(
+                    kind: state.prefs.buddyPetKind,
+                    accessory: state.prefs.buddyAccessory,
+                    color: petColor,
+                    mood: state.voice.phase == .listening ? .listening : .thinking,
+                    customStyle: state.prefs.activeCustomStyle,
+                    size: 24,
+                    interactive: false
+                )
+                .frame(width: 24, height: 24)
+
+                if state.voice.phase == .listening {
+                    VoiceLevelBars(level: state.voice.audioLevel, color: tint)
+                        .frame(width: 20, height: 15)
+                } else if state.voice.phase == .transcribing {
+                    Image(systemName: "waveform.badge.magnifyingglass")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 18)
+                } else {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .frame(width: 18)
+                }
+
+                Text(displayText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isError ? .orange : .white.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 42)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func dropDownHUDView(_ hud: SystemHUDKind) -> some View {
@@ -270,8 +380,16 @@ struct NotchBuddyView: View {
                                     .frame(width: 16, height: 20)
                                     .accessibilityLabel("Microphone muted")
                             case .buddy:
-                                BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle)
-                                    .frame(width: 20, height: 20)
+                                BuddyPetView(
+                                    kind: state.prefs.buddyPetKind,
+                                    accessory: state.prefs.buddyAccessory,
+                                    color: petColor,
+                                    mood: buddyWingMood,
+                                    customStyle: state.prefs.activeCustomStyle,
+                                    size: 24,
+                                    interactive: false
+                                )
+                                .frame(width: 24, height: 24)
                             case .equalizer:
                                 BuddyEqualizer(isPlaying: true, color: accent)
                                     .frame(width: 18)
@@ -295,10 +413,31 @@ struct NotchBuddyView: View {
             Group {
                 if wingMetrics.rightContent > 0 {
                     HStack(spacing: 4) {
-                        if state.audio.track.isPlaying {
+                        if state.voice.phase == .listening {
+                            HStack(spacing: 5) {
+                                VoiceLevelBars(level: state.voice.audioLevel, color: petColor)
+                                    .frame(width: 16, height: 12)
+                                Text("Listening")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(petColor)
+                                    .lineLimit(1)
+                            }
+                        } else if state.voice.phase == .transcribing {
+                            BuddyWingProgressView(
+                                progress: AIChatController.WingProgressSnapshot(
+                                    label: "Hearing",
+                                    icon: "waveform",
+                                    isIndeterminate: true,
+                                    isStreaming: false,
+                                    isDone: false,
+                                    isError: false
+                                ),
+                                color: petColor
+                            )
+                        } else if let progress = rightWingProgress {
+                            BuddyWingProgressView(progress: progress, color: petColor)
+                        } else if state.audio.track.isPlaying {
                             MediaArtworkView(audio: state.audio, size: 24)
-                        } else if state.aiChat.anySending {
-                            Text(state.aiChat.currentMood.label).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent).lineLimit(1)
                         } else if state.timer.isRunning {
                             Text(state.timer.formattedRemaining).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.orange)
                         } else if state.prefs.showTelemetry {
@@ -377,7 +516,24 @@ struct NotchBuddyView: View {
                             .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
                         }
                         .buttonStyle(.plain)
-                        .help(tab.rawValue)
+                        .help(tab == .buddy ? "Buddy (drop files here to ask Buddy)" : tab.rawValue)
+                        .onDrop(of: tab == .buddy ? BuddyAttachmentLoader.acceptedDropTypes : [], isTargeted: Binding(
+                            get: { false },
+                            set: { targeted in
+                                if targeted && tab == .buddy {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                        state.selectedTab = .buddy
+                                    }
+                                }
+                            }
+                        )) { providers in
+                            guard tab == .buddy else { return false }
+                            return BuddyAttachmentLoader.handleDrop(providers: providers) { attachment in
+                                state.aiChat.attach(attachment)
+                                state.selectedTab = .buddy
+                                state.onRequestKeyFocus?()
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -484,6 +640,18 @@ struct NotchBuddyView: View {
         }
     }
 
+    private func handleNotchDrop(providers: [NSItemProvider]) -> Bool {
+        // When on Buddy tab (or Option-dropping anywhere on the notch), attach anything directly into Buddy!
+        if state.selectedTab == .buddy || NSEvent.modifierFlags.contains(.option) {
+            return BuddyAttachmentLoader.handleDrop(providers: providers) { attachment in
+                state.aiChat.attach(attachment)
+                state.expand(tab: .buddy)
+                state.onRequestKeyFocus?()
+            }
+        }
+        return handleFileDrop(providers: providers)
+    }
+
     private func handleFileDrop(providers: [NSItemProvider]) -> Bool {
         var accepted = false
         for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -559,5 +727,88 @@ struct BuddyEqualizer: View {
     private func barHeight(for index: Int) -> CGFloat {
         guard isPlaying else { return 3 }
         return phase ? [11, 5, 10][index] : [4, 12, 5][index]
+    }
+}
+
+/// Real-time 4-bar voice meter reacting to BuddyVoiceController's normalized microphone RMS level.
+struct VoiceLevelBars: View {
+    let level: Double
+    let color: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let clamped = min(max(level, 0.06), 1.0)
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let wave = 0.65 + 0.35 * sin(t * 9.0 + Double(idx) * 1.45)
+                    let weight: Double = [0.68, 1.0, 0.88, 0.62][idx]
+                    let frac = min(max(clamped * wave * weight, 0.18), 1.0)
+                    Capsule()
+                        .fill(color)
+                        .frame(width: 2.4, height: max(3, 13 * frac))
+                }
+            }
+        }
+    }
+}
+
+/// Live Buddy right-wing progress indicator with icon, concise phase label, and animated shimmer bar.
+struct BuddyWingProgressView: View {
+    let progress: AIChatController.WingProgressSnapshot
+    let color: Color
+
+    private var tint: Color {
+        if progress.isDone { return .green }
+        if progress.isError { return .orange }
+        return color
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 3.5) {
+                Image(systemName: progress.icon)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint)
+                Text(progress.label)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(progress.isDone || progress.isError ? tint : .white.opacity(0.92))
+                    .lineLimit(1)
+            }
+            if !progress.isDone && !progress.isError {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    GeometryReader { geo in
+                        let w = geo.size.width
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.14))
+                            if progress.isStreaming {
+                                // Smooth pulsing streaming bar
+                                let fill = w * (0.45 + 0.45 * (0.5 + 0.5 * sin(t * 4.5)))
+                                Capsule()
+                                    .fill(tint)
+                                    .frame(width: max(8, fill))
+                            } else {
+                                // Indeterminate gliding bar
+                                let barW = max(14, w * 0.42)
+                                let phase = (t * 1.15).truncatingRemainder(dividingBy: 1.0)
+                                let x = -barW + (w + barW) * phase
+                                Capsule()
+                                    .fill(tint)
+                                    .frame(width: barW)
+                                    .offset(x: x)
+                            }
+                        }
+                        .clipShape(Capsule())
+                    }
+                    .frame(height: 2.5)
+                }
+            } else {
+                Capsule()
+                    .fill(tint.opacity(0.85))
+                    .frame(height: 2.5)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

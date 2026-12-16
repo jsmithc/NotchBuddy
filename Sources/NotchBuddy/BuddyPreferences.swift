@@ -247,6 +247,12 @@ final class BuddyPreferences {
     var showTelemetry: Bool {
         didSet { UserDefaults.standard.set(showTelemetry, forKey: "nb.showTelemetry") }
     }
+    var showBuddyInLeftWing: Bool {
+        didSet { UserDefaults.standard.set(showBuddyInLeftWing, forKey: "nb.showBuddyInLeftWing") }
+    }
+    var micKeyPushToTalk: Bool {
+        didSet { UserDefaults.standard.set(micKeyPushToTalk, forKey: "nb.micKeyPushToTalk") }
+    }
     var followActiveScreen: Bool {
         didSet { UserDefaults.standard.set(followActiveScreen, forKey: "nb.followActiveScreen") }
     }
@@ -363,6 +369,8 @@ final class BuddyPreferences {
         self.showWings = d.object(forKey: "nb.showWings") as? Bool ?? true
         self.enableHUDs = d.object(forKey: "nb.enableHUDs") as? Bool ?? true
         self.showTelemetry = d.object(forKey: "nb.showTelemetry") as? Bool ?? false
+        self.showBuddyInLeftWing = d.object(forKey: "nb.showBuddyInLeftWing") as? Bool ?? true
+        self.micKeyPushToTalk = d.object(forKey: "nb.micKeyPushToTalk") as? Bool ?? true
         self.followActiveScreen = d.object(forKey: "nb.followActiveScreen") as? Bool ?? false
         self.hideInFullscreen = d.object(forKey: "nb.hideInFullscreen") as? Bool ?? true
         if let savedActions = d.stringArray(forKey: "nb.homeActions") {

@@ -23,6 +23,8 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("Vision"),
                 .linkedFramework("CoreImage"),
+                .linkedFramework("PDFKit"),
+                .linkedFramework("Speech"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("IOKit")
             ]

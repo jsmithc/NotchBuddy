@@ -29,6 +29,7 @@ final class BuddyState {
     let fileCache = FileCacheStore()
     let dropFolders = DropFoldersStore()
     let aiChat = AIChatController()
+    let voice = BuddyVoiceController()
     let timer = TimerController()
     let updater = UpdateManager()
     let hud = SystemHUDMonitor()
@@ -114,6 +115,14 @@ final class BuddyState {
         self.hud.onVolumeChanged = { [weak self] in
             self?.audio.refreshSystemAudio()
         }
+        self.hud.onAccessibilityRechecked = { [weak self] in
+            self?.voice.recheckAccessibilityAndPermissions()
+        }
+        self.voice.enabled = prefs.micKeyPushToTalk
+        self.voice.onTranscriptReady = { [weak self] transcript in
+            guard let self else { return }
+            self.aiChat.sendVoicePrompt(transcript, using: self.prefs)
+        }
         self.aiChat.onStartTimerMinutes = { [weak self] mins in
             self?.timer.setPreset(minutes: mins)
             self?.timer.start()
@@ -160,6 +169,7 @@ final class BuddyState {
         clockTimer = nil
         buddyRouter.stop()
         aiChat.stop()
+        voice.stop()
         LocalModelRuntime.shared.shutdown()
         accounts.cancelConnection()
         audio.stop()

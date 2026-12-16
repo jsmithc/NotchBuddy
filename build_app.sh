@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-1.8.2}"
+APP_VERSION="${VERSION:-1.9.0}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
@@ -77,6 +77,10 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <true/>
     <key>NSCameraUsageDescription</key>
     <string>NotchBuddy uses the camera only when you open the Quick Mirror tool.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>NotchBuddy uses the microphone only while you hold the Microphone key (F5) or press the voice button to talk to Buddy.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>NotchBuddy transcribes your speech when you use Push-to-Talk voice chat with Buddy.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>NotchBuddy checks system sound levels to distinguish actual audio from silent apps. Audio is never saved or transmitted.</string>
     <key>NSAppleEventsUsageDescription</key>

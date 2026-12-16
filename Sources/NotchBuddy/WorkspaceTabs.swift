@@ -8,6 +8,8 @@ struct HomeTabView: View {
     @State private var screenshotSplitOpen = false
     @State private var quickSessionID: UUID?
     @State private var quickDraft = ""
+    @State private var quickAttachment: ChatAttachment?
+    @State private var quickDropTargeted = false
     @FocusState private var quickFocused: Bool
     private var accent: Color { state.prefs.accent.color }
 
@@ -298,32 +300,7 @@ struct HomeTabView: View {
             .replacingOccurrences(of: "(?i)[-_](?:IQ[1-4]|Q[2-8]|BF16|FP16|F16|F32)(?:[._-][A-Z0-9]+)*$", with: "", options: .regularExpression)
             .replacingOccurrences(of: "-", with: " "))
         return VStack(alignment: .leading, spacing: compact ? 5 : 7) {
-            HStack(spacing: 5) {
-                BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle)
-                    .frame(width: compact ? 15 : 17, height: compact ? 15 : 17)
-                Text(compact ? state.prefs.buddyName : "Chat with \(state.prefs.buddyName) (\(model))")
-                    .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help("Chat with \(state.prefs.buddyName) (\(model))")
-                Spacer(minLength: 0)
-                if let id = quickSessionID {
-                    Button { state.aiChat.selectChat(id); state.openBuddyWindow() } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: compact ? 10.5 : 11.5))
-                    }
-                    .help("Continue in Buddy window")
-                }
-                Button {
-                    quickSessionID = nil; quickDraft = ""; quickFocused = false
-                } label: {
-                    Image(systemName: session == nil ? "plus.bubble" : "xmark")
-                        .font(.system(size: compact ? 10.5 : 11.5))
-                }
-                .help(session == nil ? "New quick chat" : "Close quick chat")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.9))
+            quickChatHeader(compact: compact, model: model, session: session)
 
             if let session, !session.messages.isEmpty {
                 ScrollView {
@@ -346,40 +323,141 @@ struct HomeTabView: View {
                     .multilineTextAlignment(.center)
             }
 
+            if let att = quickAttachment {
+                quickAttachmentChip(att)
+            }
+
             if let status = session?.loadingStatus { ModelLoadingBar(status: status, color: accent) }
 
-            HStack(spacing: 5) {
-                TextField(compact ? "Ask \(state.prefs.buddyName)…" : "Ask anything…", text: $quickDraft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: compact ? 11 : 12))
-                    .focused($quickFocused)
-                    .onSubmit { sendQuickChat() }
-                if session?.isSending == true {
-                    Button { state.aiChat.cancel(sessionID: quickSessionID) } label: { Image(systemName: "stop.circle.fill") }
-                } else {
-                    Button { sendQuickChat() } label: { Image(systemName: "arrow.up.circle.fill") }
-                        .disabled(quickDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(accent)
-            .padding(.horizontal, compact ? 8 : 10)
-            .padding(.vertical, compact ? 5.5 : 7)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-            .onChange(of: quickFocused) { _, focused in
-                state.isTypingFieldActive = focused
-                if focused { state.onRequestKeyFocus?() }
-            }
+            quickChatInputRow(compact: compact, isSending: session?.isSending == true)
         }
         .padding(compact ? 10 : 11)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.white.opacity(quickDropTargeted ? 0.12 : 0.07), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(
+                    quickDropTargeted ? accent : Color.clear,
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
+        )
+        .overlay {
+            if quickDropTargeted {
+                Label("Drop to ask \(state.prefs.buddyName)", systemImage: "paperclip.badge.ellipsis")
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.84), in: Capsule())
+                    .overlay(Capsule().stroke(accent.opacity(0.8), lineWidth: 1))
+                    .foregroundStyle(.white)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: BuddyAttachmentLoader.acceptedDropTypes, isTargeted: $quickDropTargeted) { providers in
+            BuddyAttachmentLoader.handleDrop(providers: providers) { attachment in
+                quickAttachment = attachment
+                quickFocused = true
+                state.onRequestKeyFocus?()
+            }
+        }
+    }
+
+    private func quickChatHeader(compact: Bool, model: String, session: ChatSession?) -> some View {
+        HStack(spacing: 5) {
+            BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle)
+                .frame(width: compact ? 15 : 17, height: compact ? 15 : 17)
+            Text(compact ? state.prefs.buddyName : "Chat with \(state.prefs.buddyName) (\(model))")
+                .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help("Chat with \(state.prefs.buddyName) (\(model))")
+            Spacer(minLength: 0)
+            if let id = quickSessionID {
+                Button { state.aiChat.selectChat(id); state.openBuddyWindow() } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: compact ? 10.5 : 11.5))
+                }
+                .help("Continue in Buddy window")
+            }
+            Button {
+                quickSessionID = nil; quickDraft = ""; quickAttachment = nil; quickFocused = false
+            } label: {
+                Image(systemName: session == nil ? "plus.bubble" : "xmark")
+                    .font(.system(size: compact ? 10.5 : 11.5))
+            }
+            .help(session == nil ? "New quick chat" : "Close quick chat")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white.opacity(0.9))
+    }
+
+    private func quickAttachmentChip(_ att: ChatAttachment) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: att.imagePNG != nil ? "photo.fill" : "doc.text.fill")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(accent)
+            Text(att.name)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button { quickAttachment = nil } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(accent.opacity(0.16), in: Capsule())
+    }
+
+    private func quickChatInputRow(compact: Bool, isSending: Bool) -> some View {
+        let isVoiceListening = (state.voice.phase == .listening)
+        let sendDisabled = quickDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && quickAttachment == nil
+        return HStack(spacing: 5) {
+            Button {
+                state.voice.toggleManualListening()
+            } label: {
+                Image(systemName: isVoiceListening ? "waveform.circle.fill" : "mic.fill")
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    .foregroundStyle(isVoiceListening ? .red : .white.opacity(0.62))
+            }
+            .help(isVoiceListening ? "Stop voice input & send" : "Talk to Buddy (or hold F5 Mic key)")
+
+            TextField(compact ? "Ask \(state.prefs.buddyName)…" : "Ask or drop anything…", text: $quickDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: compact ? 11 : 12))
+                .focused($quickFocused)
+                .onSubmit { sendQuickChat() }
+            if isSending {
+                Button { state.aiChat.cancel(sessionID: quickSessionID) } label: { Image(systemName: "stop.circle.fill") }
+            } else {
+                Button { sendQuickChat() } label: { Image(systemName: "arrow.up.circle.fill") }
+                    .disabled(sendDisabled)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(accent)
+        .padding(.horizontal, compact ? 8 : 10)
+        .padding(.vertical, compact ? 5.5 : 7)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .onChange(of: quickFocused) { _, focused in
+            state.isTypingFieldActive = focused
+            if focused { state.onRequestKeyFocus?() }
+        }
     }
     private func sendQuickChat() {
         let prompt = quickDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        guard !prompt.isEmpty || quickAttachment != nil else { return }
         if quickSessionID == nil { quickSessionID = state.aiChat.newChat() }
         guard let id = quickSessionID, state.aiChat.session(withID: id)?.isSending != true else { return }
+        if let att = quickAttachment {
+            state.aiChat.attach(att, to: id)
+            quickAttachment = nil
+        }
         state.aiChat.send(prompt: prompt, using: state.prefs, in: id)
         quickDraft = ""
     }
@@ -1379,6 +1457,7 @@ struct BuddyChatTabView: View {
     @FocusState private var inputFocused: Bool
     @State private var showPetStudio = false
     @State private var onboardingName = ""
+    @State private var isDropTargeted = false
 
     private var accent: Color { state.prefs.accent.color }
     private var petColor: Color {
@@ -1387,6 +1466,9 @@ struct BuddyChatTabView: View {
     private var displayName: String {
         let trimmed = state.prefs.buddyName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Buddy" : trimmed
+    }
+    private var liveBuddyMood: BuddyMood {
+        state.aiChat.wingMood(voicePhase: state.voice.phase)
     }
 
     var body: some View {
@@ -1397,7 +1479,7 @@ struct BuddyChatTabView: View {
                     kind: state.prefs.buddyPetKind,
                     accessory: state.prefs.buddyAccessory,
                     color: petColor,
-                    mood: state.aiChat.currentMood,
+                    mood: liveBuddyMood,
                     customStyle: state.prefs.activeCustomStyle,
                     size: state.prefs.widthPreset == .compact ? 54 : 64,
                     interactive: true
@@ -1408,7 +1490,7 @@ struct BuddyChatTabView: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
-                Text(state.prefs.activeCustomStyle?.name ?? state.aiChat.currentMood.label)
+                Text(state.voice.phase == .listening ? "Listening" : (state.prefs.activeCustomStyle?.name ?? liveBuddyMood.label))
                     .font(.system(size: 9, weight: .semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
@@ -1454,6 +1536,41 @@ struct BuddyChatTabView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(
+                    isDropTargeted ? petColor : Color.clear,
+                    style: StrokeStyle(lineWidth: 1.8, dash: [6, 4])
+                )
+        )
+        .overlay {
+            if isDropTargeted {
+                VStack(spacing: 4) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(petColor)
+                    Text("Drop anything to attach to \(displayName)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Images · PDFs · Code · Folders · Text · Links")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(petColor.opacity(0.85), lineWidth: 1))
+                .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: BuddyAttachmentLoader.acceptedDropTypes, isTargeted: $isDropTargeted) { providers in
+            BuddyAttachmentLoader.handleDrop(providers: providers) { attachment in
+                state.aiChat.attach(attachment)
+                if showPetStudio { showPetStudio = false }
+                inputFocused = true
+                state.onRequestKeyFocus?()
+            }
+        }
     }
 
     private var firstTimeNamingPanel: some View {
@@ -1770,7 +1887,7 @@ struct BuddyChatTabView: View {
                             Text("Hey! I'm \(displayName) — tap me to pet!")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.88))
-                            Text("Web search, tools & Vision ready · click Style to change my look")
+                            Text("Drop any file, PDF, or image · hold Mic key (F5) to talk")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.white.opacity(0.48))
                                 .multilineTextAlignment(.center)
@@ -1869,6 +1986,52 @@ struct BuddyChatTabView: View {
                 .background(petColor.opacity(0.14), in: Capsule())
             }
 
+            if state.voice.phase != .idle {
+                HStack(spacing: 7) {
+                    if state.voice.phase == .listening {
+                        VoiceLevelBars(level: state.voice.audioLevel, color: petColor)
+                            .frame(width: 18, height: 13)
+                    } else if state.voice.phase == .transcribing {
+                        ProgressView().controlSize(.mini).tint(petColor)
+                    } else {
+                        Image(systemName: "mic.slash.fill").font(.system(size: 10.5)).foregroundStyle(.orange)
+                    }
+                    Text({
+                        switch state.voice.phase {
+                        case .listening:
+                            let t = state.voice.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                            return t.isEmpty ? "Listening… speak now" : t
+                        case .transcribing:
+                            return state.voice.liveTranscript.isEmpty ? "Transcribing…" : state.voice.liveTranscript
+                        case .error(let msg):
+                            return msg
+                        case .idle:
+                            return ""
+                        }
+                    }())
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    Spacer(minLength: 0)
+                    if state.voice.phase == .listening {
+                        Button("Send") { state.voice.finishListeningAndSend() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(petColor)
+                    }
+                    Button { state.voice.cancelListening() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(petColor.opacity(0.16), in: Capsule())
+            }
+
             if let status = state.aiChat.loadingStatus { ModelLoadingBar(status: status, color: petColor) }
             HStack(spacing: 6) {
                 Button {
@@ -1881,7 +2044,19 @@ struct BuddyChatTabView: View {
                         .background(Color.white.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Attach latest cached file or clipboard image/text")
+                .help("Attach latest cached file or clipboard image/text (or drag any file here)")
+
+                Button {
+                    state.voice.toggleManualListening()
+                } label: {
+                    Image(systemName: state.voice.phase == .listening ? "waveform" : "mic.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(state.voice.phase == .listening ? .white : .white.opacity(0.75))
+                        .frame(width: 26, height: 26)
+                        .background(state.voice.phase == .listening ? Color.red.opacity(0.85) : Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(state.voice.phase == .listening ? "Stop listening & send" : "Voice chat (or hold MacBook Mic key F5)")
 
                 TextField("Ask \(displayName) anything...", text: Binding(
                     get: { state.aiChat.draft },
