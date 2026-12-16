@@ -2146,11 +2146,28 @@ struct BuddyChatTabView: View {
                             }
                         }
                     }
+                    Color.clear
+                        .frame(height: 1)
+                        .id("chat-bottom")
+                }
+                .defaultScrollAnchor(.bottom)
+                .onAppear {
+                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                }
+                .onChange(of: state.aiChat.activeSessionID) { _, _ in
+                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                }
+                .onChange(of: state.aiChat.messages.count) { _, _ in
+                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                 }
                 .onChange(of: state.aiChat.messages.last?.text) { _, _ in
-                    if let last = state.aiChat.messages.last {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
+                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                }
+                .onChange(of: state.aiChat.messages.last?.toolEvents.count) { _, _ in
+                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                }
+                .onChange(of: state.aiChat.activeToolStatus) { _, _ in
+                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                 }
             }
 
