@@ -32,9 +32,9 @@ struct HomeTabView: View {
 
     private var musicArtworkSize: CGFloat {
         switch state.prefs.widthPreset {
-        case .compact: return 58
-        case .standard: return 68
-        case .wide: return 76
+        case .compact: return 64
+        case .standard: return 74
+        case .wide: return 82
         }
     }
 
@@ -194,31 +194,36 @@ struct HomeTabView: View {
 
     private var homeMusicCard: some View {
         let track = state.audio.track
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 9) {
+        return VStack(spacing: 4) {
+            // Larger centered album cover on top
+            ZStack(alignment: .topTrailing) {
                 artworkBadge(size: musicArtworkSize)
-                    .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if track.app != .none {
-                        Text(track.isYouTube ? "YOUTUBE" : track.app.rawValue.uppercased())
-                            .font(.system(size: 7.5, weight: .bold))
-                            .tracking(0.4)
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                    }
-                    Text(track.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(track.artist)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.62))
-                        .lineLimit(1)
+                    .shadow(color: .black.opacity(0.42), radius: 6, y: 2)
+                if state.timer.isRunning {
+                    Text(state.timer.formattedRemaining)
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.black.opacity(0.72), in: Capsule())
+                        .foregroundStyle(.orange)
+                        .offset(x: 6, y: -4)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            // Title & Artist cleanly below the album cover
+            VStack(spacing: 1) {
+                Text(track.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(track.artist)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.60))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity)
 
             Spacer(minLength: 0)
 
@@ -230,34 +235,35 @@ struct HomeTabView: View {
                         Capsule().fill(accent).frame(width: geo.size.width * frac)
                     }
                 }
-                .frame(height: 3.5)
+                .frame(height: 2.5)
             }
 
+            // Playback controls cleanly at the bottom
             HStack(spacing: 14) {
                 if track.app != .browser && track.app != .system {
                     Button { state.audio.previousTrack() } label: {
-                        Image(systemName: "backward.fill").font(.system(size: 12))
+                        Image(systemName: "backward.fill").font(.system(size: 11.5))
                     }
                     .buttonStyle(.plain)
                     .help("Previous track")
 
                     Button { state.audio.togglePlayPause() } label: {
                         Image(systemName: track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 24))
+                            .font(.system(size: 22))
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
                     .help(track.isPlaying ? "Pause" : "Play")
 
                     Button { state.audio.nextTrack() } label: {
-                        Image(systemName: "forward.fill").font(.system(size: 12))
+                        Image(systemName: "forward.fill").font(.system(size: 11.5))
                     }
                     .buttonStyle(.plain)
                     .help("Next track")
                 } else {
                     Button { state.audio.togglePlayPause() } label: {
                         Image(systemName: track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 22))
+                            .font(.system(size: 21))
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
@@ -269,28 +275,19 @@ struct HomeTabView: View {
                         Label("Audio", systemImage: "waveform")
                             .font(.system(size: 9.5, weight: .semibold))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 3.5)
                             .background(accent.opacity(0.22), in: Capsule())
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
                 }
-
-                if state.timer.isRunning {
-                    Spacer(minLength: 0)
-                    Text(state.timer.formattedRemaining)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.22), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .center)
             .foregroundStyle(.white.opacity(0.92))
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -577,82 +574,113 @@ struct AudioTabView: View {
     let state: BuddyState
     private var accent: Color { state.prefs.accent.color }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            // Left: Now Playing Card
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    MediaArtworkView(audio: state.audio, size: 50)
+    private var audioArtworkSize: CGFloat {
+        switch state.prefs.widthPreset {
+        case .compact: return 82
+        case .standard: return 94
+        case .wide: return 108
+        }
+    }
 
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(state.audio.track.title)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(state.audio.track.artist)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.62))
-                            .lineLimit(1)
+    private var rightColumnWidth: CGFloat {
+        switch state.prefs.widthPreset {
+        case .compact: return 168
+        case .standard: return 188
+        case .wide: return 208
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            // Left: Now Playing Card — Large album cover top-left, title & artist on right, timeline bottom-left, controls bottom-right
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 13) {
+                    MediaArtworkView(audio: state.audio, size: audioArtworkSize)
+                        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+
+                    VStack(alignment: .leading, spacing: 4) {
                         if state.audio.track.app != .none {
-                            Text(state.audio.track.app.rawValue)
+                            Text(state.audio.track.isYouTube ? "YouTube" : state.audio.track.app.rawValue)
                                 .font(.system(size: 9, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
                                 .background(accent.opacity(0.22), in: Capsule())
                                 .foregroundStyle(accent)
                         }
+                        Text(state.audio.track.title)
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(state.audio.track.artist)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // Scrubbable Timeline (Spotify & Music)
-                if state.audio.track.duration > 1 {
-                    VStack(spacing: 2) {
-                        Slider(
-                            value: Binding(
-                                get: { state.audio.track.position },
-                                set: { state.audio.seek(to: $0) }
-                            ),
-                            in: 0...max(state.audio.track.duration, 1)
-                        )
-                        .controlSize(.mini)
-                        .tint(accent)
+                Spacer(minLength: 0)
 
-                        HStack {
-                            Text(formatSec(state.audio.track.position))
-                            Spacer()
-                            Text(formatSec(state.audio.track.duration))
+                // Bottom row: Timeline on the left, Playback controls to the right of it
+                HStack(alignment: .center, spacing: 12) {
+                    if state.audio.track.duration > 1 {
+                        VStack(spacing: 2) {
+                            Slider(
+                                value: Binding(
+                                    get: { state.audio.track.position },
+                                    set: { state.audio.seek(to: $0) }
+                                ),
+                                in: 0...max(state.audio.track.duration, 1)
+                            )
+                            .controlSize(.mini)
+                            .tint(accent)
+
+                            HStack {
+                                Text(formatSec(state.audio.track.position))
+                                Spacer()
+                                Text(formatSec(state.audio.track.duration))
+                            }
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.48))
                         }
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        // Subtle live bar for streams/browser audio without duration
+                        VStack(alignment: .leading, spacing: 3) {
+                            Capsule()
+                                .fill(state.audio.track.isPlaying ? accent.opacity(0.45) : Color.white.opacity(0.14))
+                                .frame(height: 3.5)
+                            Text(state.audio.track.isPlaying ? "Live playback" : "Idle")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                } else {
-                    Spacer(minLength: 0)
+
+                    HStack(spacing: 12) {
+                        Button { state.audio.previousTrack() } label: {
+                            Image(systemName: "backward.fill").font(.system(size: 13.5))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { state.audio.togglePlayPause() } label: {
+                            Image(systemName: state.audio.track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 27))
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { state.audio.nextTrack() } label: {
+                            Image(systemName: "forward.fill").font(.system(size: 13.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .foregroundStyle(.white)
+                    .fixedSize()
                 }
-
-                HStack(spacing: 22) {
-                    Spacer()
-                    Button { state.audio.previousTrack() } label: {
-                        Image(systemName: "backward.fill").font(.system(size: 15))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { state.audio.togglePlayPause() } label: {
-                        Image(systemName: state.audio.track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(accent)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { state.audio.nextTrack() } label: {
-                        Image(systemName: "forward.fill").font(.system(size: 15))
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
-                .foregroundStyle(.white)
             }
-            .padding(12)
+            .padding(11)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
@@ -732,7 +760,7 @@ struct AudioTabView: View {
                 }
             }
             .padding(12)
-            .frame(width: 200)
+            .frame(width: rightColumnWidth)
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
         }

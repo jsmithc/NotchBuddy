@@ -58,10 +58,58 @@ struct NotchBuddyView: View {
         hasHUD && !state.isExpanded
     }
 
+    private enum LeftWingItem: Hashable {
+        case caffeine
+        case micMuted
+        case buddy
+        case equalizer
+        case fileCache
+        case telemetry
+
+        var width: CGFloat {
+            switch self {
+            case .caffeine: return 24
+            case .micMuted: return 16
+            case .buddy: return 20
+            case .equalizer: return 18
+            case .fileCache: return 28
+            case .telemetry: return 28
+            }
+        }
+    }
+
+    private var leftWingItems: [LeftWingItem] {
+        var items: [LeftWingItem] = []
+        // Mic muted via NotchBuddy ALWAYS shows in the left wing so the user never forgets they're muted
+        if state.audio.isMicMuted {
+            items.append(.micMuted)
+        }
+        guard state.prefs.showWings else { return items }
+        if state.isCaffeineActive {
+            items.append(.caffeine)
+        }
+        // Compose secondary activity indicator side-by-side when active
+        if state.aiChat.anySending {
+            items.append(.buddy)
+        } else if state.audio.track.isPlaying {
+            items.append(.equalizer)
+        } else if !state.fileCache.items.isEmpty {
+            items.append(.fileCache)
+        } else if state.prefs.showTelemetry {
+            items.append(.telemetry)
+        }
+        return items
+    }
+
     private var wingMetrics: WingMetrics {
-        guard state.prefs.showWings else { return WingMetrics(notchWidth: geometry.notchWidth, leftContent: 0, rightContent: 0) }
-        let left: CGFloat = state.isCaffeineActive ? 26 : state.aiChat.anySending ? 25 : state.audio.track.isPlaying ? 20 : !state.fileCache.items.isEmpty ? 30 : state.prefs.showTelemetry ? 28 : 0
-        let right: CGFloat = state.audio.track.isPlaying ? 24 : state.aiChat.anySending ? 62 : state.timer.isRunning ? 42 : state.prefs.showTelemetry ? 36 : 0
+        let items = leftWingItems
+        let spacing: CGFloat = 6
+        let left: CGFloat = items.isEmpty
+            ? 0
+            : items.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, items.count - 1))
+        let right: CGFloat = state.prefs.showWings
+            ? (state.audio.track.isPlaying ? 24 : state.aiChat.anySending ? 62 : state.timer.isRunning ? 42 : state.prefs.showTelemetry ? 36 : 0)
+            : 0
         return WingMetrics(notchWidth: geometry.notchWidth, leftContent: left, rightContent: right)
     }
     private var hasWingActivity: Bool { wingMetrics.leftContent > 0 || wingMetrics.rightContent > 0 }
@@ -209,18 +257,34 @@ struct NotchBuddyView: View {
         HStack(spacing: 0) {
             Group {
                 if wingMetrics.leftContent > 0 {
-                    HStack(spacing: 4) {
-                        if state.isCaffeineActive {
-                            CoffeeWingIcon(animate: !state.isExpanded).frame(width: 26, height: 23)
-                        } else if state.aiChat.anySending {
-                            BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle).frame(width: 20, height: 20)
-                        } else if state.audio.track.isPlaying {
-                            BuddyEqualizer(isPlaying: true, color: accent)
-                        } else if !state.fileCache.items.isEmpty {
-                            Image(systemName: "folder.fill").font(.system(size: 10)).foregroundStyle(accent)
-                            Text("\(state.fileCache.items.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                        } else if state.prefs.showTelemetry {
-                            MiniTelemetryBars(stats: state.telemetry.stats)
+                    HStack(spacing: 6) {
+                        ForEach(leftWingItems, id: \.self) { item in
+                            switch item {
+                            case .caffeine:
+                                CoffeeWingIcon(animate: !state.isExpanded)
+                                    .frame(width: 24, height: 22)
+                            case .micMuted:
+                                Image(systemName: "mic.slash.fill")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(.red)
+                                    .frame(width: 16, height: 20)
+                                    .accessibilityLabel("Microphone muted")
+                            case .buddy:
+                                BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle)
+                                    .frame(width: 20, height: 20)
+                            case .equalizer:
+                                BuddyEqualizer(isPlaying: true, color: accent)
+                                    .frame(width: 18)
+                            case .fileCache:
+                                HStack(spacing: 3) {
+                                    Image(systemName: "folder.fill").font(.system(size: 10)).foregroundStyle(accent)
+                                    Text("\(state.fileCache.items.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                                }
+                                .frame(width: 28)
+                            case .telemetry:
+                                MiniTelemetryBars(stats: state.telemetry.stats)
+                                    .frame(width: 28)
+                            }
                         }
                     }
                     .frame(width: wingMetrics.leftContent)

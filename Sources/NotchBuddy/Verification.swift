@@ -677,9 +677,15 @@ import SwiftUI
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "home-audio.png")
         state.isExpanded = false
         state.isCaffeineActive = true
+        state.audio.isMicMuted = true
         state.prefs.showTelemetry = false
         state.prefs.showWings = true
         state.audio.track = AudioTrackInfo()
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "coffee-mic-wings.png")
+        state.isCaffeineActive = false
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "mic-muted-wing.png")
+        state.audio.isMicMuted = false
+        state.isCaffeineActive = true
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "coffee-wing.png")
         state.audio.track = AudioTrackInfo(app: .browser, title: "A video playing", artist: "YouTube · Safari", isPlaying: true, hasTrack: true, sourceURLString: "https://www.youtube.com/watch?v=abcdefghijk")
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "coffee-youtube-wings.png")
@@ -687,6 +693,9 @@ import SwiftUI
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "youtube-wings.png")
         state.isExpanded = true
         state.selectedTab = .audio
+        state.audio.track = AudioTrackInfo(app: .music, title: "Midnight City", artist: "M83", isPlaying: true, hasTrack: true, position: 84, duration: 243)
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "audio-page-Music.png")
+        state.audio.track = AudioTrackInfo(app: .browser, title: "A video playing", artist: "YouTube · Safari", isPlaying: true, hasTrack: true, sourceURLString: "https://www.youtube.com/watch?v=abcdefghijk")
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "youtube-audio-page.png")
         snapshot(HStack(spacing: 16) { ForEach(BuddyPetKind.allCases) { BuddyGlyph(name: $0.glyphName, color: .white).frame(width: 28, height: 28) }; CoffeeWingIcon(animate: false).frame(width: 28, height: 28) }.padding(20).background(.black), size: NSSize(width: 440, height: 80), name: "icons.png")
         state.stop()
