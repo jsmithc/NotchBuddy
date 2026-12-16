@@ -121,13 +121,13 @@ struct NotchBuddyView: View {
             items.append(.micMuted)
         }
         guard state.prefs.showWings else {
-            if isBuddyActiveInWing { items.append(.buddy) }
+            if isBuddyActiveInWing && state.prefs.showBuddyInLeftWing { items.append(.buddy) }
             return items
         }
         if state.isCaffeineActive {
             items.append(.caffeine)
         }
-        if isBuddyActiveInWing || state.prefs.showBuddyInLeftWing {
+        if isBuddyActiveInWing && state.prefs.showBuddyInLeftWing {
             items.append(.buddy)
         }
         // Compose secondary activity indicator side-by-side when active

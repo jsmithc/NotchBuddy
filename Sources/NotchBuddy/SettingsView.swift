@@ -401,7 +401,7 @@ struct CustomizeTabView: View {
     private var wings: some View {
         VStack(alignment: .leading, spacing: 12) {
             toggle("Show activity wings", Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
-            toggle("Animate Buddy in left wing", Binding(get: { state.prefs.showBuddyInLeftWing }, set: { state.prefs.showBuddyInLeftWing = $0 }))
+            toggle("Animate Buddy in left wing while active", Binding(get: { state.prefs.showBuddyInLeftWing }, set: { state.prefs.showBuddyInLeftWing = $0 }))
             toggle("Scroll over notch for volume (⌥ brightness)", Binding(get: { state.prefs.enableNotchScroll }, set: { state.prefs.enableNotchScroll = $0 }))
             toggle("Hardware pills (Power, AirPods, Caps Lock)", Binding(get: { state.prefs.enableHardwarePills }, set: { state.prefs.enableHardwarePills = $0; state.pills.enableHardwarePills = $0 }))
             toggle("Live Downloads tray pill", Binding(get: { state.prefs.enableDownloadsPill }, set: { state.prefs.enableDownloadsPill = $0; state.pills.enableDownloadsPill = $0 }))
@@ -435,7 +435,7 @@ struct CustomizeTabView: View {
                     Button("Recheck") { state.hud.recheckAccessibility() }
                 }.controlSize(.small)
             }
-            note("Left wing composes live animated Buddy, mic mute, and steaming Keep Awake side by side. Right wing shows live Buddy progress while Buddy listens or works.")
+            note("Left wing shows animated Buddy while actively working, plus mic mute and steaming Keep Awake side by side. Right wing shows live Buddy progress.")
         }
     }
     private var other: some View {
