@@ -50,6 +50,10 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
     case darkMode = "Dark Mode"
     case hideDesktop = "Desktop"
     case muteMic = "Mute Mic"
+    case calendar = "Calendar"
+    case reminders = "Reminders"
+    case gmail = "Gmail"
+    case github = "GitHub"
 
     var id: String { rawValue }
 
@@ -63,6 +67,10 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
         case .darkMode: return "circle.lefthalf.filled"
         case .hideDesktop: return "macwindow"
         case .muteMic: return "mic.fill"
+        case .calendar: return "calendar"
+        case .reminders: return "checklist"
+        case .gmail: return "envelope.fill"
+        case .github: return "chevron.left.forwardslash.chevron.right"
         }
     }
 
@@ -76,6 +84,17 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
         case .darkMode: return .purple
         case .hideDesktop: return .teal
         case .muteMic: return .pink
+        case .calendar: return .cyan
+        case .reminders: return .orange
+        case .gmail: return .red
+        case .github: return .purple
+        }
+    }
+
+    var isLiveWidget: Bool {
+        switch self {
+        case .calendar, .reminders, .gmail, .github: return true
+        default: return false
         }
     }
 

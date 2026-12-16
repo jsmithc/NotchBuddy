@@ -538,7 +538,8 @@ enum AgentTools {
     static func execute(
         _ call: ParsedToolCall,
         onMacAction: (@Sendable (String) async -> String)? = nil,
-        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil
+        onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
+        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil
     ) async -> ToolExecutionResult {
         switch call.name {
         case "web_search":
@@ -635,6 +636,9 @@ enum AgentTools {
             return ToolExecutionResult(output: result, event: ToolEvent(toolName: "design_buddy_style", summary: "Styled: \(style.name)", succeeded: true))
 
         default:
+            if let onConnectedTool, let res = await onConnectedTool(call.name, call.arguments) {
+                return res
+            }
             return ToolExecutionResult(output: "Unknown tool '\(call.name)'.", event: ToolEvent(toolName: call.name, summary: "Unknown tool", succeeded: false))
         }
     }

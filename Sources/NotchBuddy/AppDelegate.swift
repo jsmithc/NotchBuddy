@@ -170,6 +170,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 panel.makeKeyAndOrderFront(nil)
             }
 
+        case "agent":
+            let tool = query("tool") ?? query("name") ?? "Codex"
+            let agentState = query("state") ?? query("status") ?? "done"
+            let title = query("title") ?? query("message")
+            let repo = query("repo") ?? query("project")
+            state.agentMonitor.handleHookEvent(toolRaw: tool, stateRaw: agentState, title: title, repo: repo)
+
+        case "focus-agent":
+            let raw = (query("tool") ?? "").lowercased()
+            let target = ExternalCodingAgent.allCases.first { $0.rawValue.lowercased() == raw || raw.contains($0.rawValue.lowercased()) } ?? .antigravity
+            state.agentMonitor.focusApp(for: target)
+
+        case "open-chat":
+            if let idStr = query("id"), let uuid = UUID(uuidString: idStr) {
+                state.aiChat.selectChat(uuid)
+            }
+            state.expand(tab: .buddy)
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+
         default:
             break
         }

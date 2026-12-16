@@ -280,6 +280,8 @@ final class AIChatController {
     var beforeSend: (@MainActor () async -> Void)?
     var onStartTimerMinutes: (@MainActor @Sendable (Int) -> Void)?
     var onApplyCustomStyle: (@MainActor @Sendable (CustomBuddyStyle) -> Void)?
+    var onConnectedToolCall: (@MainActor @Sendable (String, [String: String]) async -> ToolExecutionResult?)?
+    var connectedToolSchemasProvider: (@MainActor () -> [[String: Any]])?
 
     init() {
         let initial = ChatSession()
@@ -466,6 +468,9 @@ final class AIChatController {
         let buddyName = prefs.buddyName
         let timerCallback = onStartTimerMinutes
         let styleCallback = onApplyCustomStyle
+        let connectedToolCallback = onConnectedToolCall
+        let extraSchemas = connectedToolSchemasProvider?() ?? []
+        let extraSchemasData = extraSchemas.isEmpty ? nil : (try? JSONSerialization.data(withJSONObject: extraSchemas))
 
         let idleSeconds = prefs.localIdleSeconds
         mutateSession(targetSessionID) { $0.loadingStatus = "Choosing Buddy connection…" }
@@ -523,6 +528,11 @@ final class AIChatController {
                             styleCallback?(style)
                         }
                         return "Saved and equipped custom animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), pattern=\(style.pattern.rawValue)(\(style.patternHex)), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), muzzle=\(style.muzzle.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue), layers=\(style.customLayers.count), button icon=\(style.iconShape.rawValue)/\(style.iconFeature.rawValue)/\(style.iconPattern.rawValue)/\(style.iconFace.rawValue))."
+                    },
+                    extraOpenAIToolsData: extraSchemasData,
+                    onConnectedTool: { name, args in
+                        guard let connectedToolCallback else { return nil }
+                        return await connectedToolCallback(name, args)
                     },
                     onToolStatus: { status in
                         await MainActor.run {
@@ -621,6 +631,8 @@ final class AIChatController {
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
+        extraOpenAIToolsData: Data? = nil,
+        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -654,6 +666,8 @@ final class AIChatController {
                 latestAttachment: latestAttachment,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
+                extraOpenAIToolsData: extraOpenAIToolsData,
+                onConnectedTool: onConnectedTool,
                 onToolStatus: onToolStatus,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
@@ -670,6 +684,8 @@ final class AIChatController {
                 latestAttachment: latestAttachment,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
+                extraOpenAIToolsData: extraOpenAIToolsData,
+                onConnectedTool: onConnectedTool,
                 onToolStatus: onToolStatus,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
@@ -686,6 +702,8 @@ final class AIChatController {
                 latestAttachment: latestAttachment,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
+                extraOpenAIToolsData: extraOpenAIToolsData,
+                onConnectedTool: onConnectedTool,
                 onToolStatus: onToolStatus,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
@@ -711,6 +729,8 @@ final class AIChatController {
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
+        extraOpenAIToolsData: Data?,
+        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -753,7 +773,11 @@ final class AIChatController {
         let maxRounds = (persona == .coder) ? 12 : 5
         var useNativeTools = provider != .lapisCrew
         var allowVisionPayloads = true
-        let toolsSchema = AgentTools.openAIToolsSchema(for: persona)
+        var toolsSchema = AgentTools.openAIToolsSchema(for: persona)
+        if let extraOpenAIToolsData,
+           let parsed = try? JSONSerialization.jsonObject(with: extraOpenAIToolsData) as? [[String: Any]] {
+            toolsSchema.append(contentsOf: parsed)
+        }
         let maxTokens: Int = {
             if persona == .coder {
                 return (tier == .small) ? 2048 : (tier == .medium ? 3072 : 4096)
@@ -837,7 +861,7 @@ final class AIChatController {
                     let exec = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }, onDesignStyle: onDesignStyle)
+                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
                     await onToolEvent(exec.event)
                     observationBlocks.append("Tool `\(tc.name)` result:\n\(exec.output)")
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
@@ -883,7 +907,7 @@ final class AIChatController {
                     let exec = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }, onDesignStyle: onDesignStyle)
+                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
                     await onToolEvent(exec.event)
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                     apiMessages.append([
@@ -1193,6 +1217,8 @@ final class AIChatController {
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
+        extraOpenAIToolsData: Data?,
+        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -1239,11 +1265,26 @@ final class AIChatController {
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
+            var anthropicTools = AgentTools.anthropicToolsSchema(for: persona)
+            if let extraOpenAIToolsData,
+               let parsed = try? JSONSerialization.jsonObject(with: extraOpenAIToolsData) as? [[String: Any]] {
+                for item in parsed {
+                    if let fn = item["function"] as? [String: Any],
+                       let name = fn["name"] as? String {
+                        anthropicTools.append([
+                            "name": name,
+                            "description": (fn["description"] as? String) ?? "",
+                            "input_schema": (fn["parameters"] as? [String: Any]) ?? ["type": "object", "properties": [:]]
+                        ])
+                    }
+                }
+            }
+
             let body: [String: Any] = [
                 "model": model,
                 "max_tokens": persona == .coder ? 4096 : 1536,
                 "system": systemPrompt,
-                "tools": AgentTools.anthropicToolsSchema(for: persona),
+                "tools": anthropicTools,
                 "messages": apiMessages
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1290,7 +1331,7 @@ final class AIChatController {
                 let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }, onDesignStyle: onDesignStyle)
+                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
                 await onToolEvent(exec.event)
                 if let img = exec.attachedImageJPEG {
                     toolResults.append([
@@ -1326,6 +1367,8 @@ final class AIChatController {
         latestAttachment: ChatAttachment?,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
+        extraOpenAIToolsData: Data?,
+        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
@@ -1368,9 +1411,28 @@ final class AIChatController {
             req.timeoutInterval = 90
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
+            var geminiTools = AgentTools.geminiToolsSchema(for: persona)
+            if let extraOpenAIToolsData,
+               let parsed = try? JSONSerialization.jsonObject(with: extraOpenAIToolsData) as? [[String: Any]],
+               var firstGroup = geminiTools.first,
+               var decls = firstGroup["functionDeclarations"] as? [[String: Any]] {
+                for item in parsed {
+                    if let fn = item["function"] as? [String: Any],
+                       let name = fn["name"] as? String {
+                        decls.append([
+                            "name": name,
+                            "description": (fn["description"] as? String) ?? "",
+                            "parameters": (fn["parameters"] as? [String: Any]) ?? ["type": "object", "properties": [:]]
+                        ])
+                    }
+                }
+                firstGroup["functionDeclarations"] = decls
+                geminiTools[0] = firstGroup
+            }
+
             let body: [String: Any] = [
                 "systemInstruction": ["parts": [["text": systemPrompt]]],
-                "tools": AgentTools.geminiToolsSchema(for: persona),
+                "tools": geminiTools,
                 "contents": contents
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1417,7 +1479,7 @@ final class AIChatController {
                 let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }, onDesignStyle: onDesignStyle)
+                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
                 await onToolEvent(exec.event)
                 responseParts.append([
                     "functionResponse": [
@@ -1452,7 +1514,14 @@ final class AIChatController {
         case "get_clipboard": return "Reading clipboard…"
         case "run_macos_action": return "Running \(call.arguments["action"] ?? "action")…"
         case "design_buddy_style": return "Designing \(call.arguments["name"] ?? "new look")…"
-        default: return "Running \(call.name)…"
+        case "calendar_today": return "Checking Calendar…"
+        case "reminders_list": return "Checking Reminders…"
+        case "reminders_add": return "Adding reminder…"
+        case "gmail_unread": return "Checking Gmail…"
+        case "github_status": return "Checking GitHub…"
+        default:
+            if call.name.hasPrefix("mcp_") { return "Running MCP tool \(call.name)…" }
+            return "Running \(call.name)…"
         }
     }
 }

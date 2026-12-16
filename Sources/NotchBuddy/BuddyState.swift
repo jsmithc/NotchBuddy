@@ -33,6 +33,10 @@ final class BuddyState {
     let pills = NotchPillController()
     let selectionActions = SelectionActionController()
     let calendar = CalendarMeetingController()
+    let reminders = RemindersController()
+    let connections = ExternalConnectionsController()
+    let agentMonitor = CodingAgentMonitor()
+    let automations = BuddyAutomationController()
     let timer = TimerController()
     let updater = UpdateManager()
     let hud = SystemHUDMonitor()
@@ -143,6 +147,21 @@ final class BuddyState {
         self.calendar.onPreflightChanged = { [weak self] in
             self?.onLayoutChange?()
         }
+        self.agentMonitor.onAgentEventPill = { [weak self] title, sub, icon, tint, url in
+            self?.pills.showCustomNotification(title: title, subtitle: sub, icon: icon, tint: tint, duration: 6.5, actionURL: url)
+        }
+        self.automations.onTriggerRun = { [weak self] automation in
+            guard let self else { return }
+            self.executeAutomation(automation)
+        }
+        self.aiChat.onConnectedToolCall = { [weak self] name, args in
+            guard let self else { return nil }
+            return await self.executeConnectedTool(name: name, arguments: args)
+        }
+        self.aiChat.connectedToolSchemasProvider = { [weak self] in
+            guard let self else { return [] }
+            return self.buildConnectedOpenAIToolSchemas()
+        }
         self.aiChat.onStartTimerMinutes = { [weak self] mins in
             self?.timer.setPreset(minutes: mins)
             self?.timer.start()
@@ -192,6 +211,10 @@ final class BuddyState {
         voice.stop()
         pills.stop()
         calendar.stop()
+        reminders.stop()
+        connections.stop()
+        agentMonitor.stop()
+        automations.stop()
         LocalModelRuntime.shared.shutdown()
         accounts.cancelConnection()
         audio.stop()
@@ -202,6 +225,177 @@ final class BuddyState {
         telemetry.stop()
         stopCaffeine()
         fileCache.clear()
+    }
+
+    func pinHomeWidget(_ kind: HomeActionKind) {
+        guard !prefs.homeActions.contains(kind) else { return }
+        // Place in slot 3 (bottom-right) or slot 2 if slot 3 is already another live widget
+        if prefs.homeActions.count >= 4 {
+            if !prefs.homeActions[3].isLiveWidget {
+                prefs.setHomeAction(kind, at: 3)
+            } else if !prefs.homeActions[2].isLiveWidget {
+                prefs.setHomeAction(kind, at: 2)
+            } else {
+                prefs.setHomeAction(kind, at: 3)
+            }
+        }
+    }
+
+    func executeAutomation(_ automation: BuddyAutomation) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            // Refresh connected data before generating the brief
+            if automation.includeLiveContext {
+                self.calendar.refresh()
+                self.reminders.refresh()
+                if !self.connections.gmailAccounts.isEmpty {
+                    await self.connections.refreshAllGmail()
+                }
+                if self.connections.githubConnected {
+                    await self.connections.refreshGitHub()
+                }
+            }
+
+            let sessionID = self.aiChat.newChat(persona: .assistant)
+            let df = DateFormatter()
+            df.dateFormat = "MMM d"
+            let chatTitle = automation.isBuiltInMorningBrief ? "☀️ \(automation.title) · \(df.string(from: Date()))" : "⏱ \(automation.title)"
+            if let idx = self.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
+                self.aiChat.sessions[idx].title = chatTitle
+            }
+
+            var fullPrompt = automation.prompt
+            if automation.includeLiveContext {
+                let ctx = BuddyAutomationController.buildLiveContextSnapshot(state: self)
+                fullPrompt += "\n\n\(ctx)"
+            }
+
+            self.automations.markRan(id: automation.id, sessionID: sessionID)
+            self.aiChat.send(prompt: fullPrompt, using: self.prefs, in: sessionID)
+
+            let openURL = URL(string: "notchbuddy://open-chat?id=\(sessionID.uuidString)")
+            self.pills.showCustomNotification(
+                title: automation.title,
+                subtitle: "Generating in Buddy · click Open to view",
+                icon: automation.isBuiltInMorningBrief ? "sun.horizon.fill" : "clock.badge.checkmark.fill",
+                tint: automation.isBuiltInMorningBrief ? "amber" : "purple",
+                duration: 6.5,
+                actionURL: openURL
+            )
+        }
+    }
+
+    func buildConnectedOpenAIToolSchemas() -> [[String: Any]] {
+        var schemas: [[String: Any]] = []
+        if calendar.isAuthorized {
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": "get_calendar_events",
+                    "description": "Get the user's upcoming Apple Calendar events for today, including times and meeting join links.",
+                    "parameters": ["type": "object", "properties": [:], "required": []]
+                ]
+            ])
+        }
+        if reminders.isAuthorized {
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": "list_reminders",
+                    "description": "List the user's open Apple Reminders with due dates and list names.",
+                    "parameters": ["type": "object", "properties": [:], "required": []]
+                ]
+            ])
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": "add_reminder",
+                    "description": "Create a new Apple Reminder for the user.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "title": ["type": "string", "description": "Title of the reminder to add"]
+                        ],
+                        "required": ["title"]
+                    ]
+                ]
+            ])
+        }
+        if !connections.gmailAccounts.filter(\.enabled).isEmpty {
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": "check_gmail",
+                    "description": "Check unread count and recent unread email headers across all connected Gmail accounts.",
+                    "parameters": ["type": "object", "properties": [:], "required": []]
+                ]
+            ])
+        }
+        if connections.githubConnected {
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": "check_github",
+                    "description": "Check unread GitHub notifications and open Pull Requests for the connected GitHub account.",
+                    "parameters": ["type": "object", "properties": [:], "required": []]
+                ]
+            ])
+        }
+        for tool in connections.allEnabledMCPTools.prefix(16) {
+            let paramsObj = (try? JSONSerialization.jsonObject(with: Data(tool.parametersJSON.utf8)) as? [String: Any]) ?? ["type": "object", "properties": [:]]
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": tool.buddyToolName,
+                    "description": "[\(tool.serverName) MCP] \(tool.description)",
+                    "parameters": paramsObj
+                ]
+            ])
+        }
+        return schemas
+    }
+
+    func executeConnectedTool(name: String, arguments: [String: String]) async -> ToolExecutionResult? {
+        switch name {
+        case "get_calendar_events":
+            calendar.refresh()
+            let text = calendar.summaryForBrief()
+            let out = text.isEmpty ? "Apple Calendar is not connected yet. Connect it in Customize → Connections." : text
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked Calendar", succeeded: calendar.isAuthorized))
+
+        case "list_reminders":
+            reminders.refresh()
+            let text = reminders.summaryForBrief()
+            let out = text.isEmpty ? "Apple Reminders is not connected yet. Connect it in Customize → Connections." : text
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Listed Reminders", succeeded: reminders.isAuthorized))
+
+        case "add_reminder":
+            let title = arguments["title"] ?? ""
+            let ok = reminders.addReminder(title: title)
+            let out = ok ? "Added reminder '\(title)' to Apple Reminders." : "Could not add reminder (connect Apple Reminders in Customize → Connections)."
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: ok ? "Added reminder" : "Reminder failed", succeeded: ok))
+
+        case "check_gmail":
+            await connections.refreshAllGmail()
+            let text = connections.gmailSummaryForBrief()
+            let out = text.isEmpty ? "No Gmail accounts connected yet. Add one in Customize → Connections." : text
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked Gmail (\(connections.gmailUnreadCount) unread)", succeeded: !text.isEmpty))
+
+        case "check_github":
+            await connections.refreshGitHub()
+            let text = connections.githubSummaryForBrief()
+            let out = text.isEmpty ? "GitHub is not connected yet. Connect it in Customize → Connections." : text
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked GitHub", succeeded: connections.githubConnected))
+
+        default:
+            if name.hasPrefix("mcp_") {
+                var anyArgs: [String: Any] = [:]
+                for (k, v) in arguments { anyArgs[k] = v }
+                let res = await connections.callMCPTool(buddyToolName: name, arguments: anyArgs)
+                return ToolExecutionResult(output: res.output, event: ToolEvent(toolName: name, summary: "MCP · \(name.replacingOccurrences(of: "mcp_", with: ""))", succeeded: res.succeeded))
+            }
+            return nil
+        }
     }
 
     func toggleCaffeine() {

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct HomeTabView: View {
     let state: BuddyState
     @State private var screenshotSplitOpen = false
+    @State private var activeLiveWidget: HomeActionKind?
     @State private var quickSessionID: UUID?
     @State private var quickDraft = ""
     @State private var quickAttachment: ChatAttachment?
@@ -14,7 +15,7 @@ struct HomeTabView: View {
     private var accent: Color { state.prefs.accent.color }
 
     private var isSplitMusicLayout: Bool {
-        !state.showMirror && state.audio.track.isPlaying
+        !state.showMirror && activeLiveWidget == nil && state.audio.track.isPlaying
     }
 
     private var leftWidth: CGFloat {
@@ -74,6 +75,7 @@ struct HomeTabView: View {
         .onChange(of: state.isExpanded) { _, expanded in
             if !expanded {
                 screenshotSplitOpen = false
+                activeLiveWidget = nil
                 quickSessionID = nil
                 quickDraft = ""
                 quickFocused = false
@@ -89,6 +91,13 @@ struct HomeTabView: View {
                 onFullScreen: { triggerFullScreenScreenshot() },
                 onSelectArea: { triggerRegionScreenshot() }
             )
+        } else if kind.isLiveWidget {
+            HomeLiveWidgetTile(state: state, kind: kind, isSelected: activeLiveWidget == kind) {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    state.showMirror = false
+                    activeLiveWidget = (activeLiveWidget == kind) ? nil : kind
+                }
+            }
         } else {
             let (title, icon, tint, active) = tilePresentation(for: kind)
             QuickActionTile(title: title, icon: icon, tint: tint, isActive: active) {
@@ -140,6 +149,14 @@ struct HomeTabView: View {
                 state.audio.isMicMuted ? .red : .pink,
                 state.audio.isMicMuted
             )
+        case .calendar:
+            return ("Calendar", "calendar", .red, activeLiveWidget == .calendar)
+        case .reminders:
+            return ("Reminders", "checklist", .orange, activeLiveWidget == .reminders)
+        case .gmail:
+            return ("Gmail", "envelope.fill", .red, activeLiveWidget == .gmail)
+        case .github:
+            return ("GitHub", "chevron.left.forwardslash.chevron.right", .purple, activeLiveWidget == .github)
         }
     }
 
@@ -150,7 +167,10 @@ struct HomeTabView: View {
         case .screenshot:
             triggerRegionScreenshot()
         case .mirror:
-            withAnimation(.easeInOut(duration: 0.2)) { state.showMirror.toggle() }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                activeLiveWidget = nil
+                state.showMirror.toggle()
+            }
         case .sleep:
             sleepDisplay()
         case .caffeine:
@@ -161,6 +181,11 @@ struct HomeTabView: View {
             state.toggleHideDesktop()
         case .muteMic:
             state.audio.toggleMicMute()
+        case .calendar, .reminders, .gmail, .github:
+            withAnimation(.easeInOut(duration: 0.18)) {
+                state.showMirror = false
+                activeLiveWidget = (activeLiveWidget == kind) ? nil : kind
+            }
         }
     }
 
@@ -180,6 +205,10 @@ struct HomeTabView: View {
                 .buttonStyle(.plain)
             }
             .clipShape(RoundedRectangle(cornerRadius: 14))
+        } else if let widget = activeLiveWidget {
+            HomeLiveWidgetDetailCard(state: state, kind: widget) {
+                withAnimation(.easeInOut(duration: 0.18)) { activeLiveWidget = nil }
+            }
         } else if state.audio.track.isPlaying {
             // Split right side: Music on the left (bigger album cover + title/artist + controls below), Buddy quick chat on the right
             HStack(spacing: 8) {

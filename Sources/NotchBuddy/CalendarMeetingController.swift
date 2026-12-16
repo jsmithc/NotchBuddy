@@ -75,6 +75,7 @@ final class CalendarMeetingController {
     var statusMessage: String = "Connect Apple Calendar to show upcoming meetings in your notch wing."
     var imminentMeeting: UpcomingMeeting?
     var nextTodayMeeting: UpcomingMeeting?
+    var todayEvents: [UpcomingMeeting] = []
     var showPreflightPill: Bool = false
 
     var onPreflightChanged: (() -> Void)?
@@ -181,6 +182,7 @@ final class CalendarMeetingController {
         guard isAuthorized else {
             imminentMeeting = nil
             nextTodayMeeting = nil
+            todayEvents = []
             return
         }
 
@@ -206,6 +208,7 @@ final class CalendarMeetingController {
             )
         }
 
+        todayEvents = mapped
         nextTodayMeeting = mapped.first
 
         // Surface in wing when starting within 10 minutes or currently happening
@@ -218,6 +221,16 @@ final class CalendarMeetingController {
             showPreflightPill = false
             onPreflightChanged?()
         }
+    }
+
+    func summaryForBrief() -> String {
+        guard isAuthorized else { return "" }
+        if todayEvents.isEmpty { return "Apple Calendar: No upcoming events today." }
+        let lines = todayEvents.prefix(8).map { ev in
+            let join = ev.joinURL != nil ? " [has meeting link]" : ""
+            return "- \(ev.formattedTimeRange()): \(ev.title)\(join)"
+        }
+        return "Apple Calendar (\(todayEvents.count) upcoming today):\n" + lines.joined(separator: "\n")
     }
 
     // MARK: - Meeting Link & Color Extraction

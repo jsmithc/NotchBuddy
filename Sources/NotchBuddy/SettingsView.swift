@@ -2,11 +2,13 @@ import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case accounts = "Accounts", appearance = "Appearance", buddy = "Buddy", home = "Home", wings = "Wings", other = "Other"
+    case accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", home = "Home", wings = "Wings", other = "Other"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .accounts: return "person.crop.circle"
+        case .connections: return "link.circle"
+        case .automations: return "clock.badge.checkmark"
         case .appearance: return "paintbrush"
         case .buddy: return "bubble.left"
         case .home: return "house"
@@ -160,20 +162,23 @@ struct CustomizeTabView: View {
     private var accent: Color { state.prefs.accent.color }
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(SettingsSection.allCases) { section in
-                    Button { state.settingsSection = section } label: {
-                        Label(section.rawValue, systemImage: section.icon)
-                            .font(.system(size: 11, weight: state.settingsSection == section ? .semibold : .regular))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8).padding(.vertical, state.prefs.widthPreset == .standard ? 4 : 6)
-                            .background(state.settingsSection == section ? accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                            .foregroundStyle(state.settingsSection == section ? .white : .white.opacity(0.55))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    ForEach(SettingsSection.allCases) { section in
+                        Button { state.settingsSection = section } label: {
+                            Label(section.rawValue, systemImage: section.icon)
+                                .font(.system(size: 10.5, weight: state.settingsSection == section ? .semibold : .regular))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8).padding(.vertical, state.prefs.widthPreset == .standard ? 3.5 : 5)
+                                .background(state.settingsSection == section ? accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                                .foregroundStyle(state.settingsSection == section ? .white : .white.opacity(0.55))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .frame(width: 111)
+            .scrollIndicators(.hidden)
+            .frame(width: 114)
             Rectangle().fill(.white.opacity(0.1)).frame(width: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
@@ -192,6 +197,8 @@ struct CustomizeTabView: View {
     @ViewBuilder private var settingsContent: some View {
         switch state.settingsSection {
         case .accounts: accounts
+        case .connections: ConnectionsSettingsView(state: state)
+        case .automations: AutomationsSettingsView(state: state)
         case .appearance: appearance
         case .buddy: buddy
         case .home: home
@@ -389,11 +396,11 @@ struct CustomizeTabView: View {
         }
     }
     private var home: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            note("Quick chats start a fresh Buddy conversation. When music plays, Home splits the right side into Music on the left and Buddy quick chat on the right.")
+        VStack(alignment: .leading, spacing: 10) {
+            note("Choose any mix of quick actions or live tile widgets (Calendar, Reminders, Gmail, GitHub). Tap a live widget tile on Home to view details, join meetings, or check off reminders.")
             ForEach(0..<4, id: \.self) { slot in
-                Picker("Quick action \(slot + 1)", selection: Binding(get: { state.prefs.homeActions[slot] }, set: { state.prefs.setHomeAction($0, at: slot) })) {
-                    ForEach(HomeActionKind.allCases) { Text($0.rawValue).tag($0) }
+                Picker("Home tile \(slot + 1)", selection: Binding(get: { state.prefs.homeActions[slot] }, set: { state.prefs.setHomeAction($0, at: slot) })) {
+                    ForEach(HomeActionKind.allCases) { Text($0.isLiveWidget ? "\($0.rawValue) (Live Widget)" : $0.rawValue).tag($0) }
                 }.font(.system(size: 11))
             }
         }

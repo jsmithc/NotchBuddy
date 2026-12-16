@@ -318,6 +318,10 @@ import SwiftUI
         }
         precondition(AudioController.extractVibrantAccentColor(from: swatch) != nil)
         precondition(decoded == message)
+        let defaultBrief = BuddyAutomation.defaultMorningBrief()
+        precondition(defaultBrief.isBuiltInMorningBrief && defaultBrief.schedule == .daily(hour: 7, minute: 30, weekdaysOnly: false))
+        let mcpTool = MCPDiscoveredTool(serverID: UUID(), serverName: "Linear Workspace", name: "list-issues", description: "List issues", parametersJSON: "{}")
+        precondition(mcpTool.buddyToolName == "mcp_linear_workspace_list_issues")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nb-discovery-\(UUID())")
         defer { try? FileManager.default.removeItem(at: temp) }
         let folder = temp.appendingPathComponent(".hidden/models/custom-llama")
@@ -826,6 +830,60 @@ import SwiftUI
         .padding(18)
         .background(Color(red: 0.05, green: 0.05, blue: 0.07))
         snapshot(allSevenSheet, size: NSSize(width: 960, height: 190), name: "v210-all-seven-gallery.png")
+
+        // v2.2.0 Home Live Tile Widgets (Calendar, Reminders, Gmail, GitHub)
+        state.audio.track = AudioTrackInfo()
+        state.isExpanded = true
+        state.selectedTab = .home
+        state.prefs.homeActions = [.calendar, .reminders, .gmail, .github]
+        state.calendar.isAuthorized = true
+        let demoMeeting = UpcomingMeeting(
+            id: "demo-1",
+            title: "Design Review",
+            startDate: Date().addingTimeInterval(14 * 60),
+            endDate: Date().addingTimeInterval(44 * 60),
+            calendarColorHex: "#34C759",
+            joinURL: URL(string: "https://meet.google.com/abc-defg-hij"),
+            location: "Google Meet"
+        )
+        state.calendar.imminentMeeting = demoMeeting
+        state.calendar.todayEvents = [demoMeeting]
+        state.reminders.isAuthorized = true
+        state.reminders.reminders = [
+            ReminderItem(id: "r1", title: "Ship NotchBuddy v2.2.0", dueDate: Date().addingTimeInterval(3600), listName: "Work", listColorHex: "#FF9500", priority: 1, isCompleted: false),
+            ReminderItem(id: "r2", title: "Review PRs", dueDate: Date().addingTimeInterval(7200), listName: "Personal", listColorHex: "#0A84FF", priority: 0, isCompleted: false)
+        ]
+        state.connections.gmailAccounts = [
+            GmailAccountConfig(label: "Personal", email: "alex@gmail.com", enabled: true),
+            GmailAccountConfig(label: "Work", email: "alex@company.com", enabled: true)
+        ]
+        state.connections.gmailUnreadCount = 4
+        state.connections.gmailMessages = [
+            GmailMessageSummary(id: "m1", accountLabel: "Work", accountEmail: "alex@company.com", from: "Maya Lin", subject: "Q2 Roadmap Deck Ready", dateText: "Today")
+        ]
+        state.connections.githubConnected = true
+        state.connections.githubUsername = "jsmithc"
+        state.connections.githubUnreadCount = 2
+        state.connections.githubItems = [
+            GitHubItemSummary(id: "gh1", kind: "PR", repo: "jsmithc/NotchBuddy", title: "Add Connections & Automations", url: URL(string: "https://github.com/jsmithc/NotchBuddy"), unread: true)
+        ]
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 290), name: "v220-home-live-widgets.png")
+
+        // v2.2.0 Settings → Connections
+        state.selectedTab = .settings
+        state.settingsSection = .connections
+        state.agentMonitor.statuses = [
+            AgentActivityStatus(agent: .antigravity, isAppRunning: true, isWorking: true, lastActivityAt: Date(), statusText: "Active"),
+            AgentActivityStatus(agent: .codex, isAppRunning: true, isWorking: false, lastActivityAt: Date(), statusText: "Running"),
+            AgentActivityStatus(agent: .freebuff, isAppRunning: true, isWorking: false, lastActivityAt: Date(), statusText: "Running"),
+            AgentActivityStatus(agent: .claudeCode, isAppRunning: false, isWorking: false, lastActivityAt: nil, statusText: "Not running"),
+            AgentActivityStatus(agent: .opencode, isAppRunning: false, isWorking: false, lastActivityAt: nil, statusText: "Not running")
+        ]
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 390), name: "v220-settings-connections.png")
+
+        // v2.2.0 Settings → Automations (7:30 AM Morning Brief default)
+        state.settingsSection = .automations
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 390), name: "v220-settings-automations.png")
 
         state.stop()
         print("Rendered UI verification snapshots to \(path)")

@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-2.1.0}"
+APP_VERSION="${VERSION:-2.2.0}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
@@ -85,6 +85,10 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <string>NotchBuddy reads upcoming events locally to show a Next-Up meeting countdown and 1-click Join in your notch wing.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>NotchBuddy reads upcoming events locally to show a Next-Up meeting countdown and 1-click Join in your notch wing.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>NotchBuddy syncs your Apple Reminders locally to show live Home tile tasks, quick check-off, and Morning Brief summaries.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>NotchBuddy syncs your Apple Reminders locally to show live Home tile tasks, quick check-off, and Morning Brief summaries.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
