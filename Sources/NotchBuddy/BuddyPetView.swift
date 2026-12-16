@@ -267,83 +267,68 @@ struct BuddyPetView: View {
                 k.tilt = cos(t * 1.8) * 6.0
             }
         } else {
-            // Unique signature motion per built-in Buddy!
+            // Character-specific outer motion (grounded characters stay planted so their internal skeletal animations shine!)
             switch kind {
             case .orb:
-                // Pip: liquid dual-harmonic organic morph + weightless float
-                k.dy = CGFloat(sin(t * 2.1)) * size * 0.06
-                let morphA = CGFloat(sin(t * 2.6)) * 0.045
-                let morphB = CGFloat(cos(t * 1.7)) * 0.03
-                k.sx = 1.0 + morphA
-                k.sy = 1.0 - morphA * 0.8 + morphB
-                k.tilt = sin(t * 1.3) * 3.5
+                // Pip: subtle weightless orbital drift (plasma arcs & morphing run inside Canvas)
+                k.dx = CGFloat(sin(t * 1.1)) * size * 0.028
+                k.dy = CGFloat(cos(t * 1.6)) * size * 0.032
             case .cat:
-                // Mochi: gentle purr-bob + curious micro-tilt
-                k.dy = CGFloat(sin(t * 2.4)) * size * 0.045
-                k.tilt = sin(t * 1.5) * 4.5
-                let purr = CGFloat(sin(t * 5.0)) * 0.015
-                k.sx = 1.0 + purr
-                k.sy = 1.0 - purr * 0.6
+                // Mochi: grounded seated stance — tail swish, asymmetric ear flicks & kneading paws run internally
+                k.dy = 0
+                k.tilt = 0
             case .pup:
-                // Biscuit: cheerful rhythmic micro-hop with squash-and-stretch
-                let hop = abs(sin(t * 2.9))
-                k.dy = -CGFloat(pow(hop, 0.8)) * size * 0.09 + size * 0.03
-                let squash = CGFloat(1.0 - min(hop * 3.2, 1.0)) * 0.07
-                k.sx = 1.0 + squash
-                k.sy = 1.0 - squash + CGFloat(hop) * 0.03
-                k.tilt = sin(t * 2.9) * 4.0
+                // Biscuit: grounded stance — fast wagging tail, lagged floppy ears & paw tippy-taps run internally
+                k.dy = 0
+                k.tilt = 0
             case .spirit:
-                // Bloop: buoyant underwater jelly drift
-                k.dx = CGFloat(sin(t * 1.5)) * size * 0.04
-                k.dy = CGFloat(sin(t * 2.3)) * size * 0.075
-                let jelly = CGFloat(sin(t * 2.3 - 0.6)) * 0.055
-                k.sx = 1.0 + jelly
-                k.sy = 1.0 - jelly * 0.85
-                k.tilt = sin(t * 1.5) * 5.0
+                // Bloop: buoyant lateral Lissajous underwater glide (tentacles undulate internally)
+                k.dx = CGFloat(sin(t * 1.3)) * size * 0.055
+                k.dy = CGFloat(sin(t * 2.1)) * size * 0.045
+                k.tilt = cos(t * 1.3) * 4.5
             case .bot:
-                // Byte: stabilized magnetic hover
-                k.dy = CGFloat(sin(t * 2.8)) * size * 0.055
-                k.tilt = sin(t * 1.4) * 2.2
+                // Byte: crisp gyro-stabilized lateral drift (thrusters & radar antenna articulate internally)
+                k.dx = CGFloat(sin(t * 1.2)) * size * 0.035
+                k.dy = CGFloat(sin(t * 2.4)) * size * 0.025
             case .eva02:
-                // Unit-02: poised EVA combat hover-stance with crisp micro-hydraulic breath
-                k.dy = CGFloat(sin(t * 2.2)) * size * 0.042
-                let brace = CGFloat(sin(t * 2.2 - 0.3)) * 0.022
-                k.sx = 1.0 + brace
-                k.sy = 1.0 - brace * 0.6
-                k.tilt = sin(t * 1.2) * 2.4
+                // Unit-02: planted heavy mecha stance — neck pivot, pylon vents, optics & shoulder Asuka animate internally
+                k.dy = 0
+                k.tilt = 0
             case .shinji:
-                // Mini Shinji: gentle thoughtful sway with soft breathing
-                k.dy = CGFloat(sin(t * 2.3)) * size * 0.045
-                k.tilt = sin(t * 1.6) * 4.2
-                let breath = CGFloat(sin(t * 2.3 - 0.5)) * 0.02
-                k.sx = 1.0 + breath
-                k.sy = 1.0 - breath * 0.5
+                // Full-body Shinji: firmly planted sneakers — weight shift, breathing, arms, SDAT & hair animate internally
+                k.dy = 0
+                k.tilt = 0
             }
         }
 
-        // Mood overlays (strictly reactive to chat state; talking pulse ONLY while streaming!)
+        // Restrained mood overlays (grounded styles express mood through skeletal limbs, head, eyes, and jaw — never floating bob!)
+        let isGroundedPreset = (customStyle == nil) && (kind == .eva02 || kind == .shinji || kind == .cat || kind == .pup)
         switch effectiveMood {
         case .listening:
-            k.dy -= size * 0.032
-            k.tilt -= 5.2
-            k.sx += 0.02
+            if !isGroundedPreset {
+                k.dy -= size * 0.025
+                k.tilt -= 4.5
+            }
         case .thinking:
-            k.tilt += sin(t * 2.1) * 5.8
-            k.dy += CGFloat(sin(t * 1.7)) * size * 0.025
+            if !isGroundedPreset {
+                k.tilt += sin(t * 1.8) * 4.5
+            }
         case .searching:
-            k.tilt += sin(t * 4.2) * 7.2
-            k.dy -= size * 0.03
+            if !isGroundedPreset {
+                k.tilt += sin(t * 3.6) * 5.5
+            }
         case .speaking:
-            let talkBounce = CGFloat(abs(sin(t * 7.8))) * 0.062
-            k.sx += talkBounce * 0.45
-            k.sy += talkBounce
-            k.dy -= CGFloat(abs(sin(t * 7.8))) * size * 0.028
+            if !isGroundedPreset {
+                let talkPulse = CGFloat(abs(sin(t * 7.8))) * 0.04
+                k.sx += talkPulse * 0.4
+                k.sy += talkPulse
+            }
         case .happy:
-            let joy = CGFloat(abs(sin(t * 6.5)))
-            k.dy -= joy * size * 0.085
-            k.tilt += sin(t * 6.5) * 6.8
-            k.sx += CGFloat(1.0 - joy) * 0.04
-            k.sy += joy * 0.04
+            let joy = CGFloat(abs(sin(t * 6.0)))
+            k.dy -= joy * size * (isGroundedPreset ? 0.03 : 0.07)
+            if !isGroundedPreset {
+                k.tilt += sin(t * 6.0) * 5.5
+            }
         case .idle:
             break
         }

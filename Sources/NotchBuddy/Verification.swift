@@ -786,6 +786,47 @@ import SwiftUI
         state.audio.inputDevices = [AudioInputDevice(id: 1, name: "MacBook Pro Microphone", isDefault: true)]
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v200-audio-glow-mic.png")
 
+        // v2.1.0 High-resolution Buddy Artwork & Animation Contact Sheets
+        let evaShinjiSheet = VStack(spacing: 16) {
+            HStack(spacing: 18) {
+                ForEach([(BuddyMood.idle, "Unit-02 · Idle", 0.8), (.listening, "Unit-02 · Listen", 1.2), (.searching, "Unit-02 · Search", 1.6), (.speaking, "Unit-02 · Talk", 2.2)], id: \.1) { mood, title, ft in
+                    VStack(spacing: 6) {
+                        BuddyPetView(kind: .eva02, accessory: .none, color: .red, mood: mood, size: 128, interactive: false, fixedTime: ft)
+                        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            HStack(spacing: 18) {
+                ForEach([(BuddyMood.idle, "Shinji · Idle", 0.8), (.listening, "Shinji · Listen", 1.2), (.thinking, "Shinji · Think", 1.6), (.speaking, "Shinji · Talk", 2.2)], id: \.1) { mood, title, ft in
+                    VStack(spacing: 6) {
+                        BuddyPetView(kind: .shinji, accessory: .none, color: .blue, mood: mood, size: 128, interactive: false, fixedTime: ft)
+                        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+        }
+        .padding(20)
+        .background(Color(red: 0.05, green: 0.05, blue: 0.07))
+        snapshot(evaShinjiSheet, size: NSSize(width: 820, height: 460), name: "v210-eva02-shinji-closeup.png")
+
+        let allSevenSheet = HStack(spacing: 12) {
+            ForEach(BuddyPetKind.allCases) { pet in
+                VStack(spacing: 6) {
+                    BuddyPetView(kind: pet, accessory: .none, color: Color(red: 0.68, green: 0.42, blue: 1.0), mood: .idle, size: 84, interactive: false, fixedTime: 1.1)
+                    Text(pet.rawValue).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                }
+                .padding(8)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .padding(18)
+        .background(Color(red: 0.05, green: 0.05, blue: 0.07))
+        snapshot(allSevenSheet, size: NSSize(width: 960, height: 190), name: "v210-all-seven-gallery.png")
+
         state.stop()
         print("Rendered UI verification snapshots to \(path)")
     }
