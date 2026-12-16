@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Latest release and downloads
+    url: https://github.com/jsmithc/NotchBuddy/releases/latest
+    about: Download the newest NotchBuddy build.
+  - name: Roadmap
+    url: https://github.com/jsmithc/NotchBuddy/blob/main/ROADMAP.md
+    about: See what is planned next.

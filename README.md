@@ -23,7 +23,8 @@ A customizable native macOS mod for notched MacBooks that turns the camera notch
   - **Media artwork and wings:** Independently sized wings keep 12pt content padding and physical-notch alignment; Music album artwork and YouTube branding/thumbnails are shared by Home, Audio, and the right wing.
   - **Consistent Standard layout:** All Standard-mode pages use Home’s 234pt height.
   - **Lapis accounts:** Browser device linking, authenticated catalogs, and a separate Crew provider. The server controls account access. OpenAI browser account linking and individual API-key connections are available in Accounts.
-- **Organized settings:** Accounts, Appearance, Buddy, Home, Wings, and Other have dedicated sidebar panes. System and notch HUDs are mutually exclusive. Icons follow the companion appearance; Keep Awake adds a steaming coffee cup.
+- **Chat that does more (v2.2.4):** Slash commands in home quick chat (inline) and full Buddy chat (popup). Use Tab to complete the first option, arrows to choose, and Enter to send what you typed. The `run_chat_command` tool lets Buddy run the same actions. Long-term Buddy memory (`/remember`, `/memory`), opt-in proactive pills (meeting soon, reminder due, low battery), optional spoken replies, a command palette (`⌥⇧P`), and more Mac coverage (`/meeting`, `/remind`, `/snap`, `/skills`). New **Help & What's New**, **Permissions**, and **Memory** pages in Customize. Diagnostics can be copied or saved for support.
+- **Organized settings:** Accounts, Connections, Automations, Appearance, Buddy, Memory, Home, Calendar, Audio, Clipboard, Files, More, Tabs, Wings, Other, Permissions, and Help & What's New have dedicated sidebar panes. System and notch HUDs are mutually exclusive. Icons follow the companion appearance; Keep Awake adds a steaming coffee cup.
 - **More Utilities & Deep Customization:** Persistent **Scratchpad**, **Quick Timer**, toggleable **Quick Mirror**, accent themes, size presets (`Compact` / `Standard` / `Wide`), **Multi-Monitor follow**, **Auto-Hide in Fullscreen**, and **Built-in Auto-Updates**.
 
 ## Requirements
@@ -68,6 +69,9 @@ open ./NotchBuddy.app
 
 - **`⌥ Space`** — Toggle NotchBuddy anywhere
 - **`⌥ ⇧ V`** — Open directly to Rich Clipboard History
+- **`⌥ ⇧ B`** — Selection quick actions
+- **`⌥ ⇧ P`** — Command palette (jump to pages, settings, commands, actions)
+- **Hold F5** — Push-to-talk voice chat with Buddy
 - **Quick Reopen** — Reopening within 10 seconds resumes your last tab; after 10 seconds returns to **Home**
 
 ## Updating

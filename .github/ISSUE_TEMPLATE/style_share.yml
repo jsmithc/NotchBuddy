@@ -1,0 +1,34 @@
+name: Share a Buddy style
+description: Share a custom Buddy look for the community gallery.
+title: "Style: "
+labels: ["style-share"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing. Use **Customize → Appearance → Share on GitHub** to fill in your style details, or write them below.
+  - type: input
+    id: style-name
+    attributes:
+      label: Style name
+      placeholder: Neon Cyber Fox
+    validations:
+      required: true
+  - type: textarea
+    id: prompt
+    attributes:
+      label: Prompt you used
+      placeholder: Be a neon cyber fox
+  - type: textarea
+    id: details
+    attributes:
+      label: Style details
+      description: Paste the output from Copy my Buddy style.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: preview
+    attributes:
+      label: Screenshot (optional)
+      description: Drag a screenshot of your Buddy here.

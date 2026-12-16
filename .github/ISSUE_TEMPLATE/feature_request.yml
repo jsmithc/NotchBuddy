@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest a new feature or an improvement.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      placeholder: I often need to ... and today I have to ...
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+      placeholder: A shortcut or command that ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Home / Notch
+        - Buddy chat
+        - Slash commands & tools
+        - Calendar & Reminders
+        - Audio
+        - Clipboard
+        - Files
+        - Settings
+        - Other
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?

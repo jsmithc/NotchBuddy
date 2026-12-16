@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a crash, visual glitch, or wrong behavior.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please copy diagnostics from **Customize → Help & What's New → Copy diagnostics** and paste them below. Do not include API keys or private chat text.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Tell us what you saw and what you expected.
+      placeholder: I pressed / in quick chat and...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open NotchBuddy
+        2. Go to ...
+        3. Press ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NotchBuddy version
+      description: Shown in Customize → Help & What's New.
+      placeholder: "2.2.4"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+      placeholder: "macOS 15.2, MacBook Air M2"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Buddy provider
+      options:
+        - Local
+        - Lapis API
+        - Crew API
+        - OpenAI
+        - Claude
+        - Gemini
+        - Browser
+        - Not sure
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Paste output from Copy diagnostics.
+      render: text

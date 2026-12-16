@@ -1,0 +1,125 @@
+# NotchBuddy 1.6 verification — December 15, 2026
+
+Implemented in the existing checkout, preserving the pre-existing edits.
+
+## Implemented
+
+- Home quick chats create separate saved conversations. Closing a quick chat restores live audio when playing.
+- Multiple Buddy conversations, separate drafts, history persistence, cancellation, and a resizable window.
+- Separate provider/model menus and provider-specific keys in macOS Keychain. Automatic routing defaults to Crew online with a connected Lapis account, and Local offline. Manual provider selection disables automatic routing.
+- Settings sidebar: Accounts, Appearance, Buddy, Home, Wings, Other.
+- Companion silhouettes and an animated Keep Awake coffee cup.
+- CoreAudio output-process detection, optional Now Playing metadata, and authorized Music/Spotify metadata. Generic audio cards cover apps without track metadata.
+- Exclusive system/notch volume and brightness indicators, with macOS fallback when Accessibility interception is unavailable.
+- Hidden model directories, GGUF files, Safetensors/MLX stores, mounted disks, custom inference ports, and llama.cpp binaries. Common directories publish before the deeper scan finishes. Inaccessible directories are reported.
+- On-demand llama.cpp startup, supported native idle sleep, prompt cache reuse, cancellation, and timed unloading of Buddy-owned processes. External servers are never stopped. Native Ollama requests configure 32K context.
+- Loading/waiting status and an indeterminate bar above chat input.
+- Lapis browser device linking and authenticated Lapis/Crew catalogs; OpenAI public-client browser sign-in with PKCE and verified OIDC identity; API-key connections.
+
+## Observed checks
+
+Release build and signing passed. The legacy Keychain interaction-control APIs produce deprecation warnings; they are used to prevent background ACL dialogs in ad-hoc signed macOS builds. Saved credentials have an explicit unlock action when a signature change requires authorization.
+
+- Hidden model discovery, symlink deduplication, custom endpoint paths, message persistence round trip, and separate draft restoration passed.
+- Concurrent chat isolation passed for native SSE, tool-schema fallback, and Ollama NDJSON fixtures.
+- Layouts were reviewed at Compact, Standard, and Wide sizes: all settings panes, Buddy loading, audio, icons, and the separate Buddy window.
+- YouTube in the in-app browser and a separate quiet afplay process were detected through CoreAudio. System volume and mute settings were preserved.
+- The full scan located Ornith under ~/.local/share/lode-catalyst/models/ornith-ai--Ornith-1.5-9B-GGUF, other GGUF models, an MLX/Safetensors installation, and standalone llama.cpp runtimes.
+- The live Ornith server reported 32,768 context tokens. Generation measured 15.3–17.6 tokens/sec across runs. Cold loading measured 13.4–24.7 seconds under test load; reuse of an already-loaded process was below 1 ms.
+- An extensionless cache-file path was also loaded successfully, using the GGUF header rather than filename suffix for format detection.
+- The final standalone full scan completed in 44.86 seconds with a 21.9 MB peak resident set, finding six model files and three runtimes. Temporary file metadata is released during enumeration.
+- Native idle sleep was observed. A subsequent short request returned Ready in 2.05 seconds. Tests stopped only their own model processes.
+
+## Service and verification limits
+
+The signed app authenticated Jack / Ultra and fetched 10 Lapis and 127 Crew catalog entries. The owner account connection reused the user's existing authorized Lapis key because native Safari automation timed out. The browser device-link flow remains implemented for new connections.
+
+Live Lapis inference reached the server but encountered upstream failures:
+- Zen: HTTP 503, no healthy route.
+- OpenRouter: HTTP 429, daily free-model quota exhausted.
+- Tested Crew routes: HTTP 503, official_opencode_harness_required / no_compatible_route.
+
+NotchBuddy surfaces these server errors. Remote services, billing, and access rules were not changed.
+
+OpenAI browser sign-in was implemented against its documented public-client flow but was not completed with a real account. Anthropic API-key access is available. Anthropic organization OAuth requires an app registration and backend; no client credentials were invented and no consumer browser session is presented as an API connection.
+
+Native Music/Safari automation timed out, preventing complete live Apple Music-control and physical media-key testing. Playback detection was verified with YouTube and generic system output; rendered layouts were inspected.
+
+Safetensors/MLX files are discoverable. Automatic process management currently starts GGUF files with llama.cpp; other formats require their compatible server, followed by a scan.
+
+Disk exhaustion required moving generated build output to /Volumes/Jack - Data/NotchBuddy-build and clearing regenerable Clang cache files. Model weights and personal documents were preserved.
+
+## Reproducing
+
+Build with BUILD_SCRATCH_PATH set to /Volumes/Jack - Data/NotchBuddy-build, BUILD_NO_DEBUG_INFO=1, and TMPDIR set to its tmp subdirectory, then run bash ./build_app.sh.
+
+The executable supports --verify-core, --scan-models, --diagnose-audio, --diagnose-lapis, --verify-chats ENDPOINT, --verify-local GGUF LLAMA_SERVER, and --verify-ui OUTPUT_DIRECTORY. Set NOTCHBUDDY_VERIFY=1 for fixture-based chat/UI checks so fixtures are never saved into the user's history.
+
+Visual snapshots and integration fixtures are in /Volumes/Jack - Data/NotchBuddy-build/visual-checks.
+
+## 1.6.1 follow-up: silent audio and Accessibility
+
+Removed the output-engine heuristic: an open CoreAudio output stream no longer marks audio as playing. Known paused players veto stale Now Playing metadata. Generic detection now uses opt-in on-device sound levels from a private CoreAudio tap; it requires system-audio permission and does not save or transmit samples.
+
+The live silent-stream regression passed with afplay holding an output stream open while sending only zero samples. Playback selection, stale metadata, silence expiry, and signal-state tests passed. Live capture permission for the optional meter was not requested automatically.
+
+Builds now use the available Apple development signing identity, retaining a stable designated requirement. The canonical installed copy is /Applications/NotchBuddy.app. Removed automatic launch-time Accessibility prompts and added exact-path, permission status, reveal-copy, and recheck controls.
+
+After the user re-added the canonical app, the GUI process reported trusted=1 and mediaKeyTap=1. Authorization survived a subsequent signed rebuild and restart. Diagnostics read the real GUI process report instead of mistaking terminal authorization for app authorization.
+
+
+## 1.6.2 follow-up: automatic Crew / Local routing
+
+Automatic mode uses Crew `model=auto`, `profile=interactive`, feature `notchbuddy` and junior-or-higher models. Crew's existing server-side ranking blends first-token latency, failure rate and routing priors. This is a selection policy, not a verified fastest-model benchmark. Offline connections, absent accounts and failed authenticated catalog preflights select the remembered Local model. Provider/model selections can opt out. The routing check is cached for 20 seconds and shares concurrent checks; no model is started by network monitoring.
+
+Request configuration is captured after routing preparation. An interrupted submitted turn is never replayed on Local. Subsequent messages may use Local following a Crew failure. Crew idempotency keys are persisted before submission, with returned request IDs and outcome state in `~/Library/Application Support/NotchBuddy/crew-requests.json`. This file contains no prompts, replies or account keys. Pending responses and incomplete streams remain errors; incomplete tool text is not executed. Exact-model requests omit the Auto-only minimum tier option.
+
+Asynchronous routing verification covers saved Local model/endpoint restoration, online/offline/reconnect transitions, manual changes during checks, credential disconnect/rotation, path changes during a probe and cancellation with another waiter. Crew transport fixtures cover valid Auto/exact requests, truncated tool text, a DONE-only stream, HTTP202, server failures and durable reconciliation records.
+
+Full public Crew audit: 127 configured catalog entries were probed once, with two concurrent requests and a short 18-second request budget. Zero completed useful replies: 4 deadline failures, 7 transport timeouts with initially unknown outcomes, 115 HTTP502 responses, 1 empty stream. This is not evidence that every underlying model is broken: the gateway suffered database locks and a restart during the audit. Its catalog explicitly reports `configured_unverified`; the picker now displays Unverified rather than implying verified availability.
+
+A subsequent Auto probe was reconciled through its receipt: cancelled/caller_disconnected, no output, Command Code route, gateway-local reservation released, cleanup settled, upstream outcome unconfirmed and retry_safe=false. It was not replayed. Retired providers and official-client restrictions were preserved. No remote services, account permissions, billing, model catalog or provider policy were changed in this follow-up.
+
+General server repair validation was blocked by Lapis test admission: only 10GB free on D:. Applicable `/home/jack/AGENTS.md` requires portable/general checks on Lapis. No guard was bypassed, and no server patch was shipped without qualification. All-Crew-model success and a measured fastest successful model remain unverified.
+
+
+Final 1.6.2 checks: signed release build, routing race tests, Crew transport/unknown-outcome fixtures, concurrent chat isolation, silent-audio regression and diff whitespace checks passed. Rendered and inspected Crew Auto chat plus Crew/Local settings at the supported layouts. Installed and launched `/Applications/NotchBuddy.app`; live GUI PID27324 reported Accessibility=1 and media-key tap=1. Current saved provider/model are Lapis Crew / auto. The updated signed app retained the connected Jack / Ultra account and fetched10 Lapis plus127 Crew catalog entries. These catalog counts are not inference-success claims. The local HTTP fixture was terminated and joined; inspection SSH commands completed or were explicitly terminated and joined. Unknown upstream receipts were retained.
+
+
+## 1.6.3: companion design, consistent height, playback and wings
+
+Refined all five default companions around shared silhouettes, restrained highlights and simpler faces. Their 13/18/26pt glyphs use the same silhouette proportions. Idle animation now runs at20fps, active moods at30fps, and Reduce Motion pauses continuous animation.
+
+Custom styles now persist icon_shape, icon_feature and icon_face alongside the avatar. All provider tool schemas require the three icon fields. Small models receive a complete example and exact enum guide; medium/large models receive the same design constraints and structured schema, with explicit enum guidance for XML tool fallback. The icon is rendered from vector geometry rather than mapped to a generic preset. Saved styles without icon fields derive an icon from their existing shape/features, and missing or imprecise model fields retain safe fallbacks.
+
+Standard mode uses234pt for every tab, Settings and Mirror. Sidebar spacing was tightened to retain all six sections. Rendered and inspected every Standard page plus default/custom avatar-and-icon contact sheets.
+
+Music's script had a real compile failure: its short variable `st` conflicted with current scripting terminology (-2741). Unique variable names compile successfully with the installed Music dictionary. Optional duration, artist and persistent-ID reads no longer discard playback when a streaming track lacks one field. The user granted Music automation to the canonical app. The live app subsequently reported playing=true/source=Music/title=Taswell, and its right wing showed the actual album cover obtained from Music's artwork data.
+
+Safari previously had no active query in refresh. The new path reads native mute/audio indicators via the existing Accessibility grant, preferring the playing tab's title. It does not infer playback from a YouTube URL or an open CoreAudio stream. Direct legacy MediaRemote polling is skipped on macOS15.4+ where it is restricted. Live Safari YouTube playback produced playing=true/source=Browser in the GUI app. Paused/idle and muted-tab fixtures passed. Music notifications are retained as a bounded fallback rather than immediately overwritten.
+
+Safari JavaScript from Apple Events is disabled on this Mac. Native indicators remain usable; the YouTube icon is the fallback. When Safari permits detail access, actual video/audio elements and Media Session metadata supply title, position and thumbnail. YouTube thumbnail hosts and video identifiers are validated. The app exposes the required Safari setting in playback help instead of silently enabling it.
+
+Left/right wing widths are independent; inactive sides reserve only the notch’s small edge allowance. Every occupied wing has12pt content padding after its curved ear. Asymmetric offsets keep the physical camera notch centered. Music/YouTube artwork uses one shared view in Home, Audio and the right wing; the audio cover remains visible on a paused track. Artwork loads only on track changes, cancels stale results and never starts a player.
+
+Checks: release build/signing; Standard height on all tabs; custom icon schema for all model tiers; legacy style decoding; native playing/paused and Safari idle/muted fixtures; wing camera alignment and no empty opposite wing; validated YouTube artwork URLs; existing audio, routing and Crew-stream regression checks. General live Crew availability limitations from1.6.2 remain unchanged.
+
+
+Live small-model qualification: the installed Ornith1.5 9B GGUF completed a real design_buddy_style call with the revised guide and schema, producing Mint Sprout and a matching sprout button icon. The end-to-end agent loop made exactly one successful style tool call, then confirmed the design. The owned llama.cpp test server used32768 context and generated its final response at13.68tok/s under the current desktop workload. It was terminated and its command session joined after the test. Medium/large contracts and provider schemas were verified structurally; no paid or unavailable cloud model success is claimed.
+
+
+Final live source checks used the existing native Safari YouTube player and Music mini-player. Safari's native indicator appeared as `Mute This Tab` plus a tab child titled `mute tab` with description `volume high`; the parser now reads both title and description, preferring the associated tab title. Its regression fixture verifies a YouTube title/service marker from those actual attributes. Safari was returned to its previous tab, and the test video left paused. Music playback remained active as before; the canonical app continued tracking the next actual song (`Beginning 2`), demonstrating track changes as well as initial discovery. The native wing showed real Music album artwork. Safari detail JavaScript was not enabled or bypassed. All owned model/test command sessions have completed.
+
+
+## 1.6.4: 120fps Buddy animation
+
+Every default and custom avatar, in all moods and sizes, now requests a120Hz TimelineView schedule (1/120-second interval). Reduce Motion still pauses continuous animation, and deterministic fixed-time verification previews remain static. Actual presentation follows the display and macOS scheduling. This supersedes the20fps idle/30fps active schedule introduced in1.6.3.
+
+
+## 2.2.4: chat commands, memory, palette, and help
+
+New in this build: slash commands in home quick chat (inline suggestions) and full Buddy chat (popup) with Tab/Left/Right/Enter; the `run_chat_command` tool; long-term Buddy memory (`/remember`, `/memory`, and memory tools) with a Memory settings page; opt-in proactive helpers (meeting soon, reminder due, low battery) in Other settings; spoken replies toggle; command palette with `⌥⇧P`; `/meeting`, `/remind`, `/snap`, `/skills`; Home tiles for Last Chat and Help; Help & What's New and Permissions settings pages; diagnostics copy/save and local log; ROADMAP, CONTRIBUTING, issue templates, and `scripts/smoke_test.sh`.
+
+Checks: release build and install as v2.2.4; `scripts/smoke_test.sh` passed `--verify-core`, `--verify-refinements`, `--verify-audio`, and `--verify-routing`, including new checks for the memory store, proactive planner/cooldown, command palette filter, skills help, spoken reply text, new slash commands and Home actions.
+
+Limits: no real API-key live chat or tool-calling test was run in this pass. Window snap and spoken replies need Accessibility/audio permission and were not clicked through in the running app. Notarization still needs an Apple Developer ID and credentials. Published release and lapis.im upload were not changed by this verification.
