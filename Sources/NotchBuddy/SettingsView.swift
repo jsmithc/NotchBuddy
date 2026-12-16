@@ -18,6 +18,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct ProviderModelSwitchers: View {
     let state: BuddyState
+    var compact: Bool = false
+
     private var models: [DiscoveredModel] {
         state.modelScanner.discoveredModels.filter {
             switch state.prefs.aiProvider {
@@ -26,8 +28,35 @@ struct ProviderModelSwitchers: View {
             }
         }
     }
+
+    private var providerLabel: String {
+        if compact {
+            let short: String
+            switch state.prefs.aiProvider {
+            case .lapis: short = "Lapis"
+            case .lapisCrew: short = "Crew"
+            default: short = state.prefs.aiProvider.displayName
+            }
+            return state.prefs.automaticBuddyRouting ? "Auto·\(short)" : short
+        }
+        return state.prefs.automaticBuddyRouting ? "Auto · \(state.prefs.aiProvider.displayName)" : state.prefs.aiProvider.displayName
+    }
+
+    private var modelLabel: String {
+        let raw = state.prefs.aiModel
+        if raw == "auto" { return compact ? "Auto" : "Auto · Strongest" }
+        if raw.isEmpty { return compact ? "Model" : "Choose model" }
+        guard compact else { return raw }
+        return raw
+            .components(separatedBy: "/").last!
+            .replacingOccurrences(of: ".gguf", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "(?i)[-_](?:IQ[1-4]|Q[2-8]|BF16|FP16|F16|F32)(?:[._-][A-Z0-9]+)*$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "-64k", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "-", with: " ")
+    }
+
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: compact ? 4 : 5) {
             Menu {
                 Button {
                     state.prefs.automaticBuddyRouting = true
@@ -59,9 +88,15 @@ struct ProviderModelSwitchers: View {
                     }
                 }
             } label: {
-                Text(state.prefs.automaticBuddyRouting ? "Auto · \(state.prefs.aiProvider.displayName)" : state.prefs.aiProvider.displayName).lineLimit(1)
+                Text(providerLabel)
+                    .lineLimit(1)
+                    .padding(.horizontal, compact ? 6 : 0)
+                    .padding(.vertical, compact ? 2.5 : 0)
+                    .background(compact ? Color.white.opacity(0.08) : .clear, in: Capsule())
             }
-            .help("Provider")
+            .fixedSize()
+            .help("Provider: \(state.prefs.aiProvider.displayName)")
+
             Menu {
                 if state.prefs.aiProvider == .webBrowser {
                     ForEach(WebAgentService.allCases) { service in
@@ -89,14 +124,16 @@ struct ProviderModelSwitchers: View {
                 }
                 Button("Model settings…") { state.settingsSection = .buddy; state.selectedTab = .settings }
             } label: {
-                Text(state.prefs.aiModel == "auto" ? "Auto · Strongest" : (state.prefs.aiModel.isEmpty ? "Choose model" : state.prefs.aiModel)).lineLimit(1).truncationMode(.middle)
+                Text(modelLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .frame(maxWidth: 150)
-            .help("Model")
+            .frame(maxWidth: compact ? 104 : 150, alignment: .leading)
+            .help("Model: \(state.prefs.aiModel.isEmpty ? "Not selected" : state.prefs.aiModel)")
         }
         .menuStyle(.borderlessButton)
-        .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(.white.opacity(0.75))
+        .font(.system(size: compact ? 9.5 : 10, weight: .medium))
+        .foregroundStyle(.white.opacity(0.78))
     }
 }
 

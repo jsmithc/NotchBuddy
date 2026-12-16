@@ -3,11 +3,22 @@ import Foundation
 import Observation
 
 enum AgentPersona: String, CaseIterable, Identifiable, Codable {
-    case assistant = "Assistant"
+    case assistant = "Chat"
     case coder = "Coder"
     case concise = "Concise"
 
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == "Assistant" || raw == "Chat" {
+            self = .assistant
+        } else if let matched = AgentPersona(rawValue: raw) {
+            self = matched
+        } else {
+            self = .assistant
+        }
+    }
 }
 
 struct ChatAttachment: Identifiable, Equatable, Codable {

@@ -1683,8 +1683,8 @@ struct BuddyChatTabView: View {
     }
 
     private var chatPanel: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 6) {
+        VStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Menu {
                     ForEach(state.aiChat.sessions) { session in
                         Button { state.aiChat.selectChat(session.id) } label: {
@@ -1695,36 +1695,38 @@ struct BuddyChatTabView: View {
                     Button("Delete this chat", role: .destructive) { state.aiChat.deleteActiveChat() }
                 } label: {
                     Label(state.aiChat.activeSession?.title ?? "New chat", systemImage: "bubble.left.and.bubble.right")
-                        .font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .menuStyle(.borderlessButton)
+                .frame(maxWidth: 126, alignment: .leading)
+
+                Menu {
+                    ForEach(AgentPersona.allCases) { persona in
+                        Button {
+                            state.aiChat.persona = persona
+                        } label: {
+                            Label(persona.rawValue, systemImage: state.aiChat.persona == persona ? "checkmark" : "circle")
+                        }
+                    }
+                } label: {
+                    Text(state.aiChat.persona.rawValue)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(petColor)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Chat mode")
+
+                ProviderModelSwitchers(state: state, compact: true)
+
                 Spacer(minLength: 0)
-                Button { state.aiChat.newChat() } label: { Image(systemName: "plus.bubble") }.help("New chat")
-                Button { state.openBuddyWindow() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.help("Open Buddy window")
+
+                Button { state.aiChat.newChat() } label: { Image(systemName: "plus.bubble").font(.system(size: 11)) }.help("New chat")
+                Button { state.openBuddyWindow() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 10.5)) }.help("Open Buddy window")
             }
             .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
-            HStack(spacing: 5) {
-                ForEach(AgentPersona.allCases) { persona in
-                    Button(persona.rawValue) { state.aiChat.persona = persona }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 3)
-                        .background(state.aiChat.persona == persona ? petColor.opacity(0.28) : Color.white.opacity(0.07), in: Capsule())
-                        .foregroundStyle(state.aiChat.persona == persona ? .white : .white.opacity(0.6))
-                }
-
-                Spacer()
-
-                ProviderModelSwitchers(state: state)
-
-                if !state.aiChat.messages.isEmpty {
-                    Button("Clear") { state.aiChat.clear() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-            }
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
