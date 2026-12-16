@@ -32,9 +32,9 @@ struct HomeTabView: View {
 
     private var musicArtworkSize: CGFloat {
         switch state.prefs.widthPreset {
-        case .compact: return 64
-        case .standard: return 74
-        case .wide: return 82
+        case .compact: return 76
+        case .standard: return 88
+        case .wide: return 98
         }
     }
 
@@ -194,7 +194,7 @@ struct HomeTabView: View {
 
     private var homeMusicCard: some View {
         let track = state.audio.track
-        return VStack(spacing: 4) {
+        return VStack(spacing: 3) {
             // Larger centered album cover on top
             ZStack(alignment: .topTrailing) {
                 artworkBadge(size: musicArtworkSize)
@@ -285,8 +285,8 @@ struct HomeTabView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .foregroundStyle(.white.opacity(0.92))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
     }
@@ -576,9 +576,9 @@ struct AudioTabView: View {
 
     private var audioArtworkSize: CGFloat {
         switch state.prefs.widthPreset {
-        case .compact: return 82
-        case .standard: return 94
-        case .wide: return 108
+        case .compact: return 100
+        case .standard: return 114
+        case .wide: return 128
         }
     }
 
@@ -593,8 +593,8 @@ struct AudioTabView: View {
     var body: some View {
         HStack(spacing: 10) {
             // Left: Now Playing Card — Large album cover top-left, title & artist on right, timeline bottom-left, controls bottom-right
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 13) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 14) {
                     MediaArtworkView(audio: state.audio, size: audioArtworkSize)
                         .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
 
@@ -680,7 +680,8 @@ struct AudioTabView: View {
                     .fixedSize()
                 }
             }
-            .padding(11)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
