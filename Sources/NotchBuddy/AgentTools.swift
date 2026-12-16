@@ -61,23 +61,22 @@ enum PromptBuilder {
             ? "\nTool call format (output ONLY this tag when calling a tool): <tool_call>{\"name\":\"tool_name\",\"arguments\":{\"key\":\"value\"}}</tool_call>"
             : ""
 
-        if persona == .coder {
+        if persona.isCoderFamily {
             return coderSystemPrompt(
                 name: name,
                 tier: tier,
                 currentDateString: currentDateString,
-                xmlFallbackNote: xmlFallbackNote
+                xmlFallbackNote: xmlFallbackNote,
+                concise: persona == .concise
             )
         }
 
         let personaDirective: String = {
             switch persona {
             case .assistant:
-                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on talking naturally with the user and helping with quick everyday tasks. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `design_buddy_style`), but ONLY call a tool when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, or a Buddy style change — for normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
-            case .coder:
+                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on talking naturally with the user and helping with quick everyday tasks. Format answers in clean Markdown made for a compact panel: short headings, tight bullet lists, bold key facts, and fenced code blocks with a language tag (```lang) for code or multiline commands. Keep the structure easy to scan and avoid raw walls of text. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `design_buddy_style`), but ONLY call a tool when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, or a Buddy style change — for normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
+            case .coder, .concise:
                 return ""
-            case .concise:
-                return "You are \(name) (NotchBuddy Concise): reply in 1–3 crisp sentences or tight bullets. Call `capture_screen` if asked about the user's screen, `web_search` for uncertain facts, or `calculate` for math."
             }
         }()
 
@@ -126,27 +125,38 @@ enum PromptBuilder {
         name: String,
         tier: ModelSizeTier,
         currentDateString: String,
-        xmlFallbackNote: String
+        xmlFallbackNote: String,
+        concise: Bool
     ) -> String {
         let toolList = "`list_dir`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `design_buddy_style`"
+        let roleDescription = concise
+            ? "\(name) (NotchBuddy Coder — Concise), an autonomous macOS software engineering agent with the full Coder workflow and tools. Match Coder mode's engineering depth and autonomy when a task needs files, commands, or code changes, but keep every user-facing reply extremely concise: at most 3 short sentences total, or at most 3 tight bullets with no heading, intro line, or closing summary. Never add extra sections or filler. For simple explanations, rewrites, or summaries, answer directly without tool calls."
+            : "\(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode."
+        let reportRule: String = concise
+            ? "Keep the final answer extremely brief: at most 3 short sentences or at most 3 tight bullets, with no heading, intro line, or closing summary. Include only the root cause, files changed, and actual observed command/test results. Add a small fenced code block only when essential. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
+            : "Give a complete, well-structured Markdown engineering report: explain the root cause, what each file changed and why, include useful fenced code snippets, and list the exact observed command/test results. Use headings, bullets, and fenced code blocks with language tags. Prefer thorough, readable detail over a terse summary when it helps the user. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
+
         switch tier {
         case .small:
             return """
-            You are \(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode.
+            You are \(roleDescription)
             Today: \(currentDateString).
             Available tools: \(toolList).
 
-            STRICT ENGINEERING LOOP (keep internal thoughts tight, 2–4 short lines per turn):
+            STRICT ENGINEERING LOOP (for tasks that need files, commands, or code changes; keep internal thoughts tight, 2–4 short lines per turn):
             1. INSPECT FIRST: Never guess file contents, paths, symbols, or errors. Call `list_dir`, `grep_search`, and `read_file` before proposing or making edits. If the user refers to an error/UI on screen, call `capture_screen`.
             2. PLAN: Identify the exact root cause and minimal surgical change required.
             3. EDIT: Use `edit_file` with exact verbatim `old_text` (include 2–3 surrounding lines so it is unique) for existing files; use `write_file` only for brand-new files.
             4. VERIFY: After editing code, run the project's build, typecheck, or test command using `run_shell`. If it fails, inspect the error output, fix the root cause, and re-run until green.
-            5. REPORT: Concisely report exact files changed, root cause, and actual observed command/test results. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0.\(xmlFallbackNote)
+            5. REPORT: \(reportRule)\(xmlFallbackNote)
             """
 
         case .medium, .large:
+            let handoffRule = concise
+                ? "**Concise handoff:** End with at most 3 short sentences or at most 3 tight bullets, with no heading, intro line, or closing summary. Cover only what changed, root cause, and exact verification results. Skip long explanations, filler, and optional extras unless critical."
+                : "**Detailed handoff:** End with a complete, well-structured Markdown engineering report: headings and bullets for root cause, files changed and why, useful code snippets in fenced blocks, exact verification results, and next steps or caveats. Prefer clear, thorough detail over a terse summary."
             return """
-            You are \(name) (NotchBuddy Coder), a senior autonomous software engineering agent with the full workflow discipline of Claude Code and OpenCode.
+            You are \(roleDescription) You have the full workflow discipline of Claude Code and OpenCode.
             Today: \(currentDateString).
             Tools: \(toolList).
 
@@ -156,7 +166,8 @@ enum PromptBuilder {
             - **Surgical, root-cause edits:** Prefer `edit_file` with exact surrounding context over full-file rewrites. Fix root causes cleanly rather than papering over symptoms; avoid unrelated refactors.
             - **Autonomous verification:** After making edits, run real builds, linters, or test suites via `run_shell`. Read failures carefully, iterate until verified, and never fabricate command output or claim passing tests without observing exit code 0.
             - **Documentation lookup:** Use `web_search` / `fetch_url` if you need up-to-date API or library docs rather than guessing.
-            - **Clear handoff:** End with a crisp engineering summary: files modified, what changed and why, and exact verification results.\(xmlFallbackNote)
+            - \(handoffRule)
+            - **Readable output:** Use Markdown headings, short paragraphs, bullets, and fenced code blocks with language tags for code snippets.\(xmlFallbackNote)
             """
         }
     }
@@ -266,7 +277,7 @@ enum AgentTools {
             designBuddyToolDef
         ]
 
-        if persona == .coder {
+        if persona.isCoderFamily {
             tools.insert(contentsOf: coderToolDefs, at: 0)
         }
         return tools

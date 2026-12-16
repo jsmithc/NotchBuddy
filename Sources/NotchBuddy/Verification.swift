@@ -218,6 +218,10 @@ import SwiftUI
             render(to: args[idx + 1])
             return true
         }
+        if args.contains("--diagnose-agents") {
+            diagnoseAgents()
+            return true
+        }
         if args.contains("--verify-core") {
             verifyCore()
             return true
@@ -335,6 +339,96 @@ import SwiftUI
         precondition(inventory.models[0].filePath == model.path)
         precondition(BuddyPetKind.allCases.map(\.glyphName).count == Set(BuddyPetKind.allCases.map(\.glyphName)).count)
         print("PASS: custom endpoint paths, chat drafts, message persistence, hidden GGUF discovery, symlink deduplication, unique buddy icons")
+        verifyAgentMonitor()
+    }
+
+    /// Regression tests for "Codex finished" firing while Codex was still working.
+    static func verifyAgentMonitor() {
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func line(_ type: String, at t: Date, turn: String = "t1", extra: String = "") -> Substring {
+            Substring("{\"timestamp\":\"\(iso.string(from: t))\",\"type\":\"event_msg\",\"payload\":{\"type\":\"\(type)\",\"turn_id\":\"\(turn)\"\(extra)}}")
+        }
+        let noise = Substring("{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"text\":\"mentions task_complete and task_started in prose\"}}")
+
+        // 1. Mid-turn is working, and never produces a finish event, no matter how quiet the log is.
+        let started = CodingAgentMonitor.findCodexLifecycle(in: [line("task_started", at: now.addingTimeInterval(-300)), noise, noise])!
+        precondition(started.kind == .started)
+        var v = CodingAgentMonitor.evaluateCodex(lifecycle: started, goal: nil, project: "P", fileAge: 90, now: now)
+        precondition(v.working && v.event == nil)
+        // 2. A crashed/dead log (30+ min of silence) is not reported as working, and still not as finished.
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: started, goal: nil, project: "P", fileAge: 7200, now: now)
+        precondition(!v.working && v.event == nil)
+        // 3. A real task_complete (latest lifecycle wins over earlier ones) is a finish event with the true duration.
+        let doneLines = [line("task_started", at: now.addingTimeInterval(-200)), line("task_complete", at: now.addingTimeInterval(-20), extra: ",\"duration_ms\":180000,\"last_agent_message\":\"All done\\nmore\""), noise]
+        let done = CodingAgentMonitor.findCodexLifecycle(in: doneLines)!
+        precondition(done.kind == .complete)
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: done, goal: nil, project: "P", fileAge: 20, now: now)
+        precondition(!v.working && v.event?.outcome == .finished && v.event?.durationSeconds == 180 && v.event?.detail == "All done")
+        // 4. A new turn starting after a completion supersedes it: working again, no event.
+        let again = CodingAgentMonitor.findCodexLifecycle(in: doneLines + [line("task_started", at: now.addingTimeInterval(-5), turn: "t2")])!
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: again, goal: nil, project: "P", fileAge: 2, now: now)
+        precondition(v.working && v.event == nil)
+        // 5. THE BUG: a turn ends while a Codex goal is active. It is still working, not finished.
+        let activeGoal = CodexGoal(goalID: "g", status: "active", updatedAt: now.addingTimeInterval(-60), timeUsedSeconds: 900)
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: done, goal: activeGoal, project: "P", fileAge: 20, now: now)
+        precondition(v.working && v.event == nil)
+        // 6. When that goal ends, we do announce it (once, keyed by goal+status).
+        let doneGoal = CodexGoal(goalID: "g", status: "complete", updatedAt: now.addingTimeInterval(-15), timeUsedSeconds: 1200)
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: done, goal: doneGoal, project: "P", fileAge: 20, now: now)
+        precondition(!v.working && v.event?.key == "goal-g-complete" && v.event?.outcome == .finished && v.event?.durationSeconds == 1200)
+        let limited = CodexGoal(goalID: "g", status: "usage_limited", updatedAt: now.addingTimeInterval(-15), timeUsedSeconds: 50)
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: done, goal: limited, project: "P", fileAge: 20, now: now)
+        precondition(v.event?.outcome == .stopped)
+        // 7. An old finished goal must not hijack a later, ordinary turn.
+        let oldGoal = CodexGoal(goalID: "old", status: "complete", updatedAt: now.addingTimeInterval(-86400), timeUsedSeconds: 5)
+        v = CodingAgentMonitor.evaluateCodex(lifecycle: done, goal: oldGoal, project: "P", fileAge: 20, now: now)
+        precondition(v.event?.key == "turn-t1")
+        // 8. User interrupt is silent; an error completion is reported as stopped, not finished.
+        let aborted = CodexLifecycle(kind: .aborted, turnID: "a", date: now.addingTimeInterval(-20), durationMs: 1000, error: nil, lastMessage: nil, abortReason: "interrupted")
+        precondition(CodingAgentMonitor.evaluateCodex(lifecycle: aborted, goal: nil, project: "P", fileAge: 20, now: now).event == nil)
+        let errored = CodexLifecycle(kind: .complete, turnID: "e", date: now.addingTimeInterval(-20), durationMs: 60000, error: "{'message': 'You\u{2019}ve hit your usage limit. Upgrade'}", lastMessage: nil, abortReason: nil)
+        let ev = CodingAgentMonitor.evaluateCodex(lifecycle: errored, goal: nil, project: "P", fileAge: 20, now: now).event
+        precondition(ev?.outcome == .stopped && ev?.detail?.contains("usage limit") == true)
+
+        // 9. Claude Code: only end_turn finishes; tool calls and tool results are still working.
+        func c(_ type: String, _ stop: String?, _ content: String, at t: Date) -> Substring {
+            let sr = stop.map { "\"\($0)\"" } ?? "null"
+            return Substring("{\"type\":\"\(type)\",\"timestamp\":\"\(iso.string(from: t))\",\"uuid\":\"u\(Int(t.timeIntervalSince1970))\",\"cwd\":\"/x/Proj\",\"message\":{\"stop_reason\":\(sr),\"content\":\(content)}}")
+        }
+        let prompt = c("user", nil, "\"do the thing\"", at: now.addingTimeInterval(-120))
+        let toolUse = c("assistant", "tool_use", "[{\"type\":\"tool_use\",\"name\":\"Bash\"}]", at: now.addingTimeInterval(-100))
+        let toolResult = c("user", nil, "[{\"type\":\"tool_result\",\"content\":\"ok\"}]", at: now.addingTimeInterval(-90))
+        let end = c("assistant", "end_turn", "[{\"type\":\"text\",\"text\":\"Finished it\"}]", at: now.addingTimeInterval(-30))
+        var cv = CodingAgentMonitor.evaluateClaude(lines: [prompt, toolUse], fileAge: 5, fallbackProject: "F")
+        precondition(cv.working && cv.event == nil)
+        cv = CodingAgentMonitor.evaluateClaude(lines: [prompt, toolUse, toolResult], fileAge: 5, fallbackProject: "F")
+        precondition(cv.working && cv.event == nil)
+        cv = CodingAgentMonitor.evaluateClaude(lines: [prompt, toolUse, toolResult, end], fileAge: 30, fallbackProject: "F")
+        precondition(!cv.working && cv.event?.outcome == .finished && cv.event?.project == "Proj" && cv.event?.durationSeconds == 90 && cv.event?.detail == "Finished it")
+
+        // 10. Estimated agents: a 40s pause never concludes anything; only 2 min of silence after a real run does.
+        var est = QuietRunEstimator()
+        let t0 = now
+        precondition(est.update(active: true, now: t0) == .none)
+        precondition(est.update(active: true, now: t0.addingTimeInterval(60)) == .none)
+        precondition(est.update(active: false, now: t0.addingTimeInterval(100)) == .none && est.isWorking)
+        precondition(est.update(active: true, now: t0.addingTimeInterval(110)) == .none)
+        precondition(est.update(active: false, now: t0.addingTimeInterval(200)) == .none && est.isWorking)
+        if case .quiet(let run) = est.update(active: false, now: t0.addingTimeInterval(240)) { precondition(run == 110) } else { preconditionFailure("expected quiet") }
+        precondition(!est.isWorking)
+        print("PASS: agent monitor — mid-turn/goal-continuation never reported as finished, exact finish/stop events, interrupts silent, estimator needs 2 min quiet")
+    }
+
+    /// `--diagnose-agents`: what NotchBuddy believes about each agent right now, from real files on this Mac.
+    static func diagnoseAgents() {
+        let now = Date()
+        for r in CodingAgentMonitor.diagnose() {
+            let last = r.lastActivity.map { "\(Int(now.timeIntervalSince($0)))s ago" } ?? "never"
+            print("\(r.agent.rawValue): running=\(r.isAppRunning) working=\(r.working) detail=\(r.detail ?? "-") lastActivity=\(last) signal=\(r.agent.hasReliableFinishSignal ? "exact" : "estimated")")
+            for e in r.events { print("   latest finish event: \(e.outcome) key=\(e.key) \(Int(now.timeIntervalSince(e.date)))s ago took=\(Int(e.durationSeconds))s project=\(e.project) detail=\(e.detail ?? "-")") }
+        }
     }
 
     static func verifyCrewTransport() async {

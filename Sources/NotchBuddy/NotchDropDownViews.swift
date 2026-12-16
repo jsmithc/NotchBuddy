@@ -252,11 +252,13 @@ struct SelectionQuickActionsDropDownView: View {
                     Group {
                         if let session {
                             if !replyText.isEmpty {
-                                Text(replyText)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.white.opacity(0.94))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                ChatMarkdownView(
+                                    text: replyText,
+                                    isChatStyle: (session.persona == .assistant),
+                                    isCompact: true,
+                                    tint: petColor
+                                )
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             } else if let err = session.messages.last(where: { $0.role == .error }) {
                                 Text(err.text)
                                     .font(.system(size: 10.5))

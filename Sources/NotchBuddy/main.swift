@@ -223,16 +223,18 @@ private actor TestSink {
 }
 
 // CLI test harness for live verification & prompt tuning of tool calling + web search:
-// NotchBuddy --test-agent <endpoint> <model> "<prompt>"
+// NotchBuddy --test-agent <endpoint> <model> "<prompt>" [assistant|coder|concise]
 if let idx = CommandLine.arguments.firstIndex(of: "--test-agent"),
    idx + 3 < CommandLine.arguments.count {
     let endpoint = CommandLine.arguments[idx + 1]
     let model = CommandLine.arguments[idx + 2]
     let prompt = CommandLine.arguments[idx + 3]
+    let modeArg = (idx + 4 < CommandLine.arguments.count) ? CommandLine.arguments[idx + 4].lowercased() : "assistant"
+    let persona: AgentPersona = (modeArg == "coder") ? .coder : (modeArg == "concise" ? .concise : .assistant)
 
     let tier = ModelSizeTier.classify(modelName: model, provider: .lapis)
     setbuf(stdout, nil)
-    print("Model: \(model) | Tier: \(tier.badgeLabel)")
+    print("Model: \(model) | Mode: \(persona.rawValue) | Tier: \(tier.badgeLabel)")
     print("Prompt: \(prompt)")
 
     var done = false
@@ -244,7 +246,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--test-agent"),
                 endpoint: endpoint,
                 model: model,
                 apiKey: "",
-                persona: .assistant,
+                persona: persona,
                 history: [ChatMessage(role: .user, text: prompt, attachmentName: nil, timestamp: Date())],
                 latestAttachment: nil,
                 onToolStatus: { st in

@@ -8,6 +8,7 @@ enum AgentPersona: String, CaseIterable, Identifiable, Codable {
     case concise = "Concise"
 
     var id: String { rawValue }
+    var isCoderFamily: Bool { self == .coder || self == .concise }
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -620,6 +621,29 @@ final class AIChatController {
 
     // MARK: - Multi-Turn Agentic Loop (Tool Calling + Web Search across ALL API Providers)
 
+    nonisolated static func maxOutputTokens(for persona: AgentPersona, tier: ModelSizeTier) -> Int {
+        switch persona {
+        case .coder:
+            switch tier {
+            case .small: return 4096
+            case .medium: return 6144
+            case .large: return 8192
+            }
+        case .concise:
+            switch tier {
+            case .small: return 2048
+            case .medium: return 3072
+            case .large: return 4096
+            }
+        case .assistant:
+            switch tier {
+            case .small: return 1024
+            case .medium: return 1536
+            case .large: return 2048
+            }
+        }
+    }
+
     nonisolated static func runAgentLoop(
         provider: AIProviderKind,
         endpoint: String,
@@ -770,7 +794,7 @@ final class AIChatController {
             }
         }
 
-        let maxRounds = (persona == .coder) ? 12 : 5
+        let maxRounds = persona.isCoderFamily ? 12 : 5
         var useNativeTools = provider != .lapisCrew
         var allowVisionPayloads = true
         var toolsSchema = AgentTools.openAIToolsSchema(for: persona)
@@ -778,12 +802,7 @@ final class AIChatController {
            let parsed = try? JSONSerialization.jsonObject(with: extraOpenAIToolsData) as? [[String: Any]] {
             toolsSchema.append(contentsOf: parsed)
         }
-        let maxTokens: Int = {
-            if persona == .coder {
-                return (tier == .small) ? 2048 : (tier == .medium ? 3072 : 4096)
-            }
-            return (tier == .small) ? 1024 : (tier == .medium ? 1536 : 2048)
-        }()
+        let maxTokens = Self.maxOutputTokens(for: persona, tier: tier)
 
         for round in 0..<maxRounds {
             let result = try await streamOpenAITurn(
@@ -793,7 +812,7 @@ final class AIChatController {
                 messages: apiMessages,
                 includeTools: useNativeTools,
                 toolsSchema: toolsSchema,
-                temperature: persona == .coder ? 0.15 : (tier == .small ? 0.2 : 0.5),
+                temperature: persona.isCoderFamily ? 0.15 : (tier == .small ? 0.2 : 0.5),
                 maxTokens: maxTokens,
                 onThinking: {
                     await onToolStatus("Thinking…")
@@ -850,7 +869,7 @@ final class AIChatController {
 
             // Execute tool calls and feed observations back
             await onResetAnswerText()
-            let maxCallsPerRound = (persona == .coder) ? 4 : 3
+            let maxCallsPerRound = persona.isCoderFamily ? 4 : 3
 
             if usedTextFallback {
                 apiMessages.append(["role": "assistant", "content": result.rawContent])
@@ -1256,7 +1275,8 @@ final class AIChatController {
             return ["role": role, "content": msg.text]
         }
 
-        let maxRounds = (persona == .coder) ? 12 : 5
+        let maxRounds = persona.isCoderFamily ? 12 : 5
+        let maxTokens = Self.maxOutputTokens(for: persona, tier: ModelSizeTier.classify(modelName: model, provider: .anthropic))
         for _ in 0..<maxRounds {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -1282,7 +1302,7 @@ final class AIChatController {
 
             let body: [String: Any] = [
                 "model": model,
-                "max_tokens": persona == .coder ? 4096 : 1536,
+                "max_tokens": maxTokens,
                 "system": systemPrompt,
                 "tools": anthropicTools,
                 "messages": apiMessages
@@ -1326,7 +1346,7 @@ final class AIChatController {
             apiMessages.append(["role": "assistant", "content": blocks])
 
             var toolResults: [[String: Any]] = []
-            for tc in toolCalls.prefix(persona == .coder ? 4 : 3) {
+            for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
                 let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
@@ -1404,7 +1424,7 @@ final class AIChatController {
             return ["role": msg.role == .user ? "user" : "model", "parts": parts]
         }
 
-        let maxRounds = (persona == .coder) ? 12 : 5
+        let maxRounds = persona.isCoderFamily ? 12 : 5
         for _ in 0..<maxRounds {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -1474,7 +1494,7 @@ final class AIChatController {
             contents.append(["role": "model", "parts": parts])
 
             var responseParts: [[String: Any]] = []
-            for tc in toolCalls.prefix(persona == .coder ? 4 : 3) {
+            for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
                 let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }

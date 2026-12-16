@@ -350,13 +350,35 @@ struct HomeTabView: View {
 
             if let session, !session.messages.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         ForEach(session.messages.suffix(4)) { message in
-                            Text(message.text.isEmpty ? "Thinking…" : message.text)
-                                .font(.system(size: compact ? 10.5 : 11))
-                                .foregroundStyle(message.role == .error ? .red : message.role == .user ? accent : .white.opacity(0.9))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+                            if message.role == .assistant && !message.text.isEmpty {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    if !message.toolEvents.isEmpty {
+                                        ChatToolEventsView(events: message.toolEvents, tint: accent, isCompact: true)
+                                    }
+                                    ChatMarkdownView(
+                                        text: message.text,
+                                        isChatStyle: session.persona == .assistant,
+                                        isCompact: true,
+                                        tint: accent
+                                    )
+                                    .padding(session.persona.isCoderFamily ? 6 : 0)
+                                    .background(
+                                        session.persona.isCoderFamily
+                                            ? Color.white.opacity(0.055)
+                                            : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 8)
+                                    )
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                Text(message.text.isEmpty ? "Thinking…" : message.text)
+                                    .font(.system(size: compact ? 10.5 : 11))
+                                    .foregroundStyle(message.role == .error ? .red : message.role == .user ? accent : .white.opacity(0.9))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+                            }
                         }
                     }
                 }
@@ -2042,66 +2064,83 @@ struct BuddyChatTabView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                     } else {
-                        LazyVStack(alignment: .leading, spacing: 6) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
                             ForEach(state.aiChat.messages) { msg in
+                                let persona = state.aiChat.persona
+                                let isChatAssistant = msg.role == .assistant && persona == .assistant
                                 HStack(alignment: .top, spacing: 6) {
                                     if msg.role == .user { Spacer(minLength: 28) }
 
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    VStack(alignment: .leading, spacing: 5) {
                                         if let attName = msg.attachmentName {
                                             Label(attName, systemImage: "paperclip")
                                                 .font(.system(size: 9.5, weight: .medium))
                                                 .foregroundStyle(.white.opacity(0.75))
                                         }
                                         if !msg.toolEvents.isEmpty {
-                                            HStack(spacing: 4) {
-                                                ForEach(msg.toolEvents) { ev in
-                                                    let iconName: String = {
-                                                        switch ev.toolName {
-                                                        case "web_search", "fetch_url": return "globe"
-                                                        case "capture_screen": return "display"
-                                                        case "run_shell": return "terminal.fill"
-                                                        case "edit_file", "write_file": return "pencil"
-                                                        case "read_file", "list_dir", "grep_search": return "doc.text.magnifyingglass"
-                                                        default: return "wrench.and.screwdriver.fill"
-                                                        }
-                                                    }()
-                                                    Label(ev.summary, systemImage: iconName)
-                                                        .font(.system(size: 9, weight: .medium))
-                                                        .padding(.horizontal, 6)
-                                                        .padding(.vertical, 2)
-                                                        .background(Color.white.opacity(0.10), in: Capsule())
-                                                        .foregroundStyle(ev.succeeded ? petColor : .orange)
-                                                        .lineLimit(1)
-                                                }
-                                            }
+                                            ChatToolEventsView(events: msg.toolEvents, tint: petColor)
                                         }
-                                        Text(msg.text.isEmpty ? (state.aiChat.activeToolStatus ?? "…") : msg.text)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(msg.role == .error ? .red : .white.opacity(0.92))
-                                            .textSelection(.enabled)
-
-                                        if msg.role == .assistant && !msg.text.isEmpty {
-                                            Button { state.aiChat.copy(msg) } label: {
-                                                Label("Copy", systemImage: "doc.on.doc")
-                                                    .font(.system(size: 9.5))
-                                                    .foregroundStyle(.white.opacity(0.45))
+                                        if msg.role == .error {
+                                            Text(msg.text)
+                                                .font(.system(size: 11.5))
+                                                .lineSpacing(2)
+                                                .foregroundStyle(.red)
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        } else if msg.role == .assistant {
+                                            if msg.text.isEmpty {
+                                                Text(state.aiChat.activeToolStatus ?? "…")
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(.white.opacity(0.62))
+                                                    .lineLimit(2)
+                                            } else {
+                                                ChatMarkdownView(
+                                                    text: msg.text,
+                                                    isChatStyle: isChatAssistant,
+                                                    tint: petColor
+                                                )
                                             }
-                                            .buttonStyle(.plain)
+                                            if !msg.text.isEmpty {
+                                                Button { state.aiChat.copy(msg) } label: {
+                                                    Label("Copy", systemImage: "doc.on.doc")
+                                                        .font(.system(size: 9.5))
+                                                        .foregroundStyle(.white.opacity(0.42))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .padding(.leading, isChatAssistant ? 6 : 0)
+                                            }
+                                        } else {
+                                            Text(msg.text)
+                                                .font(.system(size: 11.5))
+                                                .lineSpacing(2)
+                                                .foregroundStyle(.white.opacity(0.94))
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, isChatAssistant ? 0 : 10)
+                                    .padding(.vertical, isChatAssistant ? 0 : 7)
                                     .background(
                                         RoundedRectangle(cornerRadius: 10)
                                             .fill(
                                                 msg.role == .user
                                                     ? petColor.opacity(0.28)
-                                                    : (msg.role == .error ? Color.red.opacity(0.14) : Color.white.opacity(0.08))
+                                                    : (msg.role == .error
+                                                        ? Color.red.opacity(0.14)
+                                                        : (isChatAssistant ? Color.clear : Color.white.opacity(0.075)))
                                             )
                                     )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(
+                                                msg.role == .assistant && !isChatAssistant ? Color.white.opacity(0.07) : Color.clear,
+                                                lineWidth: 0.7
+                                            )
+                                    )
+                                    .padding(.leading, isChatAssistant ? 4 : 0)
+                                    .frame(maxWidth: isChatAssistant ? 500 : nil, alignment: .leading)
 
-                                    if msg.role != .user { Spacer(minLength: 20) }
+                                    if msg.role != .user { Spacer(minLength: persona.isCoderFamily ? 8 : 20) }
                                 }
                                 .id(msg.id)
                             }

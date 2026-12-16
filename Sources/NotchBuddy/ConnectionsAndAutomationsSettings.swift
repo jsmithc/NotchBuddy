@@ -214,9 +214,10 @@ struct ConnectionsSettingsView: View {
     // MARK: - Coding Agent Monitor (Antigravity, Codex, Freebuff, Claude Code, OpenCode)
 
     private var codingAgentsCard: some View {
-        let activeCount = state.agentMonitor.statuses.filter(\.isAppRunning).count
-        return sectionCard(title: "Coding Agent Monitor", icon: "terminal.fill", tint: .cyan, badge: state.agentMonitor.enabled ? "\(activeCount) running" : "Off") {
-            Toggle("Monitor Freebuff, Codex, Antigravity & CLI agents", isOn: Binding(
+        let workingCount = state.agentMonitor.statuses.filter(\.isWorking).count
+        let badge = !state.agentMonitor.enabled ? "Off" : (workingCount > 0 ? "\(workingCount) working" : "Idle")
+        return sectionCard(title: "Coding Agent Monitor", icon: "terminal.fill", tint: .cyan, badge: badge) {
+            Toggle("Monitor Codex, Claude Code, Antigravity, Freebuff & OpenCode", isOn: Binding(
                 get: { state.agentMonitor.enabled },
                 set: { state.agentMonitor.enabled = $0 }
             ))
@@ -224,7 +225,28 @@ struct ConnectionsSettingsView: View {
             .controlSize(.mini)
             .font(.system(size: 11))
 
-            note("Shows a Notch Pill when a coding agent finishes a long run or sends a `notchbuddy://agent` hook event.")
+            Toggle("Notch pill when an agent finishes", isOn: Binding(
+                get: { state.agentMonitor.notifyOnFinish },
+                set: { state.agentMonitor.notifyOnFinish = $0 }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.system(size: 11))
+            .disabled(!state.agentMonitor.enabled)
+
+            Picker("Only if the run took longer than", selection: Binding(
+                get: { state.agentMonitor.notifyMinSeconds },
+                set: { state.agentMonitor.notifyMinSeconds = $0 }
+            )) {
+                Text("15 seconds").tag(15)
+                Text("30 seconds").tag(30)
+                Text("1 minute").tag(60)
+                Text("3 minutes").tag(180)
+            }
+            .font(.system(size: 11))
+            .disabled(!state.agentMonitor.enabled || !state.agentMonitor.notifyOnFinish)
+
+            note("Codex and Claude Code report exact start and finish events, so their alerts are exact. A Codex turn that ends while a goal is still active counts as working, not finished. Antigravity, Freebuff and OpenCode give no finish signal, so alerts there are estimates (“went quiet after 2 min”) and are off by default. Use the bell to choose which agents can alert.")
 
             VStack(spacing: 4) {
                 ForEach(state.agentMonitor.statuses) { item in
@@ -236,12 +258,39 @@ struct ConnectionsSettingsView: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.white.opacity(0.8))
                             .frame(width: 14)
-                        Text(item.agent.rawValue)
-                            .font(.system(size: 11, weight: .medium))
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 4) {
+                                Text(item.agent.rawValue)
+                                    .font(.system(size: 11, weight: .medium))
+                                if !item.agent.hasReliableFinishSignal {
+                                    Text("estimated")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(Color.white.opacity(0.1), in: Capsule())
+                                        .foregroundStyle(.white.opacity(0.6))
+                                }
+                            }
+                            if let detail = item.detail, item.isWorking {
+                                Text(detail)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.white.opacity(0.45))
+                                    .lineLimit(1)
+                            }
+                        }
                         Spacer(minLength: 0)
                         Text(item.statusText)
                             .font(.system(size: 9.5))
                             .foregroundStyle(item.isWorking ? .green : .white.opacity(0.5))
+                        Button {
+                            state.agentMonitor.setNotifying(item.agent, !state.agentMonitor.isNotifying(item.agent))
+                        } label: {
+                            Image(systemName: state.agentMonitor.isNotifying(item.agent) ? "bell.fill" : "bell.slash")
+                                .font(.system(size: 10))
+                                .foregroundStyle(state.agentMonitor.isNotifying(item.agent) ? Color.cyan : Color.white.opacity(0.4))
+                        }
+                        .buttonStyle(.plain)
+                        .help(state.agentMonitor.isNotifying(item.agent) ? "Alerts on for \(item.agent.rawValue)" : "Alerts off for \(item.agent.rawValue)")
                         if item.isAppRunning {
                             Button("Focus") { state.agentMonitor.focusApp(for: item.agent) }
                         }
@@ -255,7 +304,7 @@ struct ConnectionsSettingsView: View {
             HStack(spacing: 6) {
                 Button("Test Agent Pill") {
                     state.isExpanded = false
-                    state.agentMonitor.handleHookEvent(toolRaw: "codex", stateRaw: "done", title: "Codex Finished", repo: "NotchBuddy · all tests passed")
+                    state.agentMonitor.showTestPill()
                 }
                 Button("Copy Agent Hook") {
                     let cmd = #"open "notchbuddy://agent?tool=codex&state=done&title=Task+Finished&repo=NotchBuddy""#
