@@ -112,7 +112,8 @@ final class AccountController {
             do {
                 let account = try await Self.json("https://lapis.im/v1/account", key: key)
                 lapisName = account["display_name"] as? String ?? lapisName
-                lapisPlan = account["plan_id"] as? String ?? "Owner / Account access"
+                let planRaw = (account["plan_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                lapisPlan = planRaw.isEmpty ? "Free" : planRaw
                 lapisStatus = "Connected · \(lapisName) · \(lapisPlan)"
                 accountVerified = true
             } catch {
@@ -134,6 +135,9 @@ final class AccountController {
             if !accountVerified && isCustomLapisGateway {
                 lapisStatus = "Direct Lapis Desktop · \(desktopModels.count) models"
             }
+            if desktopModels.isEmpty && accountVerified {
+                catalogErrors.append("Lapis API desktop models need Lapis Ultra. Crew API has hosted models on Plus, Pro, and Ultra.")
+            }
             if prefs.aiProvider == .lapis,
                !desktopModels.contains(where: { $0.name == prefs.aiModel }),
                let preferred = desktopModels.first(where: { $0.name.lowercased().contains("ornith-1.5-9b") })
@@ -142,7 +146,12 @@ final class AccountController {
                 prefs.selectDiscoveredModel(preferred)
             }
         } catch {
-            catalogErrors.append("Lapis API: \(error.localizedDescription)")
+            let status = (error as NSError).code
+            if status == 401 || status == 403 {
+                catalogErrors.append("Lapis API desktop models need Lapis Ultra on this account.")
+            } else {
+                catalogErrors.append("Lapis API: \(error.localizedDescription)")
+            }
         }
 
         // 2. Crew API: multi-API routed strong frontier models (requires authenticated lapis.im account)
@@ -159,7 +168,14 @@ final class AccountController {
                     }
                 }
             } catch {
-                catalogErrors.append("Crew API: \(error.localizedDescription)")
+                let status = (error as NSError).code
+                if status == 401 {
+                    catalogErrors.append("Crew API key was rejected. Reconnect your Lapis account.")
+                } else if status == 403 {
+                    catalogErrors.append("Crew API needs a paid Lapis plan (Plus, Pro, or Ultra).")
+                } else {
+                    catalogErrors.append("Crew API: \(error.localizedDescription)")
+                }
             }
         }
     }

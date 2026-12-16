@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", home = "Home", wings = "Wings", other = "Other"
+    case accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", home = "Home", audio = "Audio", tabs = "Tabs", wings = "Wings", other = "Other"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -12,6 +12,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance: return "paintbrush"
         case .buddy: return "bubble.left"
         case .home: return "house"
+        case .audio: return "waveform"
+        case .tabs: return "square.grid.2x2"
         case .wings: return "rectangle.expand.vertical"
         case .other: return "switch.2"
         }
@@ -202,6 +204,8 @@ struct CustomizeTabView: View {
         case .appearance: appearance
         case .buddy: buddy
         case .home: home
+        case .audio: audio
+        case .tabs: tabs
         case .wings: wings
         case .other: other
         }
@@ -241,6 +245,7 @@ struct CustomizeTabView: View {
             if let url = state.accounts.verificationURL { Link("Open approval page · \(state.accounts.userCode)", destination: url).font(.system(size: 11)) }
             ForEach(state.accounts.catalogErrors, id: \.self) { note($0) }
             note("Routes: Local runs models on this Mac; Lapis API serves Lapis Desktop models (Ornith 1.5 9B, GPT-OSS 20B); Crew API uses multi-API routing across strong frontier models.")
+            note("NotchBuddy signs in with the one active key on your Lapis account. Lapis API desktop models need Lapis Ultra. Crew API hosted models need Plus, Pro, or Ultra (see lapis.im/subscriptions).")
             Divider().overlay(.white.opacity(0.1))
             ProviderModelSwitchers(state: state)
             if state.prefs.aiProvider == .openAICompatible {
@@ -405,6 +410,60 @@ struct CustomizeTabView: View {
             }
         }
     }
+    private var audio: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Media player").font(.system(size: 12, weight: .medium))
+            Button("Enable player access") { state.audio.requestMediaAccess() }.controlSize(.small)
+            note(state.audio.detectionNote)
+            Divider().overlay(.white.opacity(0.1))
+            toggle("Detect sound from other apps", Binding(get: { state.audio.detectAllAppSound }, set: { state.audio.setAllAppSoundDetection($0) }))
+            note(state.audio.soundDetectionStatus)
+            if state.audio.detectAllAppSound {
+                HStack {
+                    Button("Retry sound detection") { state.audio.setAllAppSoundDetection(false); state.audio.setAllAppSoundDetection(true) }
+                    Link("Audio permissions", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
+                }.font(.system(size: 11)).controlSize(.small)
+            }
+        }
+        .buttonStyle(.bordered)
+    }
+    private var tabs: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            note("Choose which buttons appear at the top of the notch. Home and Calendar are always shown.")
+            ForEach(BuddyTab.mainTabs) { tab in
+                HStack(spacing: 8) {
+                    Image(systemName: tab.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 16)
+                    Text(tab.rawValue)
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer(minLength: 0)
+                    if BuddyTab.permanentTabs.contains(tab) {
+                        Text("Always on")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.45))
+                    } else {
+                        Toggle("", isOn: Binding(
+                            get: { state.prefs.visibleMainTabs.contains(tab) },
+                            set: { isOn in
+                                if isOn != state.prefs.visibleMainTabs.contains(tab) {
+                                    state.prefs.toggleTab(tab)
+                                }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            }
+            note("Shortcuts: ⌥Space toggle · ⌥⇧V clipboard · ⌥⇧B selection actions · Hold F5 mic key for voice.")
+        }
+    }
     private var wings: some View {
         VStack(alignment: .leading, spacing: 12) {
             toggle("Show activity wings", Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
@@ -451,25 +510,6 @@ struct CustomizeTabView: View {
             toggle("Follow active screen", Binding(get: { state.prefs.followActiveScreen }, set: { state.prefs.followActiveScreen = $0 }))
             toggle("Hide in fullscreen", Binding(get: { state.prefs.hideInFullscreen }, set: { state.prefs.hideInFullscreen = $0 }))
             toggle("Launch at login", Binding(get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
-            Button("Enable player access") { state.audio.requestMediaAccess() }.controlSize(.small)
-            note(state.audio.detectionNote)
-            toggle("Detect sound from other apps", Binding(get: { state.audio.detectAllAppSound }, set: { state.audio.setAllAppSoundDetection($0) }))
-            note(state.audio.soundDetectionStatus)
-            if state.audio.detectAllAppSound {
-                HStack {
-                    Button("Retry sound detection") { state.audio.setAllAppSoundDetection(false); state.audio.setAllAppSoundDetection(true) }
-                    Link("Audio permissions", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
-                }.font(.system(size: 11)).controlSize(.small)
-            }
-            Text("Workspace tabs").font(.system(size: 12, weight: .medium))
-            HStack {
-                ForEach(BuddyTab.mainTabs) { tab in
-                    Button { state.prefs.toggleTab(tab) } label: {
-                        Image(systemName: tab.icon).foregroundStyle(state.prefs.enabledTabs.contains(tab) ? accent : .gray)
-                    }.buttonStyle(.plain).help(tab.rawValue)
-                }
-            }
-            note("Shortcuts: ⌥Space toggle · ⌥⇧V clipboard · ⌥⇧B selection actions · Hold F5 mic key for voice.")
             HStack(spacing: 6) {
                 Button("Test Notch Pill") {
                     state.isExpanded = false

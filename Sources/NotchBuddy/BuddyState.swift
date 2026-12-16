@@ -364,10 +364,10 @@ final class BuddyState {
             return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked Calendar", succeeded: calendar.isAuthorized))
 
         case "list_reminders":
-            reminders.refresh()
+            _ = await reminders.fetchOpenReminders()
             let text = reminders.summaryForBrief()
             let out = text.isEmpty ? "Apple Reminders is not connected yet. Connect it in Customize → Connections." : text
-            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Listed Reminders", succeeded: reminders.isAuthorized))
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Listed Reminders (\(reminders.incompleteCount))", succeeded: reminders.isAuthorized))
 
         case "add_reminder":
             let title = arguments["title"] ?? ""
@@ -379,7 +379,8 @@ final class BuddyState {
             await connections.refreshAllGmail()
             let text = connections.gmailSummaryForBrief()
             let out = text.isEmpty ? "No Gmail accounts connected yet. Add one in Customize → Connections." : text
-            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked Gmail (\(connections.gmailUnreadCount) unread)", succeeded: !text.isEmpty))
+            let ok = connections.gmailAccounts.contains(where: \.enabled) && connections.gmailLastError == nil
+            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: ok ? "Checked Gmail (\(connections.gmailUnreadCount) unread)" : "Gmail check failed", succeeded: ok))
 
         case "check_github":
             await connections.refreshGitHub()
@@ -425,8 +426,7 @@ final class BuddyState {
 
     func toggleDarkMode() {
         DispatchQueue.global(qos: .userInitiated).async {
-            var err: NSDictionary?
-            NSAppleScript(source: "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")?.executeAndReturnError(&err)
+            _ = AppleScriptRunner.execute("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode")
         }
     }
 

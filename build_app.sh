@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-2.2.1}"
+APP_VERSION="${VERSION:-2.2.2}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
@@ -138,6 +138,19 @@ if [[ "${BUILD_DMG:-0}" == "1" ]]; then
   trap 'rm -rf "${DMG_STAGE}"' EXIT
   cp -R "${APP_BUNDLE}" "${DMG_STAGE}/"
   ln -s /Applications "${DMG_STAGE}/Applications"
+  cat > "${DMG_STAGE}/Start Here.txt" <<TXT
+NotchBuddy ${APP_VERSION} for Apple Silicon Macs (macOS 14 Sonoma or later)
+
+1. Drag NotchBuddy.app into your Applications folder.
+2. Open NotchBuddy from Applications.
+3. If macOS says the developer cannot be verified, open Terminal and run:
+   xattr -dr com.apple.quarantine /Applications/NotchBuddy.app
+   Then open NotchBuddy again.
+4. Connect your Lapis account: open Customize (slider icon) > Accounts > Connect account,
+   then approve in your browser. Lapis API desktop models need Lapis Ultra.
+   Crew API hosted models need Lapis Plus, Pro, or Ultra.
+5. Slide your cursor behind the notch, or press Option+Space, to open NotchBuddy.
+TXT
   rm -f "${DMG_PATH}"
   hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_PATH}" >/dev/null
   echo "Built ${DMG_PATH}"

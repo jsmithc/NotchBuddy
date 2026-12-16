@@ -673,7 +673,7 @@ final class AIChatController {
             isLocalOrCluster: (provider == .local || provider == .lapis),
             currentDateString: df.string(from: Date()),
             useXMLToolFallback: provider == .lapisCrew
-        )
+        ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData)
 
         switch provider {
         case .local, .lapis, .lapisCrew, .openAICompatible:
@@ -841,7 +841,7 @@ final class AIChatController {
                         isLocalOrCluster: (provider == .local || provider == .lapis),
                         currentDateString: currentDateString,
                         useXMLToolFallback: true
-                    )
+                    ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData)
                 ]
                 continue
             }
@@ -1069,7 +1069,8 @@ final class AIChatController {
                 throw error
             }
             let json = errorBody.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let detail = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["detail"] as? String ?? "Request failed"
+            let rawDetail = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["detail"] as? String ?? "Request failed"
+            let detail = Self.friendlyCrewError(rawDetail, status: http.statusCode)
             if let crewKey { await journal.mark(key: crewKey, state: "receipt_required") }
             let reference = crewKey.map { " · Saved request " + (crewRequestID.isEmpty ? $0 : crewRequestID) } ?? ""
             throw NSError(domain: "NotchBuddyAI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "\(detail) (HTTP \(http.statusCode))\(reference)"])
@@ -1102,7 +1103,8 @@ final class AIChatController {
                       json["error"] == nil else {
                     if let data = payload.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let err = json["error"] as? [String: Any] {
                         if let crewKey { await journal.mark(key: crewKey, state: "receipt_required") }
-                        let detail = err["message"] as? String ?? err["code"] as? String ?? "The model stream was interrupted."
+                        let rawDetail = err["message"] as? String ?? err["code"] as? String ?? "The model stream was interrupted."
+                        let detail = Self.friendlyCrewError(rawDetail)
                         let reference = crewRequestID.isEmpty ? "" : " · Request \(crewRequestID)"
                         throw NSError(domain: "NotchBuddyAI", code: 1, userInfo: [NSLocalizedDescriptionKey: detail + reference])
                     }
@@ -1222,6 +1224,23 @@ final class AIChatController {
         }
 
         return OpenAITurnResult(rawContent: rawContent, nativeToolCalls: nativeCalls, rejectedToolsSchema: false)
+    }
+
+    nonisolated private static func friendlyCrewError(_ raw: String, status: Int = 0) -> String {
+        let lower = raw.lowercased()
+        if lower.contains("subscription_required") || lower.contains("subscription required") || (status == 403 && lower.contains("crew")) {
+            return "Crew API needs a paid Lapis plan (Plus, Pro, or Ultra). Subscribe at lapis.im/subscriptions, then reconnect in Customize → Accounts."
+        }
+        if status == 401 || lower.contains("account key is invalid") {
+            return "Lapis account key was rejected. Reconnect your Lapis account in Customize → Accounts."
+        }
+        if lower.contains("upstream_http_429") || lower.contains("rate limit") || lower.contains("too many requests") {
+            return "This Crew model is rate-limited by its upstream provider right now (429). Pick another Crew model or use Auto."
+        }
+        if lower.contains("upstream_http_5") || lower.contains("upstream_unavailable") {
+            return "This Crew model's upstream provider is temporarily unavailable. Pick another Crew model or use Auto."
+        }
+        return raw
     }
 
     // MARK: - Anthropic Claude Agent Loop (Native tool_use / tool_result)

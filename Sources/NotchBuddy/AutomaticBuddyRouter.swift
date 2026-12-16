@@ -2,18 +2,68 @@ import Foundation
 import Network
 import Observation
 
+/// Measured time-to-first-token per model (exponential moving average), persisted so the
+/// automatic router keeps choosing the fastest model that has actually been fast for this user.
+enum ModelLatencyStore {
+    private static let key = "nb.ttftEMA"
+    static func id(source: String, model: String) -> String { "\(source)|\(model)" }
+    static var all: [String: Double] {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: Double]) ?? [:]
+    }
+    static func record(source: String, model: String, seconds: Double) {
+        guard seconds > 0, !model.isEmpty, model != "auto" else { return }
+        var map = all
+        let k = id(source: source, model: model)
+        let clamped = min(seconds, 30)
+        map[k] = map[k].map { $0 * 0.6 + clamped * 0.4 } ?? clamped
+        UserDefaults.standard.set(map, forKey: key)
+    }
+}
+
 /// Selects a destination before submission. A submitted request is never replayed on another provider.
+/// Order: Crew API → Lapis API (Lapis Desktop models) → Local.
 @MainActor @Observable
 final class AutomaticBuddyRouter {
-    enum Destination: Equatable { case crew, localOffline, localNoAccount, localUnavailable }
+    enum Destination: Equatable { case crew, lapis, localOffline, localNoAccount, localUnavailable }
     static func destination(online: Bool, hasKey: Bool, reachable: Bool) -> Destination {
         if !online { return .localOffline }
         if !hasKey { return .localNoAccount }
         return reachable ? .crew : .localUnavailable
     }
 
+    /// Full three-tier decision. `lapisModels` are the Lapis Desktop models currently listed in the catalog.
+    static func route(online: Bool, hasKey: Bool, crewReachable: Bool, lapisModels: [DiscoveredModel], lapisBlocked: Bool) -> Destination {
+        if !online { return .localOffline }
+        if !hasKey { return .localNoAccount }
+        if crewReachable { return .crew }
+        if !lapisBlocked, !usableLapisModels(lapisModels).isEmpty { return .lapis }
+        return .localUnavailable
+    }
+
+    static func usableLapisModels(_ models: [DiscoveredModel]) -> [DiscoveredModel] {
+        models.filter { m in
+            guard m.source == AIProviderKind.lapis.rawValue else { return false }
+            let r = (m.readiness ?? "").lowercased()
+            return !["offline", "unavailable", "down", "error"].contains(r)
+        }
+    }
+
+    /// Fastest-first Lapis Desktop model: measured TTFT wins; otherwise Ornith 1.5 9B, then GPT-OSS 20B.
+    static func selectLapisModel(from models: [DiscoveredModel], latency: [String: Double] = ModelLatencyStore.all) -> String? {
+        let usable = usableLapisModels(models)
+        guard !usable.isEmpty else { return nil }
+        let measured = usable.compactMap { m -> (String, Double)? in
+            latency[ModelLatencyStore.id(source: m.source, model: m.name)].map { (m.name, $0) }
+        }
+        if let fastest = measured.min(by: { $0.1 < $1.1 }) { return fastest.0 }
+        return (usable.first { $0.name.lowercased().contains("ornith-1.5-9b") }
+            ?? usable.first { $0.name.lowercased().contains("gpt-oss-20b") }
+            ?? usable.first)?.name
+    }
+
     /// Picks a fast, reliable non-senior Crew model (junior preferred, then good apprentice; never senior in Auto).
-    static func selectAutoCrewModel(from models: [DiscoveredModel]) -> String {
+    /// Models with a measured time-to-first-token are ranked by it.
+    static func selectAutoCrewModel(from models: [DiscoveredModel], latency: [String: Double] = ModelLatencyStore.all) -> String {
         let crewModels = models.filter { $0.source == AIProviderKind.lapisCrew.rawValue }
         let eligible = crewModels.filter { model in
             let s = (model.seniority ?? "").lowercased()
@@ -22,13 +72,19 @@ final class AutomaticBuddyRouter {
         guard !eligible.isEmpty else { return "auto" }
 
         let ranked = eligible.sorted { a, b in
-            scoreAutoModel(a) > scoreAutoModel(b)
+            scoreAutoModel(a, latency: latency) > scoreAutoModel(b, latency: latency)
         }
         return ranked.first?.name ?? "auto"
     }
 
-    private static func scoreAutoModel(_ model: DiscoveredModel) -> Int {
+    private static func scoreAutoModel(_ model: DiscoveredModel, latency: [String: Double] = [:]) -> Int {
         var score = 0
+        // Measured speed dominates: 0s → +120, 4s → 0. Unmeasured models get a neutral +45 so they still get tried.
+        if let t = latency[ModelLatencyStore.id(source: model.source, model: model.name)] {
+            score += Int(max(0, 4 - t) * 30)
+        } else {
+            score += 45
+        }
         let seniority = (model.seniority ?? "").lowercased()
         if seniority == "junior" { score += 50 }
         else if seniority == "apprentice" { score += 30 }
@@ -62,6 +118,7 @@ final class AutomaticBuddyRouter {
     private var lastCheck: Date = .distantPast
     private var lastKey = ""
     private var reachable = false
+    private var lapisBlockedUntil: Date = .distantPast
     private var pathGeneration = 0
     private var probeTask: Task<Bool, Never>?
     private var probeKey = ""
@@ -126,7 +183,7 @@ final class AutomaticBuddyRouter {
 
     nonisolated static func checkAvailability(key: String) async -> Bool {
         var request = URLRequest(url: URL(string: "https://lapis.im/api/crew/v1/models")!)
-        request.timeoutInterval = 10
+        request.timeoutInterval = 4
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("NotchBuddy/1.8", forHTTPHeaderField: "User-Agent")
@@ -170,16 +227,78 @@ final class AutomaticBuddyRouter {
             lastCheck = Date(); lastKey = key
         }
         guard !Task.isCancelled, prefs.automaticBuddyRouting else { return }
-        switch Self.destination(online: effectiveOnline, hasKey: !key.isEmpty, reachable: reachable) {
+        applyDecision(prefs: prefs, catalog: crewCatalog, key: key, online: effectiveOnline, configureLocal: configureLocal)
+    }
+
+    /// Applies the Crew → Lapis API → Local decision from the router's current knowledge. No network.
+    private func applyDecision(prefs: BuddyPreferences, catalog: [DiscoveredModel], key: String, online effectiveOnline: Bool, configureLocal: () -> Void) {
+        let lapisModels = catalog.filter { $0.source == AIProviderKind.lapis.rawValue }
+        switch Self.route(online: effectiveOnline, hasKey: !key.isEmpty, crewReachable: reachable,
+                          lapisModels: lapisModels, lapisBlocked: Date() < lapisBlockedUntil) {
         case .crew:
-            applyCrewSelection(prefs: prefs, catalog: crewCatalog)
+            applyCrewSelection(prefs: prefs, catalog: catalog)
+        case .lapis:
+            applyLapisSelection(prefs: prefs, catalog: catalog)
         case .localOffline:
             selectLocal(prefs, configureLocal: configureLocal, status: "Offline · Local Buddy")
         case .localNoAccount:
             selectLocal(prefs, configureLocal: configureLocal, status: "Local · Connect Lapis to use Crew online")
         case .localUnavailable:
-            selectLocal(prefs, configureLocal: configureLocal, status: "Crew unavailable · Using Local")
+            selectLocal(prefs, configureLocal: configureLocal, status: "Crew & Lapis API unavailable · Using Local")
         }
+    }
+
+    /// Send-path entry point: never waits on the network when the router already knows where to go.
+    /// Cached state is applied instantly and revalidated in the background; only a cold start waits,
+    /// and then for at most 1.5 s.
+    func prepareForSend(state: BuddyState) async {
+        let prefs = state.prefs
+        guard prefs.automaticBuddyRouting else { return }
+        let key = keyReader()
+        let age = Date().timeIntervalSince(lastCheck)
+        let known = key == lastKey && lastCheck != .distantPast
+        if !online || key.isEmpty || known {
+            applyDecision(prefs: prefs, catalog: state.modelScanner.discoveredModels, key: key,
+                          online: hasExplicitPathState ? online : true, configureLocal: { state.configureLocalDefaults() })
+            if online, !key.isEmpty, age > 20 {
+                refreshTask?.cancel()
+                refreshTask = Task { await self.prepare(state: state) }
+            }
+            return
+        }
+        // Cold start: the launch catalog fetch usually already answered; otherwise give the probe 1.5 s.
+        let probe = Task { await self.prepare(state: state) }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await probe.value }
+            group.addTask { try? await Task.sleep(for: .milliseconds(1500)) }
+            await group.next()
+            group.cancelAll()
+        }
+        if !reachable, state.modelScanner.discoveredModels.contains(where: { $0.source == AIProviderKind.lapisCrew.rawValue }) {
+            reachable = true // a Crew catalog is already loaded; take the fast path rather than guess offline
+        }
+        applyDecision(prefs: prefs, catalog: state.modelScanner.discoveredModels, key: key,
+                      online: hasExplicitPathState ? online : true, configureLocal: { state.configureLocalDefaults() })
+    }
+
+    /// Warms DNS/TLS to lapis.im and refreshes reachability so the next send starts streaming immediately.
+    func warmUp(state: BuddyState) {
+        guard state.prefs.automaticBuddyRouting, online, !keyReader().isEmpty else { return }
+        guard Date().timeIntervalSince(lastCheck) > 20 else { return }
+        refreshTask?.cancel()
+        refreshTask = Task { await self.prepare(state: state) }
+    }
+
+    func noteFirstToken(provider: AIProviderKind, model: String, seconds: Double) {
+        guard provider == .lapisCrew || provider == .lapis else { return }
+        ModelLatencyStore.record(source: provider.rawValue, model: model, seconds: seconds)
+    }
+
+    private func applyLapisSelection(prefs: BuddyPreferences, catalog: [DiscoveredModel]) {
+        if prefs.aiProvider != .lapis { prefs.switchProvider(.lapis) }
+        guard let chosen = Self.selectLapisModel(from: catalog.filter { $0.source == AIProviderKind.lapis.rawValue }) else { return }
+        prefs.aiModel = chosen
+        status = "Crew unavailable · Lapis API → \(chosen)"
     }
 
     private func applyCrewSelection(prefs: BuddyPreferences, catalog: [DiscoveredModel]) {
@@ -200,7 +319,13 @@ final class AutomaticBuddyRouter {
         probeTask?.cancel(); probeTask = nil
         reachable = false
         lastCheck = Date()
-        status = "Crew interrupted · Local on the next message"
+        status = "Crew interrupted · Lapis API or Local on the next message"
+    }
+
+    /// Lapis Desktop is a single machine; if a request to it fails, skip it for 90 s and fall to Local.
+    func noteLapisFailure() {
+        lapisBlockedUntil = Date().addingTimeInterval(90)
+        status = "Lapis API interrupted · Local on the next message"
     }
 
     private func selectLocal(_ prefs: BuddyPreferences, configureLocal: () -> Void, status: String) {

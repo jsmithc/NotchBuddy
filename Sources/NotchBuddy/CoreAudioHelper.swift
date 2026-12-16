@@ -153,8 +153,7 @@ enum CoreAudioHelper {
         if !setAny {
             let clamped = Int(min(max(percent.rounded(), 0), 100))
             DispatchQueue.global(qos: .userInitiated).async {
-                var err: NSDictionary?
-                NSAppleScript(source: "set volume output volume \(clamped)")?.executeAndReturnError(&err)
+                _ = AppleScriptRunner.execute("set volume output volume \(clamped)")
             }
         }
     }
@@ -201,8 +200,7 @@ enum CoreAudioHelper {
         if !setAny {
             let flag = muted ? "true" : "false"
             DispatchQueue.global(qos: .userInitiated).async {
-                var err: NSDictionary?
-                NSAppleScript(source: "set volume output muted \(flag)")?.executeAndReturnError(&err)
+                _ = AppleScriptRunner.execute("set volume output muted \(flag)")
             }
         }
     }
@@ -263,8 +261,7 @@ enum CoreAudioHelper {
         if !didSet {
             let level = muted ? 0 : 75
             DispatchQueue.global(qos: .userInitiated).async {
-                var err: NSDictionary?
-                NSAppleScript(source: "set volume input volume \(level)")?.executeAndReturnError(&err)
+                _ = AppleScriptRunner.execute("set volume input volume \(level)")
             }
         }
     }

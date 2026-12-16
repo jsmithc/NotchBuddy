@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        setupEditMenu()
 
         state.onOpenBuddyWindow = { [weak self] in self?.showBuddyWindow() }
         setupPanel()
@@ -216,6 +217,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             buddyWindow = nil
             state.isTypingFieldActive = false
         }
+    }
+
+    /// Accessory apps have no visible menu bar, but macOS needs Edit menu items to route
+    /// Cmd+C, Cmd+V, Cmd+X, Cmd+A and undo/redo to the focused text field.
+    private func setupEditMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit NotchBuddy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupHotkeys() {
@@ -446,7 +473,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if state.isExpanded {
             if expandedRect.contains(point) {
                 state.cancelCollapse()
+                if isClick {
+                    NSApp.activate(ignoringOtherApps: true)
+                    panel.makeKeyAndOrderFront(nil)
+                }
             } else {
+                // The mouse left the notch: drop text-field focus so the panel can collapse.
+                if state.isTypingFieldActive {
+                    state.isTypingFieldActive = false
+                    panel.makeFirstResponder(nil)
+                }
                 state.scheduleCollapse(delay: 0.14)
             }
         } else {

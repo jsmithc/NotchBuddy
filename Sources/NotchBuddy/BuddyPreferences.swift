@@ -3,6 +3,7 @@ import Observation
 
 enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     case home = "Home"
+    case calendar = "Calendar"
     case audio = "Audio"
     case clipboard = "Clipboard"
     case files = "Files"
@@ -15,6 +16,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     var icon: String {
         switch self {
         case .home: return "house.fill"
+        case .calendar: return "calendar"
         case .audio: return "waveform"
         case .clipboard: return "doc.on.clipboard"
         case .files: return "folder.fill"
@@ -27,6 +29,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     var shortTitle: String {
         switch self {
         case .home: return "Home"
+        case .calendar: return "Cal"
         case .audio: return "Audio"
         case .clipboard: return "Clip"
         case .files: return "Files"
@@ -37,8 +40,11 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     }
 
     static var mainTabs: [BuddyTab] {
-        [.home, .audio, .clipboard, .files, .buddy, .tools]
+        [.home, .calendar, .audio, .clipboard, .files, .buddy, .tools]
     }
+
+    /// Tabs that are always shown and cannot be hidden.
+    static let permanentTabs: [BuddyTab] = [.home, .calendar]
 }
 
 enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
@@ -433,6 +439,10 @@ final class BuddyPreferences {
                 d.set(true, forKey: "nb.migratedBuddyTab")
                 d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
             }
+            if !parsed.contains(.calendar) {
+                parsed.insert(.calendar)
+                d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
+            }
             self.enabledTabs = parsed.isEmpty ? Set(BuddyTab.mainTabs) : parsed
         } else {
             d.set(true, forKey: "nb.migratedHomeTabV2")
@@ -489,7 +499,7 @@ final class BuddyPreferences {
     }
 
     var visibleMainTabs: [BuddyTab] {
-        let list = BuddyTab.mainTabs.filter { enabledTabs.contains($0) }
+        let list = BuddyTab.mainTabs.filter { enabledTabs.contains($0) || BuddyTab.permanentTabs.contains($0) }
         return list.isEmpty ? [.home] : list
     }
 
@@ -502,6 +512,7 @@ final class BuddyPreferences {
     }
 
     func toggleTab(_ tab: BuddyTab) {
+        guard !BuddyTab.permanentTabs.contains(tab) else { return }
         if enabledTabs.contains(tab) {
             if enabledTabs.count > 1 {
                 enabledTabs.remove(tab)

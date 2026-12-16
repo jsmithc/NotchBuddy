@@ -308,11 +308,7 @@ final class BuddyVoiceController {
         case .authorized:
             micOK = true
         case .notDetermined:
-            micOK = await withCheckedContinuation { cont in
-                AVCaptureDevice.requestAccess(for: .audio) { granted in
-                    cont.resume(returning: granted)
-                }
-            }
+            micOK = await Self.requestMicrophoneAccess()
         default:
             micOK = false
         }
@@ -321,14 +317,27 @@ final class BuddyVoiceController {
         let speechStatus = SFSpeechRecognizer.authorizationStatus()
         if speechStatus == .authorized { return true }
         if speechStatus == .notDetermined {
-            let result = await withCheckedContinuation { (cont: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
-                SFSpeechRecognizer.requestAuthorization { status in
-                    cont.resume(returning: status)
-                }
-            }
-            return result == .authorized
+            return await Self.requestSpeechAuthorization() == .authorized
         }
         return false
+    }
+
+    /// System permission callbacks arrive on a background queue. Keep them outside this
+    /// main-actor class so the closure is not isolated to the main thread.
+    nonisolated private static func requestMicrophoneAccess() async -> Bool {
+        await withCheckedContinuation { cont in
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                cont.resume(returning: granted)
+            }
+        }
+    }
+
+    nonisolated private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { cont in
+            SFSpeechRecognizer.requestAuthorization { status in
+                cont.resume(returning: status)
+            }
+        }
     }
 
     private func beginRecognitionSession() {
@@ -364,11 +373,9 @@ final class BuddyVoiceController {
         self.phase = .listening
         self.onVoiceHUDShown?()
 
-        // Install real-time tap without capturing @MainActor state directly
-        let reqBox = request
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            reqBox.append(buffer)
-            let level = Self.computeNormalizedLevel(buffer: buffer)
+        // Install the real-time tap from a nonisolated helper: the audio callback runs on a
+        // background queue, so it must not inherit main-actor isolation.
+        Self.installAudioTap(on: inputNode, request: request, format: format) { [weak self] level in
             Task { @MainActor [weak self] in
                 guard let self, self.phase == .listening else { return }
                 self.audioLevel = self.audioLevel * 0.45 + level * 0.55
@@ -385,31 +392,34 @@ final class BuddyVoiceController {
             return
         }
 
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        // Speech delivers results on a background queue, so keep this closure @Sendable
+        // and hand plain values to the main actor.
+        let onSpeechUpdate: @Sendable (SFSpeechRecognitionResult?, Error?) -> Void = { [weak self] result, error in
+            let text = result?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let isFinal = result?.isFinal ?? false
+            let errorMessage = error?.localizedDescription
+            let errorCode = (error as NSError?)?.code
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let result {
-                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        self.liveTranscript = text
-                    }
-                    if result.isFinal && self.phase == .transcribing {
-                        self.deliverTranscriptAndReset()
-                    }
+                if !text.isEmpty {
+                    self.liveTranscript = text
                 }
-                if let error {
+                if isFinal && self.phase == .transcribing {
+                    self.deliverTranscriptAndReset()
+                }
+                if errorMessage != nil {
                     // Ignore normal cancellation errors after user stops talking
                     if self.phase == .transcribing {
                         self.deliverTranscriptAndReset()
                     } else if self.phase == .listening {
-                        let nsErr = error as NSError
-                        if nsErr.code != 216 && nsErr.code != 301 {
-                            self.showTransientError(error.localizedDescription)
+                        if errorCode != 216 && errorCode != 301 {
+                            self.showTransientError(errorMessage ?? "Speech error")
                         }
                     }
                 }
             }
         }
+        recognitionTask = recognizer.recognitionTask(with: request, resultHandler: onSpeechUpdate)
 
         // Safety cap at 60 seconds so a stuck key never records indefinitely
         maxDurationTask?.cancel()
@@ -493,6 +503,20 @@ final class BuddyVoiceController {
             if case .error = self.phase {
                 self.phase = .idle
             }
+        }
+    }
+
+    /// Installs the real-time mic tap outside main-actor isolation. AVAudioEngine calls
+    /// this block on its own audio thread.
+    nonisolated private static func installAudioTap(
+        on inputNode: AVAudioInputNode,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        format: AVAudioFormat,
+        onLevel: @escaping @Sendable (Double) -> Void
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            onLevel(Self.computeNormalizedLevel(buffer: buffer))
         }
     }
 

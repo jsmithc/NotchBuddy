@@ -629,7 +629,7 @@ struct NotchBuddyView: View {
                             .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
                         }
                         .buttonStyle(.plain)
-                        .help(tab == .buddy ? "Buddy (drop files here to ask Buddy)" : tab.rawValue)
+                        .help(tab == .buddy ? "Buddy (drop files here to ask Buddy)" : tab == .calendar ? "Calendar & Reminders" : tab.rawValue)
                         .onDrop(of: tab == .buddy ? BuddyAttachmentLoader.acceptedDropTypes : [], isTargeted: Binding(
                             get: { false },
                             set: { targeted in
@@ -734,6 +734,8 @@ struct NotchBuddyView: View {
                 switch state.selectedTab {
                 case .home:
                     HomeTabView(state: state)
+                case .calendar:
+                    CalendarRemindersTabView(state: state)
                 case .audio:
                     AudioTabView(state: state)
                 case .clipboard:

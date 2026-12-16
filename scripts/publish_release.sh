@@ -14,8 +14,8 @@ REPO="jsmithc/NotchBuddy"
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${PROJECT_DIR}"
 
-echo "Building NotchBuddy ${TAG} (+ DMG)..."
-VERSION="${VERSION}" BUILD_DMG=1 ./build_app.sh
+echo "Building NotchBuddy ${TAG} (universal + DMG)..."
+VERSION="${VERSION}" UNIVERSAL=1 BUILD_DMG=1 ./build_app.sh
 
 ZIP_NAME="NotchBuddy-macOS.zip"
 DMG_NAME="NotchBuddy-macOS.dmg"

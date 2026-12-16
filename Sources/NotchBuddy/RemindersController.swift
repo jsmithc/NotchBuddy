@@ -91,16 +91,28 @@ final class RemindersController {
     }
 
     func requestAccess() {
-        store.requestFullAccessToReminders { [weak self] granted, error in
+        store.requestFullAccessToReminders { @Sendable [weak self] granted, error in
+            let failure = error?.localizedDescription
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.checkAuthorizationStatus()
                 if granted {
                     self.startMonitoring()
-                } else if let error {
-                    self.statusMessage = "Reminders access unavailable: \(error.localizedDescription)"
+                    if !self.isAuthorized { self.scheduleAuthorizationRecheck() }
+                } else if let failure {
+                    self.statusMessage = "Reminders access unavailable: \(failure)"
                 }
             }
+        }
+    }
+
+    /// macOS can report the old status for a moment right after the user accepts the prompt.
+    private func scheduleAuthorizationRecheck() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self else { return }
+            self.checkAuthorizationStatus()
+            if self.isAuthorized { self.startMonitoring() }
         }
     }
 
@@ -130,36 +142,52 @@ final class RemindersController {
     }
 
     func refresh() {
+        Task { @MainActor [weak self] in
+            _ = await self?.fetchOpenReminders()
+        }
+    }
+
+    /// Fetches incomplete reminders and waits for EventKit to finish, then updates `reminders`.
+    @discardableResult
+    func fetchOpenReminders() async -> [ReminderItem] {
         checkAuthorizationStatus()
         guard isAuthorized else {
             reminders = []
-            return
+            return []
         }
         let pred = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
-        store.fetchReminders(matching: pred) { [weak self] ekReminders in
-            let items: [ReminderItem] = (ekReminders ?? []).map { rem in
-                let due = rem.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
-                let hex = Self.hexString(from: rem.calendar.color)
-                return ReminderItem(
-                    id: rem.calendarItemIdentifier,
-                    title: (rem.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? rem.title! : "Untitled Reminder",
-                    dueDate: due,
-                    listName: rem.calendar.title,
-                    listColorHex: hex,
-                    priority: rem.priority,
-                    isCompleted: rem.isCompleted
-                )
+        let mapped: [ReminderItem] = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: pred) { @Sendable rems in
+                cont.resume(returning: Self.makeItems(from: rems))
             }
-            .sorted { a, b in
-                switch (a.dueDate, b.dueDate) {
-                case let (da?, db?): return da < db
-                case (_?, nil): return true
-                case (nil, _?): return false
-                case (nil, nil): return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
-                }
-            }
-            Task { @MainActor [weak self] in
-                self?.reminders = Array(items.prefix(40))
+        }
+        let items = Array(mapped.prefix(40))
+        reminders = items
+        return items
+    }
+
+    /// EventKit calls the fetch completion on a background queue. Build the value types there
+    /// without touching any main-actor state, then hand them to the main actor.
+    nonisolated private static func makeItems(from ekReminders: [EKReminder]?) -> [ReminderItem] {
+        (ekReminders ?? []).map { rem in
+            let due = rem.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+            let hex = hexString(from: rem.calendar.color)
+            return ReminderItem(
+                id: rem.calendarItemIdentifier,
+                title: (rem.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? rem.title! : "Untitled Reminder",
+                dueDate: due,
+                listName: rem.calendar.title,
+                listColorHex: hex,
+                priority: rem.priority,
+                isCompleted: rem.isCompleted
+            )
+        }
+        .sorted { a, b in
+            switch (a.dueDate, b.dueDate) {
+            case let (da?, db?): return da < db
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
             }
         }
     }
@@ -207,7 +235,7 @@ final class RemindersController {
         return "Apple Reminders (\(reminders.count) open, \(dueTodayCount) due today/overdue):\n" + lines.joined(separator: "\n")
     }
 
-    private static func hexString(from nsColor: NSColor?) -> String {
+    nonisolated private static func hexString(from nsColor: NSColor?) -> String {
         guard let rgb = nsColor?.usingColorSpace(.sRGB) else { return "#FF9F0A" }
         let r = Int((rgb.redComponent * 255).rounded())
         let g = Int((rgb.greenComponent * 255).rounded())

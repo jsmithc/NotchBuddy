@@ -4,6 +4,22 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// NSAppleScript is not thread-safe. Route every script through one serial queue so
+/// background media polling and the main thread never compile or run scripts at once.
+enum AppleScriptRunner {
+    private static let queue = DispatchQueue(label: "local.notchbuddy.applescript", qos: .userInitiated)
+
+    static func execute(_ source: String) -> (descriptor: NSAppleEventDescriptor?, error: NSDictionary?) {
+        queue.sync {
+            guard let script = NSAppleScript(source: source) else { return (nil, nil) }
+            var error: NSDictionary?
+            let descriptor = script.executeAndReturnError(&error)
+            if error != nil { return (nil, error) }
+            return (descriptor, nil)
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class TimerController {

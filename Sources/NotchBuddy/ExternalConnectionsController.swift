@@ -79,6 +79,7 @@ final class ExternalConnectionsController {
     var gmailAccounts: [GmailAccountConfig] = []
     var gmailUnreadCount: Int = 0
     var gmailMessages: [GmailMessageSummary] = []
+    var gmailLastError: String?
     var gmailStatus: String = "Add one or more Gmail accounts with a Google App Password."
     var isRefreshingGmail: Bool = false
 
@@ -214,6 +215,7 @@ final class ExternalConnectionsController {
         guard !active.isEmpty else {
             gmailUnreadCount = 0
             gmailMessages = []
+            gmailLastError = nil
             gmailStatus = gmailAccounts.isEmpty ? "No Gmail accounts connected." : "All Gmail accounts paused."
             return
         }
@@ -242,8 +244,10 @@ final class ExternalConnectionsController {
         gmailUnreadCount = totalUnread
         gmailMessages = Array(collected.prefix(12))
         if errors.isEmpty {
+            gmailLastError = nil
             gmailStatus = "\(active.count) account\(active.count == 1 ? "" : "s") synced · \(totalUnread) unread"
         } else {
+            gmailLastError = errors.joined(separator: " · ")
             gmailStatus = errors.joined(separator: " · ")
         }
     }
@@ -327,6 +331,9 @@ final class ExternalConnectionsController {
 
     func gmailSummaryForBrief() -> String {
         guard !gmailAccounts.filter(\.enabled).isEmpty else { return "" }
+        if let err = gmailLastError, gmailUnreadCount == 0 {
+            return "Gmail check failed: \(err)"
+        }
         if gmailUnreadCount == 0 { return "Gmail (\(gmailAccounts.filter(\.enabled).count) connected): Inbox zero (0 unread)." }
         let lines = gmailMessages.prefix(8).map { msg in
             "- [\(msg.accountLabel)] \(msg.from): \(msg.subject)"

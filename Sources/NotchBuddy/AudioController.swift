@@ -366,12 +366,10 @@ final class AudioController {
 
     nonisolated private static func queryMusicArtwork() -> Data? {
         guard canAutomate("com.apple.Music") else { return nil }
-        var error: NSDictionary?
         let source = "with timeout of 1 second\ntell application \"Music\" to get raw data of artwork 1 of current track\nend timeout"
-        guard let script = NSAppleScript(source: source) else { return nil }
-        let descriptor = script.executeAndReturnError(&error)
-        guard error == nil else { return nil }
-        return descriptor.data
+        let result = AppleScriptRunner.execute(source)
+        guard result.error == nil else { return nil }
+        return result.descriptor?.data
     }
 
     private func activeOrRunningApp() -> AudioSourceApp {
@@ -506,15 +504,13 @@ final class AudioController {
 
     nonisolated private static func executeAppleScript(_ source: String) -> String? {
         let app = source.contains("Safari") ? "Safari" : source.contains("Music") ? "Music" : "Player"
-        var error: NSDictionary?
-        guard let script = NSAppleScript(source: "with timeout of 1 second\n" + source + "\nend timeout") else { return nil }
-        let output = script.executeAndReturnError(&error)
-        if let error {
+        let result = AppleScriptRunner.execute("with timeout of 1 second\n" + source + "\nend timeout")
+        if let error = result.error {
             UserDefaults.standard.set(String((error["NSAppleScriptErrorBriefMessage"] as? String ?? "Player query failed").prefix(160)), forKey: "nb.mediaScriptStatus.\(app)")
             UserDefaults.standard.set(["app": app, "code": error["NSAppleScriptErrorNumber"] ?? 0, "message": String((error["NSAppleScriptErrorBriefMessage"] as? String ?? "Player query failed").prefix(160))], forKey: "nb.lastMediaScriptError")
             return nil
         }
         UserDefaults.standard.set("OK", forKey: "nb.mediaScriptStatus.\(app)")
-        return output.stringValue
+        return result.descriptor?.stringValue
     }
 }

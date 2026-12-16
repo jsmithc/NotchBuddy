@@ -119,16 +119,28 @@ final class CalendarMeetingController {
     }
 
     func requestAccess() {
-        store.requestFullAccessToEvents { [weak self] granted, error in
+        store.requestFullAccessToEvents { @Sendable [weak self] granted, error in
+            let failure = error?.localizedDescription
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.checkAuthorizationStatus()
                 if granted {
                     self.startMonitoring()
-                } else if let error {
-                    self.statusMessage = "Calendar access unavailable: \(error.localizedDescription)"
+                    if !self.isAuthorized { self.scheduleAuthorizationRecheck() }
+                } else if let failure {
+                    self.statusMessage = "Calendar access unavailable: \(failure)"
                 }
             }
+        }
+    }
+
+    /// macOS can report the old status for a moment right after the user accepts the prompt.
+    private func scheduleAuthorizationRecheck() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self else { return }
+            self.checkAuthorizationStatus()
+            if self.isAuthorized { self.startMonitoring() }
         }
     }
 
@@ -191,7 +203,7 @@ final class CalendarMeetingController {
         let endOfDay = Calendar.current.date(byAdding: .hour, value: 14, to: now) ?? now.addingTimeInterval(14 * 3600)
         let predicate = store.predicateForEvents(withStart: lookback, end: endOfDay, calendars: nil)
         let events = store.events(matching: predicate)
-            .filter { !$0.isAllDay && $0.endDate > now }
+            .filter { $0.endDate > now && $0.startDate < endOfDay }
             .sorted { $0.startDate < $1.startDate }
 
         let mapped: [UpcomingMeeting] = events.map { ev in

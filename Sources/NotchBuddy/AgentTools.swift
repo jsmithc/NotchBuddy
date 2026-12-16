@@ -509,8 +509,27 @@ enum AgentTools {
     private static let knownToolNames: Set<String> = [
         "web_search", "fetch_url", "capture_screen", "calculate", "get_current_time", "get_clipboard",
         "run_macos_action", "design_buddy_style",
-        "list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell"
+        "list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell",
+        "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "check_github"
     ]
+
+    /// Builds a plain-text list of connected tools from the OpenAI tool schema data, so XML
+    /// fallback models (like Crew) know which user-data tools they can call.
+    static func connectedToolsPromptNote(from data: Data?) -> String {
+        guard let data,
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return "" }
+        var lines: [String] = []
+        for entry in arr {
+            guard let fn = entry["function"] as? [String: Any],
+                  let name = fn["name"] as? String, !name.isEmpty else { continue }
+            let desc = (fn["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let props = ((fn["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.sorted().joined(separator: ", ") ?? ""
+            let argNote = props.isEmpty ? "no arguments" : "arguments: \(props)"
+            lines.append("- `\(name)` (\(argNote)): \(desc)")
+        }
+        guard !lines.isEmpty else { return "" }
+        return "\n\nConnected user tools (call these with the same tool-call format; never claim the data is unavailable without calling the tool first):\n" + lines.joined(separator: "\n")
+    }
 
     static func stringifyArg(_ value: Any) -> String {
         if let s = value as? String { return s }
@@ -526,7 +545,7 @@ enum AgentTools {
         guard let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              knownToolNames.contains(name) else {
+              knownToolNames.contains(name) || name.hasPrefix("mcp_") else {
             return nil
         }
 
