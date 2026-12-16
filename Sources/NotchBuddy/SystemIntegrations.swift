@@ -491,11 +491,13 @@ final class GlobalHotKeyManager {
     private var toggleRef: EventHotKeyRef?
     private var clipboardRef: EventHotKeyRef?
     private var selectionRef: EventHotKeyRef?
+    private var paletteRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
     var onToggleNotch: (() -> Void)?
     var onOpenClipboard: (() -> Void)?
     var onSelectionQuickAction: (() -> Void)?
+    var onOpenPalette: (() -> Void)?
 
     private static weak var shared: GlobalHotKeyManager?
 
@@ -521,6 +523,8 @@ final class GlobalHotKeyManager {
                     GlobalHotKeyManager.shared?.onOpenClipboard?()
                 } else if id == 3 {
                     GlobalHotKeyManager.shared?.onSelectionQuickAction?()
+                } else if id == 4 {
+                    GlobalHotKeyManager.shared?.onOpenPalette?()
                 }
             }
             return noErr
@@ -539,16 +543,22 @@ final class GlobalHotKeyManager {
         // Option + Shift + B (keyCode 11) -> Selection Quick Actions with Buddy
         let id3 = EventHotKeyID(signature: 0x4E424459, id: 3)
         RegisterEventHotKey(UInt32(kVK_ANSI_B), UInt32(optionKey | shiftKey), id3, GetApplicationEventTarget(), 0, &selectionRef)
+
+        // Option + Shift + P (keyCode 35) -> Command Palette
+        let id4 = EventHotKeyID(signature: 0x4E424459, id: 4)
+        RegisterEventHotKey(UInt32(kVK_ANSI_P), UInt32(optionKey | shiftKey), id4, GetApplicationEventTarget(), 0, &paletteRef)
     }
 
     func unregister() {
         if let toggleRef { UnregisterEventHotKey(toggleRef) }
         if let clipboardRef { UnregisterEventHotKey(clipboardRef) }
         if let selectionRef { UnregisterEventHotKey(selectionRef) }
+        if let paletteRef { UnregisterEventHotKey(paletteRef) }
         if let handlerRef { RemoveEventHandler(handlerRef) }
         toggleRef = nil
         clipboardRef = nil
         selectionRef = nil
+        paletteRef = nil
         handlerRef = nil
     }
 }

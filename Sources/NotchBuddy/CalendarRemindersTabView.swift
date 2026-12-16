@@ -9,11 +9,34 @@ struct CalendarRemindersTabView: View {
     private var accent: Color { state.prefs.accent.color }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            calendarColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            remindersColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        Group {
+            if state.prefs.calendarShowEvents && state.prefs.calendarShowReminders {
+                HStack(alignment: .top, spacing: 8) {
+                    calendarColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    remindersColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            } else if state.prefs.calendarShowEvents {
+                calendarColumn
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if state.prefs.calendarShowReminders {
+                remindersColumn
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                VStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white.opacity(0.4))
+                    Text("Calendar and Reminders are hidden")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                    Text("Turn columns on in Customize → Calendar.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -62,7 +85,7 @@ struct CalendarRemindersTabView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
-                                if event.joinURL != nil {
+                                if state.prefs.calendarShowJoinButtons, event.joinURL != nil {
                                     Button { state.calendar.join(event) } label: {
                                         Text(event.joinButtonTitle)
                                             .font(.system(size: 9, weight: .bold))
@@ -75,7 +98,7 @@ struct CalendarRemindersTabView: View {
                                 }
                             }
                             .padding(.horizontal, 7)
-                            .padding(.vertical, 4.5)
+                            .padding(.vertical, state.prefs.calendarDenseRows ? 3 : 4.5)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
@@ -143,14 +166,14 @@ struct CalendarRemindersTabView: View {
                                         .foregroundStyle(.white.opacity(0.92))
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
-                                    if let due = item.dueBadge {
+                                    if state.prefs.calendarShowReminderDue, let due = item.dueBadge {
                                         Text(due)
                                             .font(.system(size: 9, weight: .semibold))
                                             .foregroundStyle(item.isOverdue ? .red : .white.opacity(0.55))
                                     }
                                 }
                                 .padding(.horizontal, 7)
-                                .padding(.vertical, 4.5)
+                                .padding(.vertical, state.prefs.calendarDenseRows ? 3 : 4.5)
                                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                             }
                         }
@@ -185,7 +208,7 @@ struct CalendarRemindersTabView: View {
             .help("Refresh \(title)")
 
             Button {
-                state.settingsSection = .connections
+                state.settingsSection = .calendar
                 state.selectedTab = .settings
             } label: {
                 Image(systemName: "slider.horizontal.3")
@@ -193,7 +216,7 @@ struct CalendarRemindersTabView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.72))
-            .help("Manage in Settings → Connections")
+            .help("Manage in Settings → Calendar")
         }
     }
 

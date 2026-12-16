@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", home = "Home", audio = "Audio", tabs = "Tabs", wings = "Wings", other = "Other"
+    case accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", memory = "Memory", home = "Home", calendar = "Calendar", audio = "Audio", clipboard = "Clipboard", files = "Files", more = "More", tabs = "Tabs", wings = "Wings", other = "Other", permissions = "Permissions", help = "Help & What's New"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -11,11 +11,18 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .automations: return "clock.badge.checkmark"
         case .appearance: return "paintbrush"
         case .buddy: return "bubble.left"
+        case .memory: return "brain"
         case .home: return "house"
+        case .calendar: return "calendar"
         case .audio: return "waveform"
+        case .clipboard: return "doc.on.clipboard"
+        case .files: return "folder.fill"
+        case .more: return "square.grid.2x2"
         case .tabs: return "square.grid.2x2"
         case .wings: return "rectangle.expand.vertical"
         case .other: return "switch.2"
+        case .permissions: return "lock.shield"
+        case .help: return "questionmark.circle"
         }
     }
 }
@@ -170,6 +177,7 @@ struct CustomizeTabView: View {
                         Button { state.settingsSection = section } label: {
                             Label(section.rawValue, systemImage: section.icon)
                                 .font(.system(size: 10.5, weight: state.settingsSection == section ? .semibold : .regular))
+                                .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 8).padding(.vertical, state.prefs.widthPreset == .standard ? 3.5 : 5)
                                 .background(state.settingsSection == section ? accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 7))
@@ -180,7 +188,7 @@ struct CustomizeTabView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .frame(width: 114)
+            .frame(width: 130)
             Rectangle().fill(.white.opacity(0.1)).frame(width: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
@@ -203,12 +211,22 @@ struct CustomizeTabView: View {
         case .automations: AutomationsSettingsView(state: state)
         case .appearance: appearance
         case .buddy: buddy
+        case .memory: MemorySettingsView(state: state)
         case .home: home
+        case .calendar: calendarSettings
         case .audio: audio
+        case .clipboard: clipboardSettings
+        case .files: filesSettings
+        case .more: moreSettings
         case .tabs: tabs
         case .wings: wings
         case .other: other
+        case .permissions: PermissionsSettingsView(state: state)
+        case .help: HelpSettingsView(state: state)
         }
+    }
+    private func subheading(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .medium))
     }
     private func note(_ text: String) -> some View {
         Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).fixedSize(horizontal: false, vertical: true)
@@ -308,6 +326,21 @@ struct CustomizeTabView: View {
                 ForEach(BuddyWidthPreset.allCases) { Text($0.rawValue).tag($0) }
             }.font(.system(size: 11))
             note("Buddy's tab icon follows the companion you choose.")
+            HStack(spacing: 6) {
+                Button("Copy my Buddy style") {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(StyleShare.summary(prefs: state.prefs), forType: .string)
+                }
+                Button("Share on GitHub") {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(StyleShare.summary(prefs: state.prefs), forType: .string)
+                    if let url = StyleShare.issueURL(prefs: state.prefs) { NSWorkspace.shared.open(url) }
+                }
+            }
+            .controlSize(.small)
+            note("Share copies your style details and opens the community style gallery on GitHub.")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(BuddyPetKind.allCases) { kind in
                     Button { state.prefs.buddyPetKind = kind; state.prefs.activeCustomStyleID = nil } label: {
@@ -340,6 +373,7 @@ struct CustomizeTabView: View {
                 state.prefs.micKeyPushToTalk = enabled
                 state.voice.enabled = enabled
             }))
+            toggle("Speak Buddy replies aloud", Binding(get: { state.prefs.speakReplies }, set: { state.prefs.speakReplies = $0 }))
             note(state.voice.statusMessage)
             if state.prefs.micKeyPushToTalk && (!state.voice.isKeyTapActive || !state.voice.micAuthorized || !state.voice.speechAuthorized) {
                 HStack(spacing: 6) {
@@ -412,7 +446,7 @@ struct CustomizeTabView: View {
     }
     private var audio: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("Media player").font(.system(size: 12, weight: .medium))
+            subheading("Media player")
             Button("Enable player access") { state.audio.requestMediaAccess() }.controlSize(.small)
             note(state.audio.detectionNote)
             Divider().overlay(.white.opacity(0.1))
@@ -424,8 +458,227 @@ struct CustomizeTabView: View {
                     Link("Audio permissions", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
                 }.font(.system(size: 11)).controlSize(.small)
             }
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Now Playing card")
+            toggle("Show album art", Binding(get: { state.prefs.audioShowArtwork }, set: { state.prefs.audioShowArtwork = $0 }))
+            if state.prefs.audioShowArtwork {
+                Picker("Album art size", selection: Binding(get: { state.prefs.audioArtworkSize }, set: { state.prefs.audioArtworkSize = $0 })) {
+                    ForEach(AudioArtworkSize.allCases) { Text($0.rawValue).tag($0) }
+                }.font(.system(size: 11))
+            }
+            toggle("Show equalizer bars", Binding(get: { state.prefs.audioShowEqualizer }, set: { state.prefs.audioShowEqualizer = $0 }))
+            toggle("Show timeline and progress", Binding(get: { state.prefs.audioShowTimeline }, set: { state.prefs.audioShowTimeline = $0 }))
+            toggle("Show playback controls", Binding(get: { state.prefs.audioShowPlaybackControls }, set: { state.prefs.audioShowPlaybackControls = $0 }))
+            toggle("Tint card with album art color", Binding(get: { state.prefs.audioUseArtworkTint }, set: { state.prefs.audioUseArtworkTint = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Audio controls")
+            toggle("Output device switcher", Binding(get: { state.prefs.audioShowOutputSwitcher }, set: { state.prefs.audioShowOutputSwitcher = $0 }))
+            toggle("Input microphone switcher", Binding(get: { state.prefs.audioShowInputSwitcher }, set: { state.prefs.audioShowInputSwitcher = $0 }))
+            toggle("Volume slider", Binding(get: { state.prefs.audioShowVolumeSlider }, set: { state.prefs.audioShowVolumeSlider = $0 }))
+            toggle("Mute and microphone buttons", Binding(get: { state.prefs.audioShowMuteButtons }, set: { state.prefs.audioShowMuteButtons = $0 }))
+            Button("Reset audio page to defaults") { resetAudioPage() }.controlSize(.small)
         }
         .buttonStyle(.bordered)
+    }
+    private func resetAudioPage() {
+        state.prefs.audioShowArtwork = true
+        state.prefs.audioArtworkSize = .medium
+        state.prefs.audioShowEqualizer = true
+        state.prefs.audioShowTimeline = true
+        state.prefs.audioUseArtworkTint = true
+        state.prefs.audioShowOutputSwitcher = true
+        state.prefs.audioShowInputSwitcher = true
+        state.prefs.audioShowVolumeSlider = true
+        state.prefs.audioShowPlaybackControls = true
+        state.prefs.audioShowMuteButtons = true
+    }
+    private var calendarSettings: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            subheading("Layout")
+            toggle("Show Calendar column", Binding(get: { state.prefs.calendarShowEvents }, set: { state.prefs.calendarShowEvents = $0 }))
+            toggle("Show Reminders column", Binding(get: { state.prefs.calendarShowReminders }, set: { state.prefs.calendarShowReminders = $0 }))
+            toggle("Compact rows", Binding(get: { state.prefs.calendarDenseRows }, set: { state.prefs.calendarDenseRows = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Calendar")
+            note(state.calendar.statusMessage)
+            HStack(spacing: 6) {
+                if !state.calendar.isAuthorized {
+                    Button("Connect Calendar") { state.calendar.requestAccess() }
+                    Button("Calendar Settings") { state.calendar.openCalendarSettings() }
+                } else {
+                    Button("Refresh Events") { state.calendar.refresh() }
+                }
+            }.controlSize(.small)
+            Picker("Show events for", selection: Binding(get: { state.prefs.calendarLookAheadHours }, set: { state.prefs.calendarLookAheadHours = $0; state.calendar.refresh() })) {
+                Text("Next 4 hours").tag(4)
+                Text("Next 8 hours").tag(8)
+                Text("Next 14 hours").tag(14)
+            }.font(.system(size: 11))
+            toggle("Include events already in progress", Binding(get: { state.prefs.calendarIncludeOngoing }, set: { state.prefs.calendarIncludeOngoing = $0; state.calendar.refresh() }))
+            toggle("Show join buttons", Binding(get: { state.prefs.calendarShowJoinButtons }, set: { state.prefs.calendarShowJoinButtons = $0 }))
+            toggle("Use 24-hour time", Binding(get: { state.prefs.calendarUse24Hour }, set: { state.prefs.calendarUse24Hour = $0 }))
+            toggle("Next-Up meeting wing countdown", Binding(get: { state.prefs.enableCalendarWing }, set: { state.prefs.enableCalendarWing = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Reminders")
+            note(state.reminders.statusMessage)
+            HStack(spacing: 6) {
+                if !state.reminders.isAuthorized {
+                    Button("Connect Reminders") { state.reminders.requestAccess() }
+                    Button("Reminders Settings") { state.reminders.openRemindersSettings() }
+                } else {
+                    Button("Refresh Reminders") { state.reminders.refresh() }
+                }
+            }.controlSize(.small)
+            Picker("Show up to", selection: Binding(get: { state.prefs.remindersFetchLimit }, set: { state.prefs.remindersFetchLimit = $0; state.reminders.refresh() })) {
+                Text("10 reminders").tag(10)
+                Text("20 reminders").tag(20)
+                Text("40 reminders").tag(40)
+            }.font(.system(size: 11))
+            toggle("Show due dates", Binding(get: { state.prefs.calendarShowReminderDue }, set: { state.prefs.calendarShowReminderDue = $0 }))
+            Button("Reset calendar page to defaults") { resetCalendarPage() }.controlSize(.small)
+        }
+        .buttonStyle(.bordered)
+    }
+    private func resetCalendarPage() {
+        state.prefs.calendarShowEvents = true
+        state.prefs.calendarShowReminders = true
+        state.prefs.calendarShowJoinButtons = true
+        state.prefs.calendarUse24Hour = false
+        state.prefs.calendarIncludeOngoing = true
+        state.prefs.calendarLookAheadHours = 14
+        state.prefs.calendarDenseRows = false
+        state.prefs.calendarShowReminderDue = true
+        state.prefs.remindersFetchLimit = 40
+        state.prefs.enableCalendarWing = true
+        state.calendar.refresh()
+    }
+    private var clipboardSettings: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            subheading("Capture")
+            toggle("Capture copied text and images", Binding(get: { state.clipboard.isCaptureEnabled }, set: { state.clipboard.setCaptureEnabled($0) }))
+            note("When off, the Clipboard page stops adding new items. Existing items stay until you clear them.")
+            HStack(spacing: 6) {
+                Button("Clear unpinned") { state.clipboard.clearUnpinned() }
+                Button("Capture current clipboard") { state.clipboard.captureCurrentNow() }
+            }.controlSize(.small)
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Page layout")
+            Picker("Grid columns", selection: Binding(get: { state.prefs.clipboardColumns }, set: { state.prefs.clipboardColumns = $0 })) {
+                Text("1 column").tag(1)
+                Text("2 columns").tag(2)
+                Text("3 columns").tag(3)
+            }.font(.system(size: 11))
+            Picker("History size", selection: Binding(get: { state.prefs.clipboardMaxEntries }, set: { state.prefs.clipboardMaxEntries = $0; state.clipboard.applyPreferences() })) {
+                Text("12 items").tag(12)
+                Text("24 items").tag(24)
+                Text("36 items").tag(36)
+                Text("72 items").tag(72)
+            }.font(.system(size: 11))
+            toggle("Compact tiles", Binding(get: { state.prefs.clipboardCompactTiles }, set: { state.prefs.clipboardCompactTiles = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Item types")
+            toggle("Show text and links", Binding(get: { state.prefs.clipboardShowText }, set: { state.prefs.clipboardShowText = $0 }))
+            toggle("Show images", Binding(get: { state.prefs.clipboardShowImages }, set: { state.prefs.clipboardShowImages = $0 }))
+            note("Pinned items stay at the top and are kept when you clear unpinned items.")
+            Button("Reset clipboard page to defaults") { resetClipboardPage() }.controlSize(.small)
+        }
+        .buttonStyle(.bordered)
+    }
+    private func resetClipboardPage() {
+        state.prefs.clipboardMaxEntries = 36
+        state.prefs.clipboardShowText = true
+        state.prefs.clipboardShowImages = true
+        state.prefs.clipboardColumns = 2
+        state.prefs.clipboardCompactTiles = false
+        state.clipboard.setCaptureEnabled(true)
+    }
+    private var filesSettings: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            subheading("Layout")
+            Picker("Open with pane", selection: Binding(get: { state.prefs.filesDefaultPane }, set: { state.prefs.filesDefaultPane = $0 })) {
+                ForEach(FilesDefaultPane.allCases) { Text($0.rawValue).tag($0) }
+            }.font(.system(size: 11))
+            toggle("Show Cache column", Binding(get: { state.prefs.filesShowCache }, set: { state.prefs.filesShowCache = $0 }))
+            toggle("Show AirDrop all button", Binding(get: { state.prefs.filesShowAirDrop }, set: { state.prefs.filesShowAirDrop = $0 }))
+            toggle("Compact cache cards", Binding(get: { state.prefs.filesCompactCards }, set: { state.prefs.filesCompactCards = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Drop folders")
+            note("Folders appear on the Files page. Drop files on them to move or trash files.")
+            ForEach(state.dropFolders.folders) { folder in
+                HStack(spacing: 8) {
+                    Image(systemName: folder.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(folder.name).font(.system(size: 11, weight: .medium))
+                        Text(folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button { state.dropFolders.remove(folder) } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove \(folder.name)")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            }
+            HStack(spacing: 6) {
+                Button("Add folder") { state.dropFolders.addCustomFolder() }
+                Button("Reset folders") { state.dropFolders.resetDefaults() }
+                Button("Reset files page to defaults") { resetFilesPage() }
+            }.controlSize(.small)
+        }
+        .buttonStyle(.bordered)
+    }
+    private func resetFilesPage() {
+        state.prefs.filesDefaultPane = .folders
+        state.prefs.filesShowCache = true
+        state.prefs.filesShowAirDrop = true
+        state.prefs.filesCompactCards = false
+    }
+    private var moreSettings: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            subheading("Scratchpad")
+            Picker("Editor text size", selection: Binding(get: { state.prefs.moreScratchFontSize }, set: { state.prefs.moreScratchFontSize = $0 })) {
+                Text("Small").tag(10.0)
+                Text("Medium").tag(12.0)
+                Text("Large").tag(15.0)
+                Text("Extra large").tag(18.0)
+            }.font(.system(size: 11))
+            toggle("Monospaced editor text", Binding(get: { state.prefs.moreScratchMonospaced }, set: { state.prefs.moreScratchMonospaced = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Timer")
+            ForEach(0..<3, id: \.self) { index in
+                Picker("Timer preset \(index + 1)", selection: Binding(
+                    get: { state.prefs.moreTimerPresets.indices.contains(index) ? state.prefs.moreTimerPresets[index] : [5, 15, 25][index] },
+                    set: { state.prefs.setMoreTimerPreset(at: index, minutes: $0) }
+                )) {
+                    ForEach([1, 3, 5, 10, 15, 20, 25, 30, 45, 60], id: \.self) { minutes in
+                        Text("\(minutes) min").tag(minutes)
+                    }
+                }.font(.system(size: 11))
+            }
+            Divider().overlay(.white.opacity(0.1))
+            subheading("Mirror")
+            toggle("Open More page with Mirror", Binding(get: { state.prefs.moreShowMirrorOnOpen }, set: { state.prefs.moreShowMirrorOnOpen = $0 }))
+            note("Mirror uses the camera only while the Mirror panel is open.")
+            Button("Reset More page to defaults") { resetMorePage() }.controlSize(.small)
+        }
+        .buttonStyle(.bordered)
+    }
+    private func resetMorePage() {
+        state.prefs.moreScratchFontSize = 12
+        state.prefs.moreScratchMonospaced = false
+        state.prefs.moreTimerPresets = [5, 15, 25]
+        state.prefs.moreShowMirrorOnOpen = false
     }
     private var tabs: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -506,6 +759,12 @@ struct CustomizeTabView: View {
     }
     private var other: some View {
         VStack(alignment: .leading, spacing: 11) {
+            subheading("Proactive helpers (opt-in)")
+            toggle("Meeting starting soon", Binding(get: { state.prefs.proactiveMeetingAlert }, set: { state.prefs.proactiveMeetingAlert = $0 }))
+            toggle("Reminder due now", Binding(get: { state.prefs.proactiveReminderAlert }, set: { state.prefs.proactiveReminderAlert = $0 }))
+            toggle("Low battery (15% or less, unplugged)", Binding(get: { state.prefs.proactiveBatteryAlert }, set: { state.prefs.proactiveBatteryAlert = $0 }))
+            note("NotchBuddy shows a small pill notice in the notch. Everything is checked on this Mac and can be turned off at any time.")
+            Divider().overlay(.white.opacity(0.1))
             toggle("Open on hover", Binding(get: { state.prefs.hoverToOpen }, set: { state.prefs.hoverToOpen = $0 }))
             toggle("Follow active screen", Binding(get: { state.prefs.followActiveScreen }, set: { state.prefs.followActiveScreen = $0 }))
             toggle("Hide in fullscreen", Binding(get: { state.prefs.hideInFullscreen }, set: { state.prefs.hideInFullscreen = $0 }))

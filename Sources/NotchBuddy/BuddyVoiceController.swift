@@ -48,6 +48,7 @@ final class BuddyVoiceController {
 
     var onTranscriptReady: (@MainActor (String) -> Void)?
     var onVoiceHUDShown: (@MainActor () -> Void)?
+    @ObservationIgnored private let replySynthesizer = AVSpeechSynthesizer()
 
     private static let micHardwareKeyCode: Int64 = 176 // 0xB0: Apple Silicon F5 Dictation / Microphone key
     private static weak var shared: BuddyVoiceController?
@@ -77,6 +78,33 @@ final class BuddyVoiceController {
     func stop() {
         cancelListening()
         stopKeyTap()
+        replySynthesizer.stopSpeaking(at: .immediate)
+    }
+
+    /// Reads a Buddy reply aloud when the user turns on spoken replies in settings.
+    func speak(_ raw: String) {
+        guard phase == .idle else { return }
+        let clean = Self.spokenText(from: raw)
+        guard !clean.isEmpty else { return }
+        if replySynthesizer.isSpeaking {
+            replySynthesizer.stopSpeaking(at: .immediate)
+        }
+        let utterance = AVSpeechUtterance(string: clean)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        replySynthesizer.speak(utterance)
+    }
+
+    static func spokenText(from raw: String) -> String {
+        var text = raw
+        if let code = try? NSRegularExpression(pattern: #"```[\s\S]*?```"#) {
+            text = code.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " code block omitted. ")
+        }
+        for pattern in ["**", "__", "`", "#", "* ", "- "] {
+            text = text.replacingOccurrences(of: pattern, with: " ")
+        }
+        let collapsed = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        if collapsed.count <= 700 { return collapsed }
+        return String(collapsed.prefix(700)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     func recheckAccessibilityAndPermissions() {

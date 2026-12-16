@@ -46,6 +46,9 @@ final class BuddyState {
     let buddyRouter = AutomaticBuddyRouter()
     let openAIAccount = OpenAIAccount()
     var settingsSection: SettingsSection = .accounts
+    var isCommandPaletteOpen: Bool = false
+    let memory = BuddyMemoryStore()
+    let proactive = ProactiveHelperController()
     var onOpenBuddyWindow: (() -> Void)?
     func openBuddyWindow() { onOpenBuddyWindow?() }
     func scanModels() {
@@ -158,6 +161,21 @@ final class BuddyState {
             guard let self else { return nil }
             return await self.executeConnectedTool(name: name, arguments: args)
         }
+        self.aiChat.systemPromptSuffixProvider = { [weak self] in self?.memory.promptSection ?? "" }
+        self.aiChat.onAnswerFinished = { [weak self] text in
+            guard let self, self.prefs.speakReplies else { return }
+            self.voice.speak(text)
+        }
+        self.proactive.onNotice = { [weak self] notice in
+            self?.pills.showCustomNotification(
+                title: notice.title,
+                subtitle: notice.subtitle,
+                icon: notice.icon,
+                tint: notice.tint,
+                duration: 6.0,
+                actionURL: notice.actionURL
+            )
+        }
         self.aiChat.connectedToolSchemasProvider = { [weak self] in
             guard let self else { return [] }
             return self.buildConnectedOpenAIToolSchemas()
@@ -195,6 +213,7 @@ final class BuddyState {
                     buddyRouter.noteCrewCatalogReachable(state: self)
                 }
             }
+            proactive.start { [weak self] in self?.checkProactiveHelpers() }
         }
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
@@ -209,6 +228,7 @@ final class BuddyState {
         buddyRouter.stop()
         aiChat.stop()
         voice.stop()
+        proactive.stop()
         pills.stop()
         calendar.stop()
         reminders.stop()
@@ -388,15 +408,103 @@ final class BuddyState {
             let out = text.isEmpty ? "GitHub is not connected yet. Connect it in Customize → Connections." : text
             return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked GitHub", succeeded: connections.githubConnected))
 
+        case "remember_fact":
+            let result = memory.remember(arguments["fact"] ?? arguments["content"] ?? "")
+            return ToolExecutionResult(output: result.message, event: ToolEvent(toolName: name, summary: result.ok ? "Saved memory" : "Memory not saved", succeeded: result.ok))
+
+        case "list_memories":
+            return ToolExecutionResult(output: memory.listText, event: ToolEvent(toolName: name, summary: "Listed memories (\(memory.facts.count))", succeeded: true))
+
+        case "forget_fact":
+            let result = memory.forget(arguments["query"] ?? arguments["fact"] ?? "")
+            return ToolExecutionResult(output: result.message, event: ToolEvent(toolName: name, summary: result.ok ? "Forgot memory" : "No memory matched", succeeded: result.ok))
+
+        case "manage_automations":
+            return automations.handleTool(arguments: arguments)
+
         default:
             if name.hasPrefix("mcp_") {
                 var anyArgs: [String: Any] = [:]
                 for (k, v) in arguments { anyArgs[k] = v }
                 let res = await connections.callMCPTool(buddyToolName: name, arguments: anyArgs)
-                return ToolExecutionResult(output: res.output, event: ToolEvent(toolName: name, summary: "MCP · \(name.replacingOccurrences(of: "mcp_", with: ""))", succeeded: res.succeeded))
+                return ToolExecutionResult(output: res.output, event: ToolEvent(toolName: name, summary: name.replacingOccurrences(of: "mcp_", with: ""), succeeded: res.succeeded))
             }
             return nil
         }
+    }
+
+    func checkProactiveHelpers(now: Date = Date()) {
+        if prefs.proactiveMeetingAlert,
+           let meeting = calendar.imminentMeeting ?? calendar.nextTodayMeeting,
+           let trigger = ProactivePlanner.meetingTrigger(title: meeting.title, start: meeting.startDate, joinURL: meeting.joinURL, now: now, enabled: true) {
+            proactive.fire(trigger, key: "meeting-\(meeting.id)", now: now)
+        }
+        if prefs.proactiveReminderAlert {
+            for item in reminders.reminders.prefix(8) {
+                if let trigger = ProactivePlanner.reminderTrigger(title: item.title, due: item.dueDate, now: now, enabled: true) {
+                    proactive.fire(trigger, key: "reminder-\(item.id)", now: now)
+                    break
+                }
+            }
+        }
+        if prefs.proactiveBatteryAlert {
+            if isPluggedIn {
+                proactive.reset(key: "battery-low")
+            } else if let trigger = ProactivePlanner.batteryTrigger(percent: batteryPercent, isPluggedIn: false, enabled: true) {
+                proactive.fire(trigger, key: "battery-low", now: now)
+            }
+        }
+    }
+
+    func openCommandPalette() {
+        collapseWork?.cancel()
+        collapseWork = nil
+        if !isExpanded { expand() }
+        isCommandPaletteOpen = true
+        isTypingFieldActive = true
+        onRequestKeyFocus?()
+        onLayoutChange?()
+    }
+
+    func closeCommandPalette() {
+        isCommandPaletteOpen = false
+        isTypingFieldActive = false
+        onLayoutChange?()
+    }
+
+    func performPaletteAction(_ action: PaletteAction) {
+        isCommandPaletteOpen = false
+        isTypingFieldActive = false
+        switch action {
+        case .tab(let tab):
+            selectedTab = tab
+            if tab == .buddy || tab == .clipboard || tab == .tools || tab == .settings { onRequestKeyFocus?() }
+        case .settings(let section), .openSettingsSection(let section):
+            settingsSection = section
+            selectedTab = .settings
+            onRequestKeyFocus?()
+        case .insertChatCommand(let text):
+            selectedTab = .buddy
+            aiChat.draft = text
+            onRequestKeyFocus?()
+        case .macAction(let action):
+            Task { @MainActor in
+                if action.lowercased().hasPrefix("start_timer:") {
+                    let mins = max(1, Int(action.dropFirst("start_timer:".count)) ?? 5)
+                    self.timer.setPreset(minutes: mins)
+                    self.timer.start()
+                } else {
+                    _ = AgentTools.defaultMacAction(action)
+                }
+            }
+        case .newChat:
+            selectedTab = .buddy
+            _ = aiChat.newChat()
+            onRequestKeyFocus?()
+        case .openBuddyWindow:
+            openBuddyWindow()
+        }
+        onLayoutChange?()
     }
 
     func toggleCaffeine() {
@@ -483,6 +591,7 @@ final class BuddyState {
                 self.collapseWork = nil
                 guard !self.isPinned, !self.isDragTargeted else { return }
                 self.isTypingFieldActive = false
+                self.isCommandPaletteOpen = false
                 self.showMirror = false
                 self.lastCollapsedAt = Date()
                 withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {
@@ -504,6 +613,7 @@ final class BuddyState {
         if isExpanded {
             isPinned = false
             isTypingFieldActive = false
+            isCommandPaletteOpen = false
             showMirror = false
             lastCollapsedAt = Date()
             withAnimation(.spring(response: 0.26, dampingFraction: 0.90, blendDuration: 0.10)) {

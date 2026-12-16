@@ -267,7 +267,7 @@ struct SelectionQuickActionsDropDownView: View {
                             } else {
                                 HStack(spacing: 6) {
                                     ProgressView().controlSize(.mini).tint(petColor)
-                                    Text(session.activeToolStatus ?? session.loadingStatus ?? "Thinking…")
+                                    Text(activeStatusText(session))
                                         .font(.system(size: 10.5))
                                         .foregroundStyle(.white.opacity(0.7))
                                 }
@@ -341,6 +341,13 @@ struct SelectionQuickActionsDropDownView: View {
             .frame(height: 174)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func activeStatusText(_ session: ChatSession) -> String {
+        if let kind = session.activeToolKind, let status = session.activeToolStatus {
+            return "\(kind) · \(status)"
+        }
+        return session.activeToolStatus ?? session.loadingStatus ?? "Thinking…"
     }
 }
 

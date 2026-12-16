@@ -371,27 +371,94 @@ struct ChatToolEventsView: View {
     var body: some View {
         ChatFlowLayout(spacing: 4) {
             ForEach(events) { event in
-                Label(event.summary, systemImage: iconName(event.toolName))
-                    .font(.system(size: isCompact ? 8.5 : 9, weight: .medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(Color.white.opacity(0.10), in: Capsule())
-                    .overlay(Capsule().stroke(event.succeeded ? tint.opacity(0.18) : Color.orange.opacity(0.28), lineWidth: 0.6))
-                    .foregroundStyle(event.succeeded ? tint : .orange)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Image(systemName: iconName(event.toolName))
+                        .font(.system(size: isCompact ? 7.5 : 8.5, weight: .semibold))
+                    Text(kindLabel(event.toolName))
+                        .font(.system(size: isCompact ? 8 : 8.5, weight: .bold))
+                        .foregroundStyle(kindColor(event.toolName))
+                    Text(event.summary)
+                        .font(.system(size: isCompact ? 8.5 : 9, weight: .medium))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .overlay(Capsule().stroke(event.succeeded ? tint.opacity(0.18) : Color.orange.opacity(0.28), lineWidth: 0.6))
+                .foregroundStyle(event.succeeded ? tint : .orange)
+                .help("\(event.toolName) — \(event.summary)")
             }
         }
     }
 
+    private func kindLabel(_ toolName: String) -> String {
+        if toolName.hasPrefix("mcp_") { return "MCP" }
+        if toolName == "manage_automations" || toolName == "design_buddy_style" { return "Skill" }
+        return "Tool"
+    }
+
+    private func kindColor(_ toolName: String) -> Color {
+        if toolName.hasPrefix("mcp_") { return .cyan }
+        if toolName == "manage_automations" || toolName == "design_buddy_style" { return .purple }
+        return tint
+    }
+
     private func iconName(_ toolName: String) -> String {
+        if toolName.hasPrefix("mcp_") { return "puzzlepiece.extension" }
         switch toolName {
         case "web_search", "fetch_url": return "globe"
         case "capture_screen": return "display"
         case "run_shell": return "terminal.fill"
         case "edit_file", "write_file": return "pencil"
         case "read_file", "list_dir", "grep_search": return "doc.text.magnifyingglass"
+        case "manage_automations": return "clock.badge.checkmark"
+        case "run_chat_command": return "terminal"
+        case "design_buddy_style": return "paintpalette.fill"
+        case "get_calendar_events": return "calendar"
+        case "list_reminders", "add_reminder": return "checklist"
+        case "check_gmail": return "envelope.fill"
+        case "check_github": return "chevron.left.forwardslash.chevron.right"
         default: return "wrench.and.screwdriver.fill"
         }
+    }
+}
+
+/// Live indicator shown in chat while Buddy is using a skill, MCP tool, or built-in tool.
+struct ChatActiveToolStatusView: View {
+    let kind: String?
+    let status: String
+    let tint: Color
+    var isCompact: Bool = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 5) {
+            ProgressView().controlSize(.mini).tint(tint)
+            if let kind, !kind.isEmpty {
+                Text(kind)
+                    .font(.system(size: isCompact ? 8 : 8.5, weight: .bold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(kindBackground(kind), in: Capsule())
+                    .foregroundStyle(kindForeground(kind))
+            }
+            Text(status)
+                .font(.system(size: isCompact ? 10 : 10.5))
+                .foregroundStyle(.white.opacity(0.72))
+                .lineLimit(isCompact ? 1 : 2)
+        }
+    }
+
+    private func kindBackground(_ kind: String) -> Color {
+        if kind.hasPrefix("Skill") { return Color.purple.opacity(0.24) }
+        if kind.hasPrefix("MCP") { return Color.cyan.opacity(0.20) }
+        return Color.white.opacity(0.12)
+    }
+
+    private func kindForeground(_ kind: String) -> Color {
+        if kind.hasPrefix("Skill") { return .purple }
+        if kind.hasPrefix("MCP") { return .cyan }
+        return .white.opacity(0.82)
     }
 }
 

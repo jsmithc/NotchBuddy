@@ -142,6 +142,7 @@ final class RemindersController {
     }
 
     func refresh() {
+        if ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] == "1", isAuthorized, !reminders.isEmpty { return }
         Task { @MainActor [weak self] in
             _ = await self?.fetchOpenReminders()
         }
@@ -161,7 +162,9 @@ final class RemindersController {
                 cont.resume(returning: Self.makeItems(from: rems))
             }
         }
-        let items = Array(mapped.prefix(40))
+        let storedLimit = UserDefaults.standard.integer(forKey: "nb.remindersFetchLimit")
+        let limit = storedLimit > 0 ? min(max(storedLimit, 1), 100) : 40
+        let items = Array(mapped.prefix(limit))
         reminders = items
         return items
     }

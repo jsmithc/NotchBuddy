@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor enum Verification {
     static func runIfRequested() -> Bool {
+        setbuf(stdout, nil)
         let args = CommandLine.arguments
         if args.contains("--verify-refinements") {
             setenv("NOTCHBUDDY_VERIFY", "1", 1)
@@ -81,8 +82,157 @@ import SwiftUI
             // Coder harness + screen tool verification
             let coderNames = Set(AgentTools.openAIToolsSchema(for: .coder).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
             let chatNames = Set(AgentTools.openAIToolsSchema(for: .assistant).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
-            precondition(["list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "capture_screen"].allSatisfy(coderNames.contains))
-            precondition(chatNames.contains("capture_screen") && !chatNames.contains("run_shell"))
+            precondition(["list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "capture_screen", "manage_automations"].allSatisfy(coderNames.contains))
+            precondition(chatNames.contains("capture_screen") && chatNames.contains("manage_automations") && !chatNames.contains("run_shell"))
+            let parsedAutomationCall = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_automations","arguments":{"action":"create","title":"Daily News","prompt":"Summarize tech news","time":"07:30"}}</tool_call>"#)
+            precondition(parsedAutomationCall.count == 1 && parsedAutomationCall[0].name == "manage_automations" && parsedAutomationCall[0].arguments["time"] == "07:30")
+            precondition(AIChatController.toolKindLabel(for: "manage_automations") == "Skill · manage_automations")
+            precondition(AIChatController.toolKindLabel(for: "mcp_linear_list_issues") == "MCP · linear_list_issues")
+            precondition(AIChatController.toolKindLabel(for: "web_search") == "Tool · web_search")
+
+            // Buddy automation skill: create, edit, list, pause, delete through chat tool arguments
+            let automationSkill = BuddyAutomationController()
+            automationSkill.automations = []
+            let created = automationSkill.handleTool(arguments: ["action": "create", "title": "Daily News", "prompt": "Summarize top tech news", "time": "07:45", "weekdays_only": "true"])
+            precondition(created.event.succeeded && created.event.toolName == "manage_automations" && automationSkill.automations.count == 1)
+            precondition(automationSkill.automations[0].schedule == .daily(hour: 7, minute: 45, weekdaysOnly: true))
+            let updated = automationSkill.handleTool(arguments: ["action": "update", "title": "Daily News", "new_title": "Morning News", "time": "09:15", "prompt": "Give 5 tech headlines"])
+            precondition(updated.event.succeeded && automationSkill.automations[0].title == "Morning News")
+            precondition(automationSkill.automations[0].schedule == .daily(hour: 9, minute: 15, weekdaysOnly: true) && automationSkill.automations[0].prompt == "Give 5 tech headlines")
+            let intervalCreated = automationSkill.handleTool(arguments: ["action": "create", "title": "Stretch", "prompt": "Remind me to stretch", "schedule_type": "interval", "interval_minutes": "45"])
+            precondition(intervalCreated.event.succeeded && automationSkill.automations.count == 2 && automationSkill.automations[1].schedule == .interval(minutes: 45))
+            let listed = automationSkill.handleTool(arguments: ["action": "list"])
+            precondition(listed.event.succeeded && listed.output.contains("Morning News") && listed.output.contains("Stretch"))
+            let pausedAutomation = automationSkill.handleTool(arguments: ["action": "disable", "title": "Stretch"])
+            precondition(pausedAutomation.event.succeeded && !automationSkill.automations[1].enabled)
+            let deleted = automationSkill.handleTool(arguments: ["action": "delete", "title": "Stretch"])
+            precondition(deleted.event.succeeded && automationSkill.automations.count == 1)
+            let invalid = automationSkill.handleTool(arguments: ["action": "create", "title": "No prompt"])
+            precondition(!invalid.event.succeeded)
+            print("PASS: manage_automations chat skill — create, edit, interval, list, pause, delete, schema and XML fallback")
+
+            // Slash commands: matching, inline completion selection, execution and run_chat_command tool
+            precondition(SlashCommands.matches(for: "/h").map(\.name) == ["help"])
+            precondition(SlashCommands.matches(for: "/c").map(\.name) == ["clear", "clipboard", "calc"])
+            precondition(SlashCommands.matches(for: "hello /c").isEmpty)
+            precondition(SlashCommands.matches(for: "/search cats").isEmpty)
+            precondition(SlashCommands.completedText(for: SlashCommands.all.first { $0.name == "search" }!) == "/search ")
+            precondition(SlashCommands.completedText(for: SlashCommands.all.first { $0.name == "help" }!) == "/help ")
+            let parsedSlash = SlashCommands.command(from: "/search cats and dogs")
+            precondition(parsedSlash?.command.name == "search" && parsedSlash?.args == "cats and dogs")
+            precondition(SlashCommands.command(from: "hello") == nil)
+            precondition(SlashCommands.command(from: "/") == nil)
+            var completion = SlashCompletionState()
+            completion.update(draft: "/c")
+            precondition(completion.options.count == 3 && completion.selectedIndex == nil && completion.selectedCommand == nil)
+            completion.moveRight()
+            precondition(completion.selectedIndex == 0 && completion.selectedCommand?.name == "clear")
+            completion.moveRight()
+            precondition(completion.selectedIndex == 1 && completion.selectedCommand?.name == "clipboard")
+            completion.moveLeft()
+            precondition(completion.selectedIndex == 0 && completion.selectedCommand?.name == "clear")
+            completion.moveLeft()
+            precondition(completion.selectedIndex == 2 && completion.selectedCommand?.name == "calc")
+            completion.update(draft: "/cl")
+            precondition(completion.options.map(\.name) == ["clear", "clipboard"] && completion.selectedIndex == nil)
+            // Tab picks the first option; Enter without a highlighted option sends the typed text as-is.
+            precondition(completion.options.first?.token == "/clear")
+            let slashChatTools = Set(AgentTools.openAIToolsSchema(for: .assistant).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+            precondition(slashChatTools.contains("run_chat_command"))
+            let parsedCommandCall = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"run_chat_command","arguments":{"command":"/time"}}</tool_call>"#)
+            precondition(parsedCommandCall.count == 1 && parsedCommandCall[0].name == "run_chat_command" && parsedCommandCall[0].arguments["command"] == "/time")
+            precondition(AIChatController.toolKindLabel(for: "run_chat_command") == "Skill · run_chat_command")
+            let slashChat = AIChatController()
+            slashChat.sessions = [ChatSession(persona: .assistant)]
+            slashChat.activeSessionID = slashChat.sessions[0].id
+            let slashPrefs = BuddyPreferences()
+            var slashDone = false
+            Task { @MainActor in
+                let helpOutcome = await slashChat.runSlashCommand("/help", using: slashPrefs)
+                precondition(helpOutcome == .handled)
+                precondition(slashChat.sessions[0].messages.count == 2 && slashChat.sessions[0].messages[1].text.contains("/search"))
+                let calcOutcome = await slashChat.runSlashCommand("/calc 6 * 7", using: slashPrefs)
+                precondition(calcOutcome == .handled)
+                precondition(slashChat.sessions[0].messages.last?.text == "42")
+                let unknownOutcome = await slashChat.runSlashCommand("/nope", using: slashPrefs)
+                precondition(unknownOutcome == .handled && slashChat.sessions[0].messages.last?.text.contains("Unknown command") == true)
+                let normalOutcome = await slashChat.runSlashCommand("what is / not a command", using: slashPrefs)
+                precondition(normalOutcome == .notACommand)
+                let clearOutcome = await slashChat.runSlashCommand("/clear", using: slashPrefs)
+                precondition(clearOutcome == .handled && slashChat.sessions[0].messages.isEmpty)
+                let newOutcome = await slashChat.runSlashCommand("/new", using: slashPrefs)
+                if case .newSession(let id) = newOutcome {
+                    precondition(slashChat.activeSessionID == id && slashChat.sessions.count >= 2)
+                } else {
+                    preconditionFailure("Expected /new to create a session")
+                }
+                let toolResult = await slashChat.runChatCommandTool("/calc 2 + 5", using: slashPrefs, sessionID: slashChat.activeSessionID)
+                precondition(toolResult.output == "7" && toolResult.event.toolName == "calculate")
+                let skillsOutcome = await slashChat.runSlashCommand("/skills", using: slashPrefs)
+                let activeAfterSkills = slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })
+                precondition(skillsOutcome == .handled && activeAfterSkills?.messages.last?.text.contains("Buddy skills") == true)
+                slashDone = true
+            }
+            let slashDeadline = Date().addingTimeInterval(10)
+            while !slashDone && Date() < slashDeadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(slashDone, "Slash command checks timed out")
+            print("PASS: slash commands — matching, arrow/tab/enter state, /help, /calc, /new, /clear, unknown command, run_chat_command tool")
+
+            // Memory, proactive helpers, command palette, spoken text, and new help content
+            let memSuite = "nb.verify.memory.\(UUID().uuidString)"
+            let memDefaults = UserDefaults(suiteName: memSuite)!
+            defer { memDefaults.removePersistentDomain(forName: memSuite) }
+            let memory = BuddyMemoryStore(defaults: memDefaults)
+            precondition(memory.facts.isEmpty && memory.promptSection.isEmpty)
+            let remembered = memory.remember("I prefer short answers")
+            precondition(remembered.ok && memory.facts == ["I prefer short answers"])
+            precondition(memory.remember("  i   prefer SHORT answers ").ok && memory.facts.count == 1)
+            precondition(memory.remember("My dog is named Mochi").ok && memory.facts.count == 2)
+            precondition(memory.promptSection.contains("My dog is named Mochi"))
+            let reloaded = BuddyMemoryStore(defaults: memDefaults)
+            precondition(reloaded.facts.count == 2)
+            precondition(memory.forget("mochi").ok && memory.facts.count == 1)
+            precondition(!memory.forget("nothing matches this").ok)
+            precondition(memory.remember(String(repeating: "a", count: 400)).ok && memory.facts.last!.count <= BuddyMemoryStore.maxLength + 1)
+            memory.clear()
+            precondition(memory.facts.isEmpty)
+
+            let now = Date()
+            precondition(ProactivePlanner.meetingTrigger(title: "Standup", start: now.addingTimeInterval(5 * 60), joinURL: nil, now: now, enabled: true) == .meetingSoon(title: "Standup", minutes: 5, joinURL: nil))
+            precondition(ProactivePlanner.meetingTrigger(title: "Later", start: now.addingTimeInterval(60 * 60), joinURL: nil, now: now, enabled: true) == nil)
+            precondition(ProactivePlanner.meetingTrigger(title: "Off", start: now.addingTimeInterval(60), joinURL: nil, now: now, enabled: false) == nil)
+            precondition(ProactivePlanner.reminderTrigger(title: "Call", due: now.addingTimeInterval(-60), now: now, enabled: true) == .reminderDue(title: "Call"))
+            precondition(ProactivePlanner.reminderTrigger(title: "Future", due: now.addingTimeInterval(120), now: now, enabled: true) == nil)
+            precondition(ProactivePlanner.batteryTrigger(percent: 10, isPluggedIn: false, enabled: true) == .lowBattery(percent: 10))
+            precondition(ProactivePlanner.batteryTrigger(percent: 10, isPluggedIn: true, enabled: true) == nil)
+            precondition(ProactivePlanner.batteryTrigger(percent: 80, isPluggedIn: false, enabled: true) == nil)
+            let notice = ProactivePlanner.notice(for: .meetingSoon(title: "Standup", minutes: 0, joinURL: nil))
+            precondition(notice.title.contains("starting now") && notice.actionURL?.absoluteString.contains("calendar") == true)
+            let proactive = ProactiveHelperController()
+            var fired = 0
+            proactive.onNotice = { _ in fired += 1 }
+            proactive.fire(.lowBattery(percent: 10), key: "battery-low", now: now)
+            proactive.fire(.lowBattery(percent: 10), key: "battery-low", now: now)
+            precondition(fired == 1)
+            proactive.reset(key: "battery-low")
+            proactive.fire(.lowBattery(percent: 10), key: "battery-low", now: now)
+            precondition(fired == 2)
+
+            precondition(CommandPaletteCatalog.filter("").count >= 20)
+            precondition(CommandPaletteCatalog.filter("memory").contains { $0.action == .settings(.memory) })
+            precondition(CommandPaletteCatalog.filter("snap").contains { $0.action == .insertChatCommand("/snap ") })
+            precondition(CommandPaletteCatalog.filter("clipboard").contains { $0.action == .insertChatCommand("/clipboard") })
+            precondition(CommandPaletteCatalog.filter("zzzznotfound").isEmpty)
+            let paletteFirst = CommandPaletteCatalog.filter("mute").first
+            precondition(paletteFirst?.title.lowercased().contains("mute") == true)
+            precondition(BuddySkillLibrary.helpText().contains("Long-term memory") && BuddySkillLibrary.all.count >= 10)
+            precondition(BuddyVoiceController.spokenText(from: "**Hello** `world`\n```swift\nlet x = 1\n```\nDone").contains("code block omitted"))
+            precondition(!BuddyVoiceController.spokenText(from: "**Hello**").contains("*"))
+            precondition(SlashCommands.all.contains { $0.name == "remind" } && SlashCommands.all.contains { $0.name == "snap" } && SlashCommands.all.contains { $0.name == "meeting" })
+            precondition(HomeActionKind.allCases.contains(.resumeChat) && HomeActionKind.allCases.contains(.help))
+            precondition(PromptBuilder.systemPrompt(persona: .assistant, tier: .large, isLocalOrCluster: false, currentDateString: "test").contains("remember_fact"))
+            precondition(AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"remember_fact","arguments":{"fact":"I like tea"}}</tool_call>"#).first?.name == "remember_fact")
+            print("PASS: memory store, proactive planner/cooldown, command palette filter, skills help, spoken reply text, new slash commands and Home actions")
             let coderTmp = FileManager.default.temporaryDirectory.appendingPathComponent("nb-coder-\(UUID())")
             defer { try? FileManager.default.removeItem(at: coderTmp) }
             let fileURL = coderTmp.appendingPathComponent("demo.swift")
@@ -300,6 +450,68 @@ import SwiftUI
 
     static func verifyCore() {
         setenv("NOTCHBUDDY_VERIFY", "1", 1)
+        do {
+            let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+            let saved = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            defer { UserDefaults.standard.setPersistentDomain(saved, forName: domain) }
+            let pageKeys = [
+                "nb.audioShowArtwork", "nb.audioArtworkSize", "nb.audioShowEqualizer", "nb.audioShowTimeline",
+                "nb.audioUseArtworkTint", "nb.audioShowOutputSwitcher", "nb.audioShowInputSwitcher",
+                "nb.audioShowVolumeSlider", "nb.audioShowPlaybackControls", "nb.audioShowMuteButtons",
+                "nb.calendarShowEvents", "nb.calendarShowReminders", "nb.calendarShowJoinButtons",
+                "nb.calendarUse24Hour", "nb.calendarIncludeOngoing", "nb.calendarLookAheadHours",
+                "nb.calendarDenseRows", "nb.calendarShowReminderDue", "nb.remindersFetchLimit",
+                "nb.clipboardCaptureEnabled", "nb.clipboardMaxEntries", "nb.clipboardShowText",
+                "nb.clipboardShowImages", "nb.clipboardColumns", "nb.clipboardCompactTiles",
+                "nb.filesDefaultPane", "nb.filesShowCache", "nb.filesShowAirDrop", "nb.filesCompactCards",
+                "nb.moreScratchFontSize", "nb.moreScratchMonospaced", "nb.moreTimerPresets", "nb.moreShowMirrorOnOpen"
+            ]
+            for key in pageKeys { UserDefaults.standard.removeObject(forKey: key) }
+            let fresh = BuddyPreferences()
+            precondition(fresh.audioShowArtwork && fresh.audioArtworkSize == .medium && fresh.audioShowEqualizer
+                && fresh.audioShowTimeline && fresh.audioUseArtworkTint && fresh.audioShowOutputSwitcher
+                && fresh.audioShowInputSwitcher && fresh.audioShowVolumeSlider && fresh.audioShowPlaybackControls
+                && fresh.audioShowMuteButtons)
+            precondition(fresh.calendarShowEvents && fresh.calendarShowReminders && fresh.calendarShowJoinButtons
+                && !fresh.calendarUse24Hour && fresh.calendarIncludeOngoing && fresh.calendarLookAheadHours == 14
+                && !fresh.calendarDenseRows && fresh.calendarShowReminderDue && fresh.remindersFetchLimit == 40)
+            precondition(fresh.clipboardMaxEntries == 36 && fresh.clipboardShowText && fresh.clipboardShowImages
+                && fresh.clipboardColumns == 2 && !fresh.clipboardCompactTiles)
+            precondition(fresh.filesDefaultPane == .folders && fresh.filesShowCache && fresh.filesShowAirDrop && !fresh.filesCompactCards)
+            precondition(fresh.moreScratchFontSize == 12 && !fresh.moreScratchMonospaced
+                && fresh.moreTimerPresets == [5, 15, 25] && !fresh.moreShowMirrorOnOpen)
+
+            fresh.audioShowArtwork = false
+            fresh.audioArtworkSize = .large
+            fresh.audioShowPlaybackControls = false
+            fresh.calendarUse24Hour = true
+            fresh.calendarLookAheadHours = 8
+            fresh.calendarDenseRows = true
+            fresh.remindersFetchLimit = 20
+            fresh.clipboardColumns = 3
+            fresh.clipboardMaxEntries = 72
+            fresh.clipboardCompactTiles = true
+            fresh.filesDefaultPane = .actions
+            fresh.filesShowCache = false
+            fresh.moreScratchFontSize = 15
+            fresh.moreScratchMonospaced = true
+            fresh.setMoreTimerPreset(at: 1, minutes: 45)
+            fresh.moreShowMirrorOnOpen = true
+            let reloaded = BuddyPreferences()
+            precondition(!reloaded.audioShowArtwork && reloaded.audioArtworkSize == .large && !reloaded.audioShowPlaybackControls)
+            precondition(reloaded.calendarUse24Hour && reloaded.calendarLookAheadHours == 8 && reloaded.calendarDenseRows && reloaded.remindersFetchLimit == 20)
+            precondition(reloaded.clipboardColumns == 3 && reloaded.clipboardMaxEntries == 72 && reloaded.clipboardCompactTiles)
+            precondition(reloaded.filesDefaultPane == .actions && !reloaded.filesShowCache)
+            precondition(reloaded.moreScratchFontSize == 15 && reloaded.moreScratchMonospaced && reloaded.moreTimerPresets == [5, 45, 25] && reloaded.moreShowMirrorOnOpen)
+
+            let start = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 14, minute: 5))!
+            let meeting = UpcomingMeeting(id: "t", title: "T", startDate: start, endDate: start.addingTimeInterval(1800), calendarColorHex: "#FFFFFF", joinURL: nil, location: nil)
+            UserDefaults.standard.set(true, forKey: "nb.calendarUse24Hour")
+            precondition(meeting.formattedTimeRange().hasPrefix("14:05"))
+            UserDefaults.standard.set(false, forKey: "nb.calendarUse24Hour")
+            precondition(!meeting.formattedTimeRange().hasPrefix("14:05"))
+            print("PASS: audio/calendar/clipboard/files/more settings defaults, persistence, reload and 24-hour time format")
+        }
         precondition(LocalModelScanner.modelsURL(for: "https://lapis.im/api/crew/v1/chat/completions")?.path == "/api/crew/v1/models")
         precondition(LocalModelScanner.modelsURL(for: "https://proxy.example/custom/v1/chat/completions")?.path == "/custom/v1/models")
         let chat = AIChatController()
@@ -978,6 +1190,160 @@ import SwiftUI
         // v2.2.0 Settings → Automations (7:30 AM Morning Brief default)
         state.settingsSection = .automations
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 390), name: "v220-settings-automations.png")
+
+        // v2.2.3 Custom page settings + customized tabs
+        state.prefs.widthPreset = .standard
+        state.isExpanded = true
+        state.selectedTab = .settings
+        for section in [SettingsSection.calendar, .audio, .clipboard, .files, .more] {
+            state.settingsSection = section
+            snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 390), name: "v223-settings-\(section.rawValue.lowercased()).png")
+        }
+
+        state.audio.applyArtwork(sampleArt)
+        state.audio.track = AudioTrackInfo(app: .music, title: "Midnight City", artist: "M83", isPlaying: true, hasTrack: true, position: 84, duration: 243)
+        state.audio.outputDevices = [AudioOutputDevice(id: 1, name: "MacBook Pro Speakers", isDefault: true)]
+        state.audio.inputDevices = [AudioInputDevice(id: 2, name: "MacBook Pro Microphone", isDefault: true)]
+        state.prefs.audioShowArtwork = false
+        state.prefs.audioShowEqualizer = false
+        state.prefs.audioShowTimeline = false
+        state.prefs.audioShowPlaybackControls = false
+        state.prefs.audioShowOutputSwitcher = false
+        state.prefs.audioShowInputSwitcher = false
+        state.prefs.audioShowVolumeSlider = false
+        state.prefs.audioShowMuteButtons = false
+        state.selectedTab = .audio
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-audio-custom-minimal.png")
+        state.prefs.audioShowArtwork = true
+        state.prefs.audioArtworkSize = .large
+        state.prefs.audioShowEqualizer = true
+        state.prefs.audioShowTimeline = true
+        state.prefs.audioShowPlaybackControls = true
+        state.prefs.audioShowOutputSwitcher = true
+        state.prefs.audioShowInputSwitcher = true
+        state.prefs.audioShowVolumeSlider = true
+        state.prefs.audioShowMuteButtons = true
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-audio-custom-large.png")
+        state.prefs.audioArtworkSize = .medium
+
+        state.clipboard.entries = [
+            ClipboardEntry(payload: .text("https://lapis.im/notchbuddy"), timestamp: Date()),
+            ClipboardEntry(payload: .text("func hello() { print(\"hi\") }"), timestamp: Date().addingTimeInterval(-30)),
+            ClipboardEntry(payload: .text("Meeting notes for Tuesday standup and roadmap review"), timestamp: Date().addingTimeInterval(-90))
+        ]
+        state.prefs.clipboardColumns = 3
+        state.prefs.clipboardCompactTiles = true
+        state.prefs.clipboardShowImages = false
+        state.selectedTab = .clipboard
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-clipboard-custom.png")
+        state.prefs.clipboardColumns = 2
+        state.prefs.clipboardCompactTiles = false
+        state.prefs.clipboardShowImages = true
+        state.clipboard.entries = []
+
+        state.prefs.filesDefaultPane = .actions
+        state.prefs.filesShowCache = false
+        state.prefs.filesCompactCards = true
+        state.selectedTab = .files
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-files-custom.png")
+        state.prefs.filesDefaultPane = .folders
+        state.prefs.filesShowCache = true
+        state.prefs.filesCompactCards = false
+
+        state.prefs.moreScratchFontSize = 15
+        state.prefs.moreScratchMonospaced = true
+        state.prefs.moreTimerPresets = [3, 20, 45]
+        state.prefs.scratchpadText = "Ship notes\n- test settings pages\n- update release"
+        state.selectedTab = .tools
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-more-custom.png")
+        state.prefs.moreScratchFontSize = 12
+        state.prefs.moreScratchMonospaced = false
+        state.prefs.moreTimerPresets = [5, 15, 25]
+        state.prefs.scratchpadText = ""
+
+        state.calendar.isAuthorized = true
+        state.calendar.todayEvents = [demoMeeting]
+        state.reminders.isAuthorized = true
+        state.prefs.calendarDenseRows = true
+        state.prefs.calendarShowJoinButtons = false
+        state.prefs.calendarUse24Hour = true
+        state.selectedTab = .calendar
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-calendar-custom.png")
+        state.prefs.calendarShowEvents = false
+        state.prefs.calendarShowReminders = false
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v223-calendar-hidden.png")
+        state.prefs.calendarShowEvents = true
+        state.prefs.calendarShowReminders = true
+        state.prefs.calendarDenseRows = false
+        state.prefs.calendarShowJoinButtons = true
+        state.prefs.calendarUse24Hour = false
+
+        // Buddy automation skill + Skill/MCP/Tool activity shown in chat
+        state.prefs.widthPreset = .standard
+        state.isExpanded = true
+        state.selectedTab = .buddy
+        state.aiChat.sessions = [ChatSession(title: "Automations")]
+        state.aiChat.activeSessionID = state.aiChat.sessions[0].id
+        state.aiChat.messages = [
+            ChatMessage(role: .user, text: "Create a weekday 7:30 AM news briefing automation for me.", attachmentName: nil, timestamp: Date()),
+            ChatMessage(
+                role: .assistant,
+                text: "I created the **Daily News** automation for 7:30 AM on weekdays. It runs while NotchBuddy is open.",
+                attachmentName: nil,
+                toolEvents: [
+                    ToolEvent(toolName: "manage_automations", summary: "Created automation \"Daily News\" · Weekdays · 7:30 AM", succeeded: true),
+                    ToolEvent(toolName: "mcp_linear_workspace_list_issues", summary: "linear_workspace_list_issues", succeeded: true),
+                    ToolEvent(toolName: "web_search", summary: "Searched \"tech news\"", succeeded: true)
+                ],
+                timestamp: Date()
+            )
+        ]
+        snapshot(BuddyChatTabView(state: state).padding(18).background(.black), size: NSSize(width: 820, height: 520), name: "v224-buddy-automation-skill.png")
+        state.aiChat.sessions[0].isSending = true
+        state.aiChat.sessions[0].activeToolStatus = "Update automation \"Daily News\"…"
+        state.aiChat.sessions[0].activeToolKind = "Skill · manage_automations"
+        state.aiChat.messages[0].text = "Change the Daily News briefing to 8:00 AM."
+        state.aiChat.messages[1].text = ""
+        snapshot(BuddyChatTabView(state: state).padding(18).background(.black), size: NSSize(width: 820, height: 520), name: "v224-buddy-skill-running.png")
+        state.aiChat.sessions[0].isSending = false
+        state.aiChat.sessions[0].activeToolStatus = nil
+        state.aiChat.sessions[0].activeToolKind = nil
+
+        // Home quick chat: animated buddy in the header + inline slash completion sample
+        state.prefs.widthPreset = .standard
+        state.isExpanded = true
+        state.selectedTab = .home
+        state.showMirror = false
+        state.audio.track = AudioTrackInfo(app: .system, title: "", isPlaying: false, hasTrack: false)
+        snapshot(HomeTabView(state: state).padding(14).background(.black), size: NSSize(width: 720, height: 320), name: "v224-home-quickchat-buddy.png")
+        let demoOptions = SlashCommands.matches(for: "/c")
+        snapshot(
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Quick chat inline completion").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                    HStack(spacing: 6) {
+                        Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.62))
+                        ZStack(alignment: .leading) {
+                            Text("/c").font(.system(size: 12)).foregroundStyle(.white.opacity(0.95))
+                            InlineSlashCompletionView(options: demoOptions, selectedIndex: 1, fontSize: 12, accent: .purple)
+                                .padding(.leading, commandInputTextWidth("/c", fontSize: 12) + 5)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.circle.fill").foregroundStyle(.purple)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Full chat popup completion").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                    SlashCommandPopupView(options: demoOptions, selectedIndex: 0, accent: .purple)
+                }
+            }
+            .padding(16)
+            .background(.black),
+            size: NSSize(width: 420, height: 310),
+            name: "v224-slash-completion-styles.png"
+        )
 
         state.stop()
         print("Rendered UI verification snapshots to \(path)")

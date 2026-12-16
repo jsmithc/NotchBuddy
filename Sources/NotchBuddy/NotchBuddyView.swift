@@ -731,23 +731,27 @@ struct NotchBuddyView: View {
 
             // Active Tab Content (exact 12pt uniform margin inside NotchShape left/right/bottom walls)
             Group {
-                switch state.selectedTab {
-                case .home:
-                    HomeTabView(state: state)
-                case .calendar:
-                    CalendarRemindersTabView(state: state)
-                case .audio:
-                    AudioTabView(state: state)
-                case .clipboard:
-                    ClipboardTabView(state: state)
-                case .files:
-                    FilesTabView(state: state)
-                case .buddy:
-                    BuddyChatTabView(state: state)
-                case .tools:
-                    ToolsTabView(state: state)
-                case .settings:
-                    CustomizeTabView(state: state)
+                if state.isCommandPaletteOpen {
+                    CommandPaletteView(state: state)
+                } else {
+                    switch state.selectedTab {
+                    case .home:
+                        HomeTabView(state: state)
+                    case .calendar:
+                        CalendarRemindersTabView(state: state)
+                    case .audio:
+                        AudioTabView(state: state)
+                    case .clipboard:
+                        ClipboardTabView(state: state)
+                    case .files:
+                        FilesTabView(state: state)
+                    case .buddy:
+                        BuddyChatTabView(state: state)
+                    case .tools:
+                        ToolsTabView(state: state)
+                    case .settings:
+                        CustomizeTabView(state: state)
+                    }
                 }
             }
             .padding(.horizontal, sidePadding)

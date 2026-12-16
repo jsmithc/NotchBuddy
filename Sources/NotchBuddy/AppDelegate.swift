@@ -171,6 +171,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 panel.makeKeyAndOrderFront(nil)
             }
 
+        case "palette":
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            state.openCommandPalette()
+
         case "agent":
             let tool = query("tool") ?? query("name") ?? "Codex"
             let agentState = query("state") ?? query("status") ?? "done"
@@ -265,6 +270,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.state.selectionActions.triggerFromHotkey()
             self.panel.orderFrontRegardless()
             self.syncPanelInteraction()
+        }
+        hotkeys.onOpenPalette = { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.panel.makeKeyAndOrderFront(nil)
+            self.state.openCommandPalette()
         }
         hotkeys.register()
     }
@@ -479,6 +490,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             } else {
                 // The mouse left the notch: drop text-field focus so the panel can collapse.
+                if state.isCommandPaletteOpen {
+                    state.closeCommandPalette()
+                }
                 if state.isTypingFieldActive {
                     state.isTypingFieldActive = false
                     panel.makeFirstResponder(nil)
@@ -550,6 +564,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         customizeItem.target = self
         menu.addItem(customizeItem)
 
+        let paletteItem = NSMenuItem(title: "Command Palette...", action: #selector(openPalette), keyEquivalent: "")
+        paletteItem.target = self
+        menu.addItem(paletteItem)
+
+        let helpItem = NSMenuItem(title: "Help & What's New...", action: #selector(openHelp), keyEquivalent: "")
+        helpItem.target = self
+        menu.addItem(helpItem)
+
+        let permissionsItem = NSMenuItem(title: "Permissions...", action: #selector(openPermissions), keyEquivalent: "")
+        permissionsItem.target = self
+        menu.addItem(permissionsItem)
+
         let hudPermItem = NSMenuItem(title: "Hide Native macOS HUD (Accessibility)...", action: #selector(grantHUDPermission), keyEquivalent: "")
         hudPermItem.target = self
         menu.addItem(hudPermItem)
@@ -572,6 +598,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openCustomize() {
+        state.expand(tab: .settings)
+    }
+
+    @objc private func openPalette() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        state.openCommandPalette()
+    }
+
+    @objc private func openHelp() {
+        state.settingsSection = .help
+        state.expand(tab: .settings)
+    }
+
+    @objc private func openPermissions() {
+        state.settingsSection = .permissions
         state.expand(tab: .settings)
     }
 

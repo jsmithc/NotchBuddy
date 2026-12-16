@@ -57,6 +57,7 @@ struct ChatSession: Identifiable, Codable {
     var isStreamingText: Bool = false
     var loadingStatus: String?
     var activeToolStatus: String?
+    var activeToolKind: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, messages, draft, pendingAttachment, persona, createdAt, updatedAt
@@ -254,6 +255,10 @@ final class AIChatController {
         sessions.indices.contains(activeIndex) ? sessions[activeIndex].activeToolStatus : nil
     }
 
+    var activeToolKind: String? {
+        sessions.indices.contains(activeIndex) ? sessions[activeIndex].activeToolKind : nil
+    }
+
     var isStreamingText: Bool {
         sessions.indices.contains(activeIndex) ? sessions[activeIndex].isStreamingText : false
     }
@@ -283,13 +288,15 @@ final class AIChatController {
     var onApplyCustomStyle: (@MainActor @Sendable (CustomBuddyStyle) -> Void)?
     var onConnectedToolCall: (@MainActor @Sendable (String, [String: String]) async -> ToolExecutionResult?)?
     var connectedToolSchemasProvider: (@MainActor () -> [[String: Any]])?
+    var onAnswerFinished: (@MainActor (String) -> Void)?
+    var systemPromptSuffixProvider: (@MainActor () -> String)?
 
     init() {
         let initial = ChatSession()
         self.sessions = [initial]
         self.activeSessionID = initial.id
         if let data = try? Data(contentsOf: archiveURL), var restored = try? JSONDecoder().decode([ChatSession].self, from: data), !restored.isEmpty {
-            for idx in restored.indices { restored[idx].isSending = false; restored[idx].activeToolStatus = nil; restored[idx].loadingStatus = nil }
+            for idx in restored.indices { restored[idx].isSending = false; restored[idx].activeToolStatus = nil; restored[idx].activeToolKind = nil; restored[idx].loadingStatus = nil }
             self.sessions = restored
             self.activeSessionID = restored[0].id
         }
@@ -326,13 +333,232 @@ final class AIChatController {
     }
 
     func clear() {
-        cancel()
-        guard sessions.indices.contains(activeIndex) else { return }
-        sessions[activeIndex].messages.removeAll()
-        sessions[activeIndex].pendingAttachment = nil
-        sessions[activeIndex].activeToolStatus = nil
-        sessions[activeIndex].title = "New Chat"
-        sessions[activeIndex].updatedAt = Date()
+        clear(sessionID: activeSessionID)
+    }
+
+    func clear(sessionID: UUID) {
+        tasks[sessionID]?.cancel()
+        tasks[sessionID] = nil
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        if sessionID == activeSessionID { cancel() }
+        sessions[idx].messages.removeAll()
+        sessions[idx].pendingAttachment = nil
+        sessions[idx].activeToolStatus = nil
+        sessions[idx].activeToolKind = nil
+        sessions[idx].loadingStatus = nil
+        sessions[idx].isSending = false
+        sessions[idx].isStreamingText = false
+        sessions[idx].title = "New Chat"
+        sessions[idx].updatedAt = Date()
+    }
+
+    // MARK: - Slash Commands
+
+    /// Runs a typed slash command in a session. UI callers use this before sending text to the model.
+    @discardableResult
+    func runSlashCommand(_ raw: String, using prefs: BuddyPreferences, in explicitSessionID: UUID? = nil) async -> SlashCommandOutcome {
+        let targetID = explicitSessionID ?? activeSessionID
+        guard let idx = sessions.firstIndex(where: { $0.id == targetID }) else { return .notACommand }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return .notACommand }
+
+        guard let parsed = SlashCommands.command(from: trimmed) else {
+            let firstToken = trimmed.split(separator: " ").first.map(String.init) ?? trimmed
+            if trimmed.contains(" ") { return .notACommand }
+            appendLocalCommandExchange(
+                sessionID: targetID,
+                raw: trimmed,
+                reply: "Unknown command `\(firstToken)`. Type `/help` to see all commands.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Unknown command", succeeded: false)
+            )
+            return .handled
+        }
+
+        if sessions[idx].isSending {
+            tasks[targetID]?.cancel()
+            tasks[targetID] = nil
+            sessions[idx].isSending = false
+            sessions[idx].isStreamingText = false
+            sessions[idx].activeToolStatus = nil
+            sessions[idx].activeToolKind = nil
+            sessions[idx].loadingStatus = nil
+        }
+
+        switch parsed.command.name {
+        case "new":
+            let newID = newChat(persona: sessions[idx].persona)
+            return .newSession(newID)
+        case "clear":
+            clear(sessionID: targetID)
+            return .handled
+        default:
+            let result = await executeSlashCommand(name: parsed.command.name, args: parsed.args, prefs: prefs, sessionID: targetID)
+            appendLocalCommandExchange(sessionID: targetID, raw: trimmed, reply: result.output, event: result.event)
+            return .handled
+        }
+    }
+
+    private func appendLocalCommandExchange(sessionID: UUID, raw: String, reply: String, event: ToolEvent?) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        if sessions[idx].messages.isEmpty || sessions[idx].title == "New Chat" {
+            sessions[idx].title = Self.makeTitle(from: raw, attachmentName: nil)
+        }
+        sessions[idx].pendingAttachment = nil
+        sessions[idx].draft = ""
+        sessions[idx].messages.append(ChatMessage(role: .user, text: raw, attachmentName: nil, timestamp: Date()))
+        var assistant = ChatMessage(role: .assistant, text: reply, attachmentName: nil, timestamp: Date())
+        if let event { assistant.toolEvents = [event] }
+        sessions[idx].messages.append(assistant)
+        sessions[idx].updatedAt = Date()
+    }
+
+    private func slashUsageResult(for command: SlashCommand) -> ToolExecutionResult {
+        ToolExecutionResult(
+            output: "Usage: `\(command.usage)`\n\(command.summary).",
+            event: ToolEvent(toolName: "run_chat_command", summary: "Usage: \(command.token)", succeeded: false)
+        )
+    }
+
+    private func executeSlashCommand(name: String, args: String, prefs: BuddyPreferences, sessionID: UUID) async -> ToolExecutionResult {
+        let command = SlashCommands.all.first(where: { $0.name == name })
+        let trimmedArgs = args.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch name {
+        case "help":
+            return ToolExecutionResult(
+                output: SlashCommands.helpText(),
+                event: ToolEvent(toolName: "run_chat_command", summary: "Showed slash commands", succeeded: true)
+            )
+        case "time":
+            return await executeToolForSlashCommand(name: "get_current_time", arguments: [:])
+        case "clipboard":
+            return await executeToolForSlashCommand(name: "get_clipboard", arguments: [:])
+        case "screen":
+            return await executeToolForSlashCommand(name: "capture_screen", arguments: ["mode": "full"])
+        case "search":
+            guard !trimmedArgs.isEmpty else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            return await executeToolForSlashCommand(name: "web_search", arguments: ["query": trimmedArgs])
+        case "fetch":
+            guard !trimmedArgs.isEmpty else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            var url = trimmedArgs
+            if !url.lowercased().hasPrefix("http://") && !url.lowercased().hasPrefix("https://") { url = "https://" + url }
+            return await executeToolForSlashCommand(name: "fetch_url", arguments: ["url": url])
+        case "calc":
+            guard !trimmedArgs.isEmpty else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            return await executeToolForSlashCommand(name: "calculate", arguments: ["expression": trimmedArgs])
+        case "timer":
+            let digits = trimmedArgs.lowercased().replacingOccurrences(of: "minutes", with: "").replacingOccurrences(of: "min", with: "").replacingOccurrences(of: "m", with: "").trimmingCharacters(in: .whitespaces)
+            guard let mins = Int(digits), mins > 0, mins <= 600 else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            return await executeToolForSlashCommand(name: "run_macos_action", arguments: ["action": "start_timer:\(mins)"])
+        case "mute":
+            return await executeToolForSlashCommand(name: "run_macos_action", arguments: ["action": "mute"])
+        case "unmute":
+            return await executeToolForSlashCommand(name: "run_macos_action", arguments: ["action": "unmute"])
+        case "automations":
+            return await executeToolForSlashCommand(name: "manage_automations", arguments: ["action": "list"])
+        case "meeting":
+            return await executeToolForSlashCommand(name: "get_calendar_events", arguments: [:])
+        case "remind":
+            guard !trimmedArgs.isEmpty else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            return await executeToolForSlashCommand(name: "add_reminder", arguments: ["title": trimmedArgs])
+        case "snap":
+            let mode = trimmedArgs.lowercased()
+            let action: String
+            switch mode {
+            case "left", "l": action = "window_left"
+            case "right", "r": action = "window_right"
+            case "max", "full", "maximize", "m": action = "window_max"
+            default: return slashUsageResult(for: command ?? SlashCommands.all[0])
+            }
+            return await executeToolForSlashCommand(name: "run_macos_action", arguments: ["action": action])
+        case "remember":
+            guard !trimmedArgs.isEmpty else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            return await executeToolForSlashCommand(name: "remember_fact", arguments: ["fact": trimmedArgs])
+        case "memory":
+            return await executeToolForSlashCommand(name: "list_memories", arguments: [:])
+        case "skills":
+            return ToolExecutionResult(
+                output: BuddySkillLibrary.helpText(),
+                event: ToolEvent(toolName: "run_chat_command", summary: "Showed Buddy skills", succeeded: true)
+            )
+        default:
+            return ToolExecutionResult(
+                output: "Unknown command `/\(name)`. Type `/help` to see all commands.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Unknown command", succeeded: false)
+            )
+        }
+    }
+
+    private func executeToolForSlashCommand(name: String, arguments: [String: String]) async -> ToolExecutionResult {
+        let call = ParsedToolCall(id: "slash_\(UUID().uuidString.prefix(8))", name: name, arguments: arguments)
+        let timerCallback = onStartTimerMinutes
+        let connectedToolCallback = onConnectedToolCall
+        return await AgentTools.execute(
+            call,
+            onMacAction: { action in
+                await MainActor.run {
+                    if action.lowercased().hasPrefix("start_timer:") {
+                        let minsStr = String(action.dropFirst("start_timer:".count)).trimmingCharacters(in: .whitespaces)
+                        let mins = max(1, Int(minsStr) ?? 15)
+                        timerCallback?(mins)
+                        return "Started \(mins)-minute timer in NotchBuddy."
+                    }
+                    return AgentTools.defaultMacAction(action)
+                }
+            },
+            onDesignStyle: nil,
+            onConnectedTool: { name, args in
+                guard let connectedToolCallback else { return nil }
+                return await connectedToolCallback(name, args)
+            }
+        )
+    }
+
+    /// Tool handler for `run_chat_command`: lets Buddy run the same slash-command actions directly.
+    func runChatCommandTool(_ commandText: String, using prefs: BuddyPreferences, sessionID: UUID, keepPlaceholderID: UUID? = nil) async -> ToolExecutionResult {
+        var trimmed = commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return ToolExecutionResult(
+                output: "Missing command. " + SlashCommands.helpText(),
+                event: ToolEvent(toolName: "run_chat_command", summary: "Missing command", succeeded: false)
+            )
+        }
+        if !trimmed.hasPrefix("/") { trimmed = "/" + trimmed }
+        guard let parsed = SlashCommands.command(from: trimmed) else {
+            return ToolExecutionResult(
+                output: "Unknown command `\(trimmed)`. " + SlashCommands.helpText(),
+                event: ToolEvent(toolName: "run_chat_command", summary: "Unknown command", succeeded: false)
+            )
+        }
+        switch parsed.command.name {
+        case "new":
+            let currentPersona = sessions.first(where: { $0.id == sessionID })?.persona ?? persona
+            let newID = newChat(persona: currentPersona)
+            appendLocalCommandExchange(
+                sessionID: newID,
+                raw: "/new",
+                reply: "Started a new chat. The previous conversation is saved in your chat list.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Started a new chat", succeeded: true)
+            )
+            return ToolExecutionResult(
+                output: "Started a new chat.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Started a new chat", succeeded: true)
+            )
+        case "clear":
+            if let idx = sessions.firstIndex(where: { $0.id == sessionID }) {
+                let keep = keepPlaceholderID.flatMap { id in sessions[idx].messages.first(where: { $0.id == id }) }
+                sessions[idx].messages.removeAll()
+                if let keep { sessions[idx].messages.append(keep) }
+                sessions[idx].title = "New Chat"
+                sessions[idx].updatedAt = Date()
+            }
+            return ToolExecutionResult(
+                output: "Cleared this chat's messages.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Cleared chat", succeeded: true)
+            )
+        default:
+            return await executeSlashCommand(name: parsed.command.name, args: parsed.args, prefs: prefs, sessionID: sessionID)
+        }
     }
 
     func attach(_ attachment: ChatAttachment, to explicitSessionID: UUID? = nil) {
@@ -462,6 +688,7 @@ final class AIChatController {
         sessions[sessionIdx].isSending = true
         sessions[sessionIdx].isStreamingText = false
         sessions[sessionIdx].activeToolStatus = nil
+        sessions[sessionIdx].activeToolKind = nil
         sessions[sessionIdx].updatedAt = Date()
 
         let history = sessions[sessionIdx].messages.filter { $0.role != .error && $0.id != targetID }
@@ -472,6 +699,7 @@ final class AIChatController {
         let connectedToolCallback = onConnectedToolCall
         let extraSchemas = connectedToolSchemasProvider?() ?? []
         let extraSchemasData = extraSchemas.isEmpty ? nil : (try? JSONSerialization.data(withJSONObject: extraSchemas))
+        let systemPromptSuffix = systemPromptSuffixProvider?() ?? ""
 
         let idleSeconds = prefs.localIdleSeconds
         mutateSession(targetSessionID) { $0.loadingStatus = "Choosing Buddy connection…" }
@@ -513,6 +741,7 @@ final class AIChatController {
                     buddyName: buddyName,
                     history: history,
                     latestAttachment: attachment,
+                    systemSuffix: systemPromptSuffix,
                     onMacAction: { action in
                         await MainActor.run {
                             if action.lowercased().hasPrefix("start_timer:") {
@@ -532,6 +761,14 @@ final class AIChatController {
                     },
                     extraOpenAIToolsData: extraSchemasData,
                     onConnectedTool: { name, args in
+                        if name == "run_chat_command" {
+                            return await self.runChatCommandTool(
+                                args["command"] ?? "",
+                                using: prefs,
+                                sessionID: targetSessionID,
+                                keepPlaceholderID: targetID
+                            )
+                        }
                         guard let connectedToolCallback else { return nil }
                         return await connectedToolCallback(name, args)
                     },
@@ -544,6 +781,11 @@ final class AIChatController {
                                     $0.isStreamingText = false
                                 }
                             }
+                        }
+                    },
+                    onToolKind: { kind in
+                        await MainActor.run {
+                            self.mutateSession(targetSessionID) { $0.activeToolKind = kind }
                         }
                     },
                     onToolEvent: { event in
@@ -588,12 +830,15 @@ final class AIChatController {
                             session.messages[idx].text = "(No response received)"
                         }
                         session.activeToolStatus = nil
+                        session.activeToolKind = nil
                         session.isSending = false
                         session.isStreamingText = false
                         session.updatedAt = Date()
                     }
                     self.recentHappyBurst = true
                     self.showTransientCompletion(label: "Done", succeeded: true)
+                    let finalText = self.sessions.first(where: { $0.id == targetSessionID })?.messages.first(where: { $0.id == targetID })?.text ?? ""
+                    if !finalText.isEmpty { self.onAnswerFinished?(finalText) }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
                         self?.recentHappyBurst = false
                     }
@@ -601,11 +846,13 @@ final class AIChatController {
             } catch {
                 let cancelled = Task.isCancelled
                 if !cancelled, let submittedProvider { self.onProviderFailure?(submittedProvider) }
+                if !cancelled { DiagnosticsLog.append("Chat error (\(submittedProvider?.rawValue ?? "unknown")): \(error.localizedDescription)") }
                 await MainActor.run {
                     self.mutateSession(targetSessionID) { session in
                         session.messages.removeAll { $0.id == targetID && $0.text.isEmpty }
                         if !cancelled { session.messages.append(ChatMessage(role: .error, text: error.localizedDescription, attachmentName: nil, timestamp: Date())) }
                         session.activeToolStatus = nil
+                        session.activeToolKind = nil
                         session.isSending = false
                         session.isStreamingText = false
                         session.updatedAt = Date()
@@ -653,11 +900,13 @@ final class AIChatController {
         buddyName: String = "Buddy",
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
+        systemSuffix: String = "",
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         extraOpenAIToolsData: Data? = nil,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
+        onToolKind: (@Sendable (String?) async -> Void)? = nil,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
         onTextUpdate: @escaping @Sendable (String) async -> Void
@@ -673,7 +922,7 @@ final class AIChatController {
             isLocalOrCluster: (provider == .local || provider == .lapis),
             currentDateString: df.string(from: Date()),
             useXMLToolFallback: provider == .lapisCrew
-        ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData)
+        ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData) + systemSuffix
 
         switch provider {
         case .local, .lapis, .lapisCrew, .openAICompatible:
@@ -688,11 +937,13 @@ final class AIChatController {
                 systemPrompt: systemPrompt,
                 history: history,
                 latestAttachment: latestAttachment,
+                systemSuffix: systemSuffix,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
                 onConnectedTool: onConnectedTool,
                 onToolStatus: onToolStatus,
+                onToolKind: onToolKind,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
                 onTextUpdate: onTextUpdate
@@ -711,6 +962,7 @@ final class AIChatController {
                 extraOpenAIToolsData: extraOpenAIToolsData,
                 onConnectedTool: onConnectedTool,
                 onToolStatus: onToolStatus,
+                onToolKind: onToolKind,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
                 onTextUpdate: onTextUpdate
@@ -729,6 +981,7 @@ final class AIChatController {
                 extraOpenAIToolsData: extraOpenAIToolsData,
                 onConnectedTool: onConnectedTool,
                 onToolStatus: onToolStatus,
+                onToolKind: onToolKind,
                 onToolEvent: onToolEvent,
                 onResetAnswerText: onResetAnswerText,
                 onTextUpdate: onTextUpdate
@@ -751,11 +1004,13 @@ final class AIChatController {
         systemPrompt: String,
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
+        systemSuffix: String = "",
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
+        onToolKind: (@Sendable (String?) async -> Void)? = nil,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
         onTextUpdate: @escaping @Sendable (String) async -> Void
@@ -819,6 +1074,8 @@ final class AIChatController {
                 },
                 onVisibleText: { visible in
                     await onToolStatus(nil)
+            await onToolKind?(nil)
+                    await onToolKind?(nil)
                     await onTextUpdate(visible)
                 }
             )
@@ -841,7 +1098,7 @@ final class AIChatController {
                         isLocalOrCluster: (provider == .local || provider == .lapis),
                         currentDateString: currentDateString,
                         useXMLToolFallback: true
-                    ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData)
+                    ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData) + systemSuffix
                 ]
                 continue
             }
@@ -877,6 +1134,7 @@ final class AIChatController {
                 var capturedImages: [Data] = []
                 for tc in toolCalls.prefix(maxCallsPerRound) {
                     await onToolStatus(statusLabel(for: tc))
+                    await onToolKind?(toolKindLabel(for: tc.name))
                     let exec = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
@@ -923,6 +1181,7 @@ final class AIChatController {
                 var capturedImages: [Data] = []
                 for tc in toolCalls.prefix(maxCallsPerRound) {
                     await onToolStatus(statusLabel(for: tc))
+                    await onToolKind?(toolKindLabel(for: tc.name))
                     let exec = await AgentTools.execute(tc, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
@@ -947,6 +1206,7 @@ final class AIChatController {
                 }
             }
             await onToolStatus(nil)
+            await onToolKind?(nil)
         }
     }
 
@@ -1258,6 +1518,7 @@ final class AIChatController {
         extraOpenAIToolsData: Data?,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
+        onToolKind: (@Sendable (String?) async -> Void)? = nil,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
         onTextUpdate: @escaping @Sendable (String) async -> Void
@@ -1367,6 +1628,7 @@ final class AIChatController {
             var toolResults: [[String: Any]] = []
             for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
+                    await onToolKind?(toolKindLabel(for: tc.name))
                 let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
@@ -1391,6 +1653,7 @@ final class AIChatController {
             }
             apiMessages.append(["role": "user", "content": toolResults])
             await onToolStatus(nil)
+            await onToolKind?(nil)
         }
     }
 
@@ -1409,6 +1672,7 @@ final class AIChatController {
         extraOpenAIToolsData: Data?,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)?,
         onToolStatus: @escaping @Sendable (String?) async -> Void,
+        onToolKind: (@Sendable (String?) async -> Void)? = nil,
         onToolEvent: @escaping @Sendable (ToolEvent) async -> Void,
         onResetAnswerText: @escaping @Sendable () async -> Void,
         onTextUpdate: @escaping @Sendable (String) async -> Void
@@ -1515,6 +1779,7 @@ final class AIChatController {
             var responseParts: [[String: Any]] = []
             for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
+                    await onToolKind?(toolKindLabel(for: tc.name))
                 let exec = await AgentTools.execute(tc, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
@@ -1534,6 +1799,7 @@ final class AIChatController {
             }
             contents.append(["role": "user", "parts": responseParts])
             await onToolStatus(nil)
+            await onToolKind?(nil)
         }
     }
 
@@ -1553,14 +1819,38 @@ final class AIChatController {
         case "get_clipboard": return "Reading clipboard…"
         case "run_macos_action": return "Running \(call.arguments["action"] ?? "action")…"
         case "design_buddy_style": return "Designing \(call.arguments["name"] ?? "new look")…"
-        case "calendar_today": return "Checking Calendar…"
-        case "reminders_list": return "Checking Reminders…"
-        case "reminders_add": return "Adding reminder…"
-        case "gmail_unread": return "Checking Gmail…"
-        case "github_status": return "Checking GitHub…"
+        case "manage_automations":
+            let action = call.arguments["action"] ?? "update"
+            if action == "list" { return "Listing automations…" }
+            let title = call.arguments["new_title"] ?? call.arguments["title"] ?? call.arguments["match"] ?? call.arguments["id"] ?? ""
+            return title.isEmpty ? "\(action.capitalized) automation…" : "\(action.capitalized) automation \"\(title)\"…"
+        case "run_chat_command":
+            let command = call.arguments["command"] ?? "command"
+            return "Running \(command.hasPrefix("/") ? command : "/" + command)…"
+        case "get_calendar_events", "calendar_today": return "Checking Calendar…"
+        case "list_reminders", "reminders_list": return "Checking Reminders…"
+        case "add_reminder", "reminders_add": return "Adding reminder…"
+        case "remember_fact": return "Saving memory…"
+        case "list_memories": return "Reading memory…"
+        case "forget_fact": return "Forgetting memory…"
+        case "check_gmail", "gmail_unread": return "Checking Gmail…"
+        case "check_github", "github_status": return "Checking GitHub…"
         default:
-            if call.name.hasPrefix("mcp_") { return "Running MCP tool \(call.name)…" }
+            if call.name.hasPrefix("mcp_") {
+                let short = String(call.name.dropFirst(4))
+                return "Running MCP tool \(short)…"
+            }
             return "Running \(call.name)…"
         }
+    }
+
+    /// Human-readable kind label shown in chat while a skill, MCP tool, or built-in tool runs.
+    nonisolated static func toolKindLabel(for name: String) -> String {
+        if name.hasPrefix("mcp_") { return "MCP · \(String(name.dropFirst(4)))" }
+        if name == "manage_automations" { return "Skill · manage_automations" }
+        if name == "run_chat_command" { return "Skill · run_chat_command" }
+        if name == "design_buddy_style" { return "Skill · design_buddy_style" }
+        if name == "remember_fact" || name == "list_memories" || name == "forget_fact" { return "Skill · memory" }
+        return "Tool · \(name)"
     }
 }

@@ -61,7 +61,7 @@ struct UpcomingMeeting: Identifiable, Equatable {
 
     func formattedTimeRange() -> String {
         let df = DateFormatter()
-        df.dateFormat = "h:mm a"
+        df.dateFormat = UserDefaults.standard.bool(forKey: "nb.calendarUse24Hour") ? "H:mm" : "h:mm a"
         return "\(df.string(from: startDate)) – \(df.string(from: endDate))"
     }
 }
@@ -190,6 +190,7 @@ final class CalendarMeetingController {
     }
 
     func refresh() {
+        if ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] == "1", isAuthorized, !todayEvents.isEmpty { return }
         checkAuthorizationStatus()
         guard isAuthorized else {
             imminentMeeting = nil
@@ -200,10 +201,13 @@ final class CalendarMeetingController {
 
         let now = Date()
         let lookback = now.addingTimeInterval(-45 * 60)
-        let endOfDay = Calendar.current.date(byAdding: .hour, value: 14, to: now) ?? now.addingTimeInterval(14 * 3600)
+        let storedLookAhead = UserDefaults.standard.integer(forKey: "nb.calendarLookAheadHours")
+        let lookAheadHours = storedLookAhead > 0 ? min(max(storedLookAhead, 1), 24) : 14
+        let includeOngoing = UserDefaults.standard.object(forKey: "nb.calendarIncludeOngoing") as? Bool ?? true
+        let endOfDay = Calendar.current.date(byAdding: .hour, value: lookAheadHours, to: now) ?? now.addingTimeInterval(Double(lookAheadHours) * 3600)
         let predicate = store.predicateForEvents(withStart: lookback, end: endOfDay, calendars: nil)
         let events = store.events(matching: predicate)
-            .filter { $0.endDate > now && $0.startDate < endOfDay }
+            .filter { $0.endDate > now && $0.startDate < endOfDay && (includeOngoing || $0.startDate >= now) }
             .sorted { $0.startDate < $1.startDate }
 
         let mapped: [UpcomingMeeting] = events.map { ev in

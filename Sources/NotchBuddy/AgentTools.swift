@@ -74,7 +74,7 @@ enum PromptBuilder {
         let personaDirective: String = {
             switch persona {
             case .assistant:
-                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on talking naturally with the user and helping with quick everyday tasks. Format answers in clean Markdown made for a compact panel: short headings, tight bullet lists, bold key facts, and fenced code blocks with a language tag (```lang) for code or multiline commands. Keep the structure easy to scan and avoid raw walls of text. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `design_buddy_style`), but ONLY call a tool when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, or a Buddy style change — for normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
+                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on talking naturally with the user and helping with quick everyday tasks. Format answers in clean Markdown made for a compact panel: short headings, tight bullet lists, bold key facts, and fenced code blocks with a language tag (```lang) for code or multiline commands. Keep the structure easy to scan and avoid raw walls of text. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`), but ONLY call a tool when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, a Buddy style change, or creating/editing a scheduled automation — for normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
             case .coder, .concise:
                 return ""
             }
@@ -92,7 +92,7 @@ enum PromptBuilder {
             1. For regular conversation, opinions, brainstorming, or general help, reply directly and warmly without calling tools.
             2. NEVER guess or hallucinate real-world facts, winners, dates, software versions, prices, specs, people, or news.
             3. Follow this exact 4-step reasoning loop (keep internal thoughts brief, 2–4 short lines):
-               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`.
+               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Asked to create, change, pause, or remove a scheduled task, reminder prompt, or recurring briefing? Call `manage_automations`. Asked to remember, list, or forget a personal fact? Call `remember_fact`, `list_memories`, or `forget_fact`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`. Asked to run a slash command or do a chat command action (/help, /new, /clear, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills)? Call `run_chat_command`.
                - STEP 2 (ACT): When a tool is needed, invoke it right away with a clean, specific query/expression. Do not write a guessed answer before calling the tool.
                - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output.
                - STEP 4 (ANSWER): Write a direct, helpful answer citing the source domain/title when using web search. If unverified, say so explicitly.\(xmlFallbackNote)
@@ -115,7 +115,7 @@ enum PromptBuilder {
             \(personaDirective)
             Today: \(currentDateString).
             \(styleGuide)
-            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`), and `design_buddy_style` when asked to style yourself. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
+            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`, `window_left`, `window_right`, `window_max`), `design_buddy_style` when asked to style yourself, `manage_automations` when asked to create or edit a scheduled automation, prompt, or recurring briefing, and `remember_fact` / `list_memories` / `forget_fact` when asked about personal memories. Use `run_chat_command` when the user asks to run a slash command such as /help, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills, /new, or /clear. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
             """
         }
     }
@@ -128,7 +128,7 @@ enum PromptBuilder {
         xmlFallbackNote: String,
         concise: Bool
     ) -> String {
-        let toolList = "`list_dir`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `design_buddy_style`"
+        let toolList = "`list_dir`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
         let roleDescription = concise
             ? "\(name) (NotchBuddy Coder — Concise), an autonomous macOS software engineering agent with the full Coder workflow and tools. Match Coder mode's engineering depth and autonomy when a task needs files, commands, or code changes, but keep every user-facing reply extremely concise: at most 3 short sentences total, or at most 3 tight bullets with no heading, intro line, or closing summary. Never add extra sections or filler. For simple explanations, rewrites, or summaries, answer directly without tool calls."
             : "\(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode."
@@ -274,7 +274,12 @@ enum AgentTools {
                 ],
                 required: ["action"]
             ),
-            designBuddyToolDef
+            runChatCommandToolDef,
+            manageAutomationsToolDef,
+            designBuddyToolDef,
+            rememberFactToolDef,
+            listMemoriesToolDef,
+            forgetFactToolDef
         ]
 
         if persona.isCoderFamily {
@@ -343,6 +348,73 @@ enum AgentTools {
                 required: ["command"]
             )
         ]
+    }
+
+    private static var runChatCommandToolDef: [String: Any] {
+        toolDef(
+            name: "run_chat_command",
+            description: "Run a built-in NotchBuddy chat slash command so you can do the same actions as the user's / commands: help, new, clear, time, clipboard, search <query>, fetch <url>, screen, calc <expr>, timer <minutes>, mute, unmute, automations, meeting, remind <text>, snap <left|right|max>, remember <fact>, memory, or skills. Put the full slash command in 'command' (for example '/search cats' or '/calc 2+2').",
+            params: [
+                "command": ["type": "string", "description": "Slash command text such as '/help', '/time', '/clipboard', '/search cats', '/fetch apple.com', '/screen', '/calc 2+2', '/timer 10', '/mute', '/unmute', '/automations', '/meeting', '/remind call mom', '/snap left', '/remember I like tea', '/memory', '/skills', '/new', or '/clear'"]
+            ],
+            required: ["command"]
+        )
+    }
+
+    private static var rememberFactToolDef: [String: Any] {
+        toolDef(
+            name: "remember_fact",
+            description: "Save a durable fact about the user to long-term memory when they ask you to remember something (preferences, names, routines, important details).",
+            params: [
+                "fact": ["type": "string", "description": "Short, clear fact to remember, e.g. 'Prefers short answers'"]
+            ],
+            required: ["fact"]
+        )
+    }
+
+    private static var listMemoriesToolDef: [String: Any] {
+        toolDef(
+            name: "list_memories",
+            description: "List the facts saved in the user's long-term Buddy memory.",
+            params: [:],
+            required: []
+        )
+    }
+
+    private static var forgetFactToolDef: [String: Any] {
+        toolDef(
+            name: "forget_fact",
+            description: "Delete any saved memory facts that contain the given words.",
+            params: [
+                "query": ["type": "string", "description": "Words that identify the memory to forget"]
+            ],
+            required: ["query"]
+        )
+    }
+
+    private static var manageAutomationsToolDef: [String: Any] {
+        toolDef(
+            name: "manage_automations",
+            description: "Create, edit, list, pause, resume, or delete Buddy's scheduled automations. Use when the user asks Buddy to set up, change, pause, or remove a recurring/scheduled prompt, task, reminder, or briefing. Automations run on schedule while NotchBuddy is open.",
+            params: [
+                "action": ["type": "string", "description": "list, create, update, delete, enable, or disable"],
+                "id": ["type": "string", "description": "Automation id (preferred for update, delete, enable, disable). Title or partial title also works."],
+                "title": ["type": "string", "description": "Title for create. For update and delete, title or partial title finds the automation. With id, title renames it."],
+                "new_title": ["type": "string", "description": "New title when renaming an automation"],
+                "prompt": ["type": "string", "description": "The prompt Buddy runs when the automation fires"],
+                "schedule_type": ["type": "string", "description": "'daily' or 'interval'"],
+                "time": ["type": "string", "description": "Daily time in 24-hour HH:MM (example: '07:30')"],
+                "hour": ["type": "string", "description": "Daily hour 0-23"],
+                "minute": ["type": "string", "description": "Daily minute 0-59"],
+                "weekdays_only": ["type": "string", "description": "'true' for Monday-Friday only, 'false' for every day"],
+                "interval_minutes": ["type": "string", "description": "Minutes between runs when schedule_type is interval"],
+                "enabled": ["type": "string", "description": "'true' or 'false'"],
+                "include_live_context": ["type": "string", "description": "'true' to add live Calendar, Reminders, Gmail, and GitHub data to each run"],
+                "match": ["type": "string", "description": "Title or partial title to find an automation for update or delete"],
+                "current_title": ["type": "string", "description": "Current title to find an automation when renaming"]
+            ],
+            required: ["action"]
+        )
     }
 
     private static var designBuddyToolDef: [String: Any] {
@@ -508,7 +580,8 @@ enum AgentTools {
 
     private static let knownToolNames: Set<String> = [
         "web_search", "fetch_url", "capture_screen", "calculate", "get_current_time", "get_clipboard",
-        "run_macos_action", "design_buddy_style",
+        "run_macos_action", "run_chat_command", "design_buddy_style", "manage_automations",
+        "remember_fact", "list_memories", "forget_fact",
         "list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell",
         "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "check_github"
     ]
@@ -516,19 +589,36 @@ enum AgentTools {
     /// Builds a plain-text list of connected tools from the OpenAI tool schema data, so XML
     /// fallback models (like Crew) know which user-data tools they can call.
     static func connectedToolsPromptNote(from data: Data?) -> String {
-        guard let data,
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return "" }
-        var lines: [String] = []
-        for entry in arr {
-            guard let fn = entry["function"] as? [String: Any],
-                  let name = fn["name"] as? String, !name.isEmpty else { continue }
-            let desc = (fn["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let props = ((fn["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.sorted().joined(separator: ", ") ?? ""
-            let argNote = props.isEmpty ? "no arguments" : "arguments: \(props)"
-            lines.append("- `\(name)` (\(argNote)): \(desc)")
+        var sections: [String] = []
+        if let data,
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], !arr.isEmpty {
+            var lines: [String] = []
+            for entry in arr {
+                guard let fn = entry["function"] as? [String: Any],
+                      let name = fn["name"] as? String, !name.isEmpty else { continue }
+                let desc = (fn["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let props = ((fn["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.sorted().joined(separator: ", ") ?? ""
+                let argNote = props.isEmpty ? "no arguments" : "arguments: \(props)"
+                lines.append("- `\(name)` (\(argNote)): \(desc)")
+            }
+            if !lines.isEmpty {
+                sections.append("Connected user tools (call these with the same tool-call format; never claim the data is unavailable without calling the tool first):\n" + lines.joined(separator: "\n"))
+            }
         }
-        guard !lines.isEmpty else { return "" }
-        return "\n\nConnected user tools (call these with the same tool-call format; never claim the data is unavailable without calling the tool first):\n" + lines.joined(separator: "\n")
+        sections.append("""
+        Buddy automation skill (`manage_automations`, call with the same tool-call format): create, edit, list, pause, resume, or delete scheduled automations that run while NotchBuddy is open.
+        - list: action="list"
+        - create: action="create", title, prompt, schedule_type="daily" with time="HH:MM" (24-hour) or schedule_type="interval" with interval_minutes; optional weekdays_only="true", include_live_context="true"
+        - update: action="update", title or id (match by title), optional new_title, prompt, time, hour, minute, weekdays_only, interval_minutes, schedule_type, enabled, include_live_context
+        - enable/disable/delete: action="enable" or "disable" or "delete", title or id
+        """)
+        sections.append("""
+        Chat slash-command skill (`run_chat_command`, call with the same tool-call format; argument command="..."): run the same actions as the user's / commands — /help, /new, /clear, /time, /clipboard, /search <query>, /fetch <url>, /screen, /calc <expr>, /timer <minutes>, /mute, /unmute, /automations, /meeting, /remind <text>, /snap <left|right|max>, /remember <fact>, /memory, /skills.
+        """)
+        sections.append("""
+        Long-term memory tools (call with the same tool-call format): `remember_fact` (argument fact) when the user asks you to remember something; `list_memories` (no arguments) when they ask what you remember; `forget_fact` (argument query) when they ask you to forget something. Saved memories are shown in your system context.
+        """)
+        return "\n\n" + sections.joined(separator: "\n\n")
     }
 
     static func stringifyArg(_ value: Any) -> String {
@@ -695,8 +785,49 @@ enum AgentTools {
             pb.clearContents()
             pb.setString(txt, forType: .string)
             return "Copied text to clipboard."
+        } else if lower == "window_left" || lower == "window_right" || lower == "window_max" {
+            return snapFrontWindow(lower)
         }
         return "Unsupported action: \(action)"
+    }
+
+    @MainActor
+    private static func snapFrontWindow(_ mode: String) -> String {
+        let screen = NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let full = screen?.frame ?? visible
+        let topY = Int(full.height - visible.maxY)
+        let left = Int(visible.minX)
+        let width = Int(visible.width)
+        let height = Int(visible.height)
+        let target: (Int, Int, Int, Int)
+        switch mode {
+        case "window_left": target = (left, topY, width / 2, height)
+        case "window_right": target = (left + width / 2, topY, width - width / 2, height)
+        default: target = (left, topY, width, height)
+        }
+        let script = """
+        tell application "System Events"
+            set frontApp to first application process whose frontmost is true
+            if (count of windows of frontApp) is 0 then return "no-window"
+            tell window 1 of frontApp
+                set position to {\(target.0), \(target.1)}
+                set size to {\(target.2), \(target.3)}
+            end tell
+        end tell
+        """
+        let result = AppleScriptRunner.execute(script)
+        if let error = result.error {
+            let message = (error[NSAppleScript.errorMessage] as? String) ?? "check Accessibility permission"
+            return "Could not move the front window (\(message)). Allow Accessibility for NotchBuddy, then try again."
+        }
+        let raw = result.descriptor?.stringValue ?? ""
+        if raw == "no-window" { return "The front app has no window to move." }
+        switch mode {
+        case "window_left": return "Moved the front window to the left half of the screen."
+        case "window_right": return "Moved the front window to the right half of the screen."
+        default: return "Maximized the front window."
+        }
     }
 
     // MARK: - Live Web Search (DuckDuckGo HTML + Wikipedia fallback)

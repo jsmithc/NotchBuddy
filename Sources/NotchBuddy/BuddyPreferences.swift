@@ -60,6 +60,8 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
     case reminders = "Reminders"
     case gmail = "Gmail"
     case github = "GitHub"
+    case resumeChat = "Last Chat"
+    case help = "Help"
 
     var id: String { rawValue }
 
@@ -77,6 +79,8 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
         case .reminders: return "checklist"
         case .gmail: return "envelope.fill"
         case .github: return "chevron.left.forwardslash.chevron.right"
+        case .resumeChat: return "bubble.left.fill"
+        case .help: return "questionmark.circle.fill"
         }
     }
 
@@ -94,6 +98,8 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
         case .reminders: return .orange
         case .gmail: return .red
         case .github: return .purple
+        case .resumeChat: return .purple
+        case .help: return .blue
         }
     }
 
@@ -151,6 +157,29 @@ enum BuddyWidthPreset: String, CaseIterable, Identifiable {
         case .wide: return 288
         }
     }
+}
+
+enum AudioArtworkSize: String, CaseIterable, Identifiable {
+    case small = "Small"
+    case medium = "Medium"
+    case large = "Large"
+
+    var id: String { rawValue }
+
+    var side: CGFloat {
+        switch self {
+        case .small: return 88
+        case .medium: return 114
+        case .large: return 136
+        }
+    }
+}
+
+enum FilesDefaultPane: String, CaseIterable, Identifiable {
+    case folders = "Folders"
+    case actions = "Actions"
+
+    var id: String { rawValue }
 }
 
 enum WebAgentService: String, CaseIterable, Identifiable {
@@ -290,6 +319,18 @@ final class BuddyPreferences {
     var enableCalendarWing: Bool {
         didSet { UserDefaults.standard.set(enableCalendarWing, forKey: "nb.enableCalendarWing") }
     }
+    var proactiveMeetingAlert: Bool {
+        didSet { UserDefaults.standard.set(proactiveMeetingAlert, forKey: "nb.proactiveMeetingAlert") }
+    }
+    var proactiveReminderAlert: Bool {
+        didSet { UserDefaults.standard.set(proactiveReminderAlert, forKey: "nb.proactiveReminderAlert") }
+    }
+    var proactiveBatteryAlert: Bool {
+        didSet { UserDefaults.standard.set(proactiveBatteryAlert, forKey: "nb.proactiveBatteryAlert") }
+    }
+    var speakReplies: Bool {
+        didSet { UserDefaults.standard.set(speakReplies, forKey: "nb.speakReplies") }
+    }
     var followActiveScreen: Bool {
         didSet { UserDefaults.standard.set(followActiveScreen, forKey: "nb.followActiveScreen") }
     }
@@ -400,6 +441,112 @@ final class BuddyPreferences {
         didSet { UserDefaults.standard.set(scratchpadText, forKey: "nb.scratchpad") }
     }
 
+    // Audio page customization
+    var audioShowArtwork: Bool {
+        didSet { UserDefaults.standard.set(audioShowArtwork, forKey: "nb.audioShowArtwork") }
+    }
+    var audioArtworkSize: AudioArtworkSize {
+        didSet { UserDefaults.standard.set(audioArtworkSize.rawValue, forKey: "nb.audioArtworkSize") }
+    }
+    var audioShowEqualizer: Bool {
+        didSet { UserDefaults.standard.set(audioShowEqualizer, forKey: "nb.audioShowEqualizer") }
+    }
+    var audioShowTimeline: Bool {
+        didSet { UserDefaults.standard.set(audioShowTimeline, forKey: "nb.audioShowTimeline") }
+    }
+    var audioUseArtworkTint: Bool {
+        didSet { UserDefaults.standard.set(audioUseArtworkTint, forKey: "nb.audioUseArtworkTint") }
+    }
+    var audioShowOutputSwitcher: Bool {
+        didSet { UserDefaults.standard.set(audioShowOutputSwitcher, forKey: "nb.audioShowOutputSwitcher") }
+    }
+    var audioShowInputSwitcher: Bool {
+        didSet { UserDefaults.standard.set(audioShowInputSwitcher, forKey: "nb.audioShowInputSwitcher") }
+    }
+    var audioShowVolumeSlider: Bool {
+        didSet { UserDefaults.standard.set(audioShowVolumeSlider, forKey: "nb.audioShowVolumeSlider") }
+    }
+    var audioShowPlaybackControls: Bool {
+        didSet { UserDefaults.standard.set(audioShowPlaybackControls, forKey: "nb.audioShowPlaybackControls") }
+    }
+    var audioShowMuteButtons: Bool {
+        didSet { UserDefaults.standard.set(audioShowMuteButtons, forKey: "nb.audioShowMuteButtons") }
+    }
+
+    // Calendar page customization
+    var calendarShowEvents: Bool {
+        didSet { UserDefaults.standard.set(calendarShowEvents, forKey: "nb.calendarShowEvents") }
+    }
+    var calendarShowReminders: Bool {
+        didSet { UserDefaults.standard.set(calendarShowReminders, forKey: "nb.calendarShowReminders") }
+    }
+    var calendarShowJoinButtons: Bool {
+        didSet { UserDefaults.standard.set(calendarShowJoinButtons, forKey: "nb.calendarShowJoinButtons") }
+    }
+    var calendarUse24Hour: Bool {
+        didSet { UserDefaults.standard.set(calendarUse24Hour, forKey: "nb.calendarUse24Hour") }
+    }
+    var calendarIncludeOngoing: Bool {
+        didSet { UserDefaults.standard.set(calendarIncludeOngoing, forKey: "nb.calendarIncludeOngoing") }
+    }
+    var calendarLookAheadHours: Int {
+        didSet { UserDefaults.standard.set(calendarLookAheadHours, forKey: "nb.calendarLookAheadHours") }
+    }
+    var calendarDenseRows: Bool {
+        didSet { UserDefaults.standard.set(calendarDenseRows, forKey: "nb.calendarDenseRows") }
+    }
+    var calendarShowReminderDue: Bool {
+        didSet { UserDefaults.standard.set(calendarShowReminderDue, forKey: "nb.calendarShowReminderDue") }
+    }
+    var remindersFetchLimit: Int {
+        didSet { UserDefaults.standard.set(remindersFetchLimit, forKey: "nb.remindersFetchLimit") }
+    }
+
+    // Clipboard page customization
+    var clipboardMaxEntries: Int {
+        didSet { UserDefaults.standard.set(clipboardMaxEntries, forKey: "nb.clipboardMaxEntries") }
+    }
+    var clipboardShowText: Bool {
+        didSet { UserDefaults.standard.set(clipboardShowText, forKey: "nb.clipboardShowText") }
+    }
+    var clipboardShowImages: Bool {
+        didSet { UserDefaults.standard.set(clipboardShowImages, forKey: "nb.clipboardShowImages") }
+    }
+    var clipboardColumns: Int {
+        didSet { UserDefaults.standard.set(clipboardColumns, forKey: "nb.clipboardColumns") }
+    }
+    var clipboardCompactTiles: Bool {
+        didSet { UserDefaults.standard.set(clipboardCompactTiles, forKey: "nb.clipboardCompactTiles") }
+    }
+
+    // Files page customization
+    var filesDefaultPane: FilesDefaultPane {
+        didSet { UserDefaults.standard.set(filesDefaultPane.rawValue, forKey: "nb.filesDefaultPane") }
+    }
+    var filesShowCache: Bool {
+        didSet { UserDefaults.standard.set(filesShowCache, forKey: "nb.filesShowCache") }
+    }
+    var filesShowAirDrop: Bool {
+        didSet { UserDefaults.standard.set(filesShowAirDrop, forKey: "nb.filesShowAirDrop") }
+    }
+    var filesCompactCards: Bool {
+        didSet { UserDefaults.standard.set(filesCompactCards, forKey: "nb.filesCompactCards") }
+    }
+
+    // More page customization
+    var moreScratchFontSize: Double {
+        didSet { UserDefaults.standard.set(moreScratchFontSize, forKey: "nb.moreScratchFontSize") }
+    }
+    var moreScratchMonospaced: Bool {
+        didSet { UserDefaults.standard.set(moreScratchMonospaced, forKey: "nb.moreScratchMonospaced") }
+    }
+    var moreTimerPresets: [Int] {
+        didSet { UserDefaults.standard.set(moreTimerPresets, forKey: "nb.moreTimerPresets") }
+    }
+    var moreShowMirrorOnOpen: Bool {
+        didSet { UserDefaults.standard.set(moreShowMirrorOnOpen, forKey: "nb.moreShowMirrorOnOpen") }
+    }
+
     init() {
         let d = UserDefaults.standard
         self.hoverToOpen = d.object(forKey: "nb.hoverToOpen") as? Bool ?? true
@@ -412,6 +559,10 @@ final class BuddyPreferences {
         self.enableDownloadsPill = d.object(forKey: "nb.enableDownloadsPill") as? Bool ?? true
         self.enableNotchScroll = d.object(forKey: "nb.enableNotchScroll") as? Bool ?? true
         self.enableCalendarWing = d.object(forKey: "nb.enableCalendarWing") as? Bool ?? true
+        self.proactiveMeetingAlert = d.object(forKey: "nb.proactiveMeetingAlert") as? Bool ?? false
+        self.proactiveReminderAlert = d.object(forKey: "nb.proactiveReminderAlert") as? Bool ?? false
+        self.proactiveBatteryAlert = d.object(forKey: "nb.proactiveBatteryAlert") as? Bool ?? false
+        self.speakReplies = d.object(forKey: "nb.speakReplies") as? Bool ?? false
         self.followActiveScreen = d.object(forKey: "nb.followActiveScreen") as? Bool ?? false
         self.hideInFullscreen = d.object(forKey: "nb.hideInFullscreen") as? Bool ?? true
         if let savedActions = d.stringArray(forKey: "nb.homeActions") {
@@ -496,6 +647,54 @@ final class BuddyPreferences {
             self.activeCustomStyleID = nil
         }
         self.scratchpadText = d.string(forKey: "nb.scratchpad") ?? ""
+
+        self.audioShowArtwork = d.object(forKey: "nb.audioShowArtwork") as? Bool ?? true
+        self.audioArtworkSize = AudioArtworkSize(rawValue: d.string(forKey: "nb.audioArtworkSize") ?? "") ?? .medium
+        self.audioShowEqualizer = d.object(forKey: "nb.audioShowEqualizer") as? Bool ?? true
+        self.audioShowTimeline = d.object(forKey: "nb.audioShowTimeline") as? Bool ?? true
+        self.audioUseArtworkTint = d.object(forKey: "nb.audioUseArtworkTint") as? Bool ?? true
+        self.audioShowOutputSwitcher = d.object(forKey: "nb.audioShowOutputSwitcher") as? Bool ?? true
+        self.audioShowInputSwitcher = d.object(forKey: "nb.audioShowInputSwitcher") as? Bool ?? true
+        self.audioShowVolumeSlider = d.object(forKey: "nb.audioShowVolumeSlider") as? Bool ?? true
+        self.audioShowPlaybackControls = d.object(forKey: "nb.audioShowPlaybackControls") as? Bool ?? true
+        self.audioShowMuteButtons = d.object(forKey: "nb.audioShowMuteButtons") as? Bool ?? true
+
+        self.calendarShowEvents = d.object(forKey: "nb.calendarShowEvents") as? Bool ?? true
+        self.calendarShowReminders = d.object(forKey: "nb.calendarShowReminders") as? Bool ?? true
+        self.calendarShowJoinButtons = d.object(forKey: "nb.calendarShowJoinButtons") as? Bool ?? true
+        self.calendarUse24Hour = d.object(forKey: "nb.calendarUse24Hour") as? Bool ?? false
+        self.calendarIncludeOngoing = d.object(forKey: "nb.calendarIncludeOngoing") as? Bool ?? true
+        let storedLookAhead = d.integer(forKey: "nb.calendarLookAheadHours")
+        self.calendarLookAheadHours = [4, 8, 14].contains(storedLookAhead) ? storedLookAhead : 14
+        self.calendarDenseRows = d.object(forKey: "nb.calendarDenseRows") as? Bool ?? false
+        self.calendarShowReminderDue = d.object(forKey: "nb.calendarShowReminderDue") as? Bool ?? true
+        let storedReminderLimit = d.integer(forKey: "nb.remindersFetchLimit")
+        self.remindersFetchLimit = [10, 20, 40].contains(storedReminderLimit) ? storedReminderLimit : 40
+
+        let storedClipboardMax = d.integer(forKey: "nb.clipboardMaxEntries")
+        self.clipboardMaxEntries = [12, 24, 36, 72].contains(storedClipboardMax) ? storedClipboardMax : 36
+        self.clipboardShowText = d.object(forKey: "nb.clipboardShowText") as? Bool ?? true
+        self.clipboardShowImages = d.object(forKey: "nb.clipboardShowImages") as? Bool ?? true
+        let storedColumns = d.integer(forKey: "nb.clipboardColumns")
+        self.clipboardColumns = (1...3).contains(storedColumns) ? storedColumns : 2
+        self.clipboardCompactTiles = d.object(forKey: "nb.clipboardCompactTiles") as? Bool ?? false
+
+        self.filesDefaultPane = FilesDefaultPane(rawValue: d.string(forKey: "nb.filesDefaultPane") ?? "") ?? .folders
+        self.filesShowCache = d.object(forKey: "nb.filesShowCache") as? Bool ?? true
+        self.filesShowAirDrop = d.object(forKey: "nb.filesShowAirDrop") as? Bool ?? true
+        self.filesCompactCards = d.object(forKey: "nb.filesCompactCards") as? Bool ?? false
+
+        let storedFontSize = d.double(forKey: "nb.moreScratchFontSize")
+        self.moreScratchFontSize = storedFontSize > 0 ? storedFontSize : 12
+        self.moreScratchMonospaced = d.object(forKey: "nb.moreScratchMonospaced") as? Bool ?? false
+        let storedPresets = (d.array(forKey: "nb.moreTimerPresets") as? [NSNumber])?.map(\.intValue)
+        self.moreTimerPresets = (storedPresets?.count == 3 && storedPresets!.allSatisfy { $0 >= 1 && $0 <= 120 }) ? storedPresets! : [5, 15, 25]
+        self.moreShowMirrorOnOpen = d.object(forKey: "nb.moreShowMirrorOnOpen") as? Bool ?? false
+    }
+
+    func setMoreTimerPreset(at index: Int, minutes: Int) {
+        guard moreTimerPresets.indices.contains(index) else { return }
+        moreTimerPresets[index] = max(1, min(minutes, 120))
     }
 
     var visibleMainTabs: [BuddyTab] {

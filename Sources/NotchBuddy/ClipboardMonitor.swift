@@ -63,7 +63,13 @@ final class ClipboardMonitor {
     var entries: [ClipboardEntry] = []
     var lastCopiedID: UUID?
 
-    private let maxEntries = 36
+    private var maxEntries: Int {
+        let stored = UserDefaults.standard.integer(forKey: "nb.clipboardMaxEntries")
+        return stored > 0 ? min(max(stored, 4), 200) : 36
+    }
+    var isCaptureEnabled: Bool {
+        didSet { UserDefaults.standard.set(isCaptureEnabled, forKey: "nb.clipboardCaptureEnabled") }
+    }
     private var lastChangeCount: Int
     private var timer: Timer?
 
@@ -74,6 +80,7 @@ final class ClipboardMonitor {
     }()
 
     init() {
+        self.isCaptureEnabled = UserDefaults.standard.object(forKey: "nb.clipboardCaptureEnabled") as? Bool ?? true
         self.lastChangeCount = NSPasteboard.general.changeCount
         captureCurrentIfAvailable()
 
@@ -90,7 +97,19 @@ final class ClipboardMonitor {
 
     func captureCurrentNow() {
         lastChangeCount = NSPasteboard.general.changeCount
-        captureCurrentIfAvailable()
+        captureCurrentIfAvailable(force: true)
+    }
+
+    func setCaptureEnabled(_ enabled: Bool) {
+        isCaptureEnabled = enabled
+        if enabled {
+            lastChangeCount = NSPasteboard.general.changeCount
+            captureCurrentIfAvailable()
+        }
+    }
+
+    func applyPreferences() {
+        trimUnpinned()
     }
 
     var latestImagePNG: Data? {
@@ -103,12 +122,17 @@ final class ClipboardMonitor {
 
     private func poll() {
         let pb = NSPasteboard.general
+        guard isCaptureEnabled else {
+            lastChangeCount = pb.changeCount
+            return
+        }
         guard pb.changeCount != lastChangeCount else { return }
         lastChangeCount = pb.changeCount
         captureCurrentIfAvailable()
     }
 
-    private func captureCurrentIfAvailable() {
+    private func captureCurrentIfAvailable(force: Bool = false) {
+        guard isCaptureEnabled || force else { return }
         let pb = NSPasteboard.general
 
         // Check image first if no plain string (e.g. screenshot via Cmd+Shift+4 or Screenshot tile)

@@ -147,6 +147,199 @@ final class BuddyAutomationController {
         onTriggerRun?(automation)
     }
 
+    // MARK: - Buddy Chat Skill (manage_automations)
+
+    func automation(matching query: String) -> BuddyAutomation? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return nil }
+        if let id = UUID(uuidString: query), let found = automations.first(where: { $0.id == id }) { return found }
+        if let exact = automations.first(where: { $0.title.lowercased() == q }) { return exact }
+        return automations.first(where: { $0.title.lowercased().contains(q) })
+    }
+
+    @discardableResult
+    func createAutomation(title: String, schedule: AutomationSchedule, prompt: String, includeLiveContext: Bool) -> BuddyAutomation? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !cleanPrompt.isEmpty else { return nil }
+        let item = BuddyAutomation(title: cleanTitle, enabled: true, schedule: schedule, prompt: cleanPrompt, includeLiveContext: includeLiveContext)
+        automations.append(item)
+        save()
+        return item
+    }
+
+    @discardableResult
+    func updateAutomation(id: UUID, title: String? = nil, schedule: AutomationSchedule? = nil, prompt: String? = nil, enabled: Bool? = nil, includeLiveContext: Bool? = nil) -> BuddyAutomation? {
+        guard let idx = automations.firstIndex(where: { $0.id == id }) else { return nil }
+        if let title {
+            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { automations[idx].title = clean }
+        }
+        if let schedule { automations[idx].schedule = schedule }
+        if let prompt {
+            let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { automations[idx].prompt = clean }
+        }
+        if let enabled { automations[idx].enabled = enabled }
+        if let includeLiveContext { automations[idx].includeLiveContext = includeLiveContext }
+        save()
+        return automations[idx]
+    }
+
+    @discardableResult
+    func deleteAutomation(id: UUID) -> BuddyAutomation? {
+        guard let idx = automations.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = automations.remove(at: idx)
+        save()
+        return removed
+    }
+
+    func describe(_ automation: BuddyAutomation) -> String {
+        let status = automation.enabled ? "enabled" : "paused"
+        let singleLine = automation.prompt.replacingOccurrences(of: "\n", with: " ")
+        let shortPrompt = singleLine.count > 90 ? String(singleLine.prefix(90)).trimmingCharacters(in: .whitespaces) + "…" : singleLine
+        return "\(automation.title) [id: \(automation.id.uuidString)] · \(automation.schedule.displayLabel) · \(status) · live context: \(automation.includeLiveContext ? "yes" : "no") · prompt: \"\(shortPrompt)\""
+    }
+
+    private static func boolArg(_ raw: String?) -> Bool? {
+        guard let raw else { return nil }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "true", "yes", "1", "on": return true
+        case "false", "no", "0", "off": return false
+        default: return nil
+        }
+    }
+
+    private static func parseTime(hour: String?, minute: String?, time: String?) -> (hour: Int, minute: Int)? {
+        if let hour {
+            let hClean = hour.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mClean = (minute ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let h = Int(hClean), let m = Int(mClean), (0...23).contains(h), (0...59).contains(m) {
+                return (h, m)
+            }
+            if let colon = hClean.firstIndex(of: ":") {
+                let hPart = String(hClean[..<colon])
+                let mPart = String(hClean[hClean.index(after: colon)...])
+                if let h = Int(hPart), let m = Int(mPart), (0...23).contains(h), (0...59).contains(m) {
+                    return (h, m)
+                }
+            }
+        }
+        if let time {
+            let parts = time.split(separator: ":")
+            if parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]), (0...23).contains(h), (0...59).contains(m) {
+                return (h, m)
+            }
+        }
+        return nil
+    }
+
+    private func parseSchedule(from args: [String: String], fallback: AutomationSchedule? = nil, requireExplicit: Bool = true) -> AutomationSchedule? {
+        let kind = (args["schedule_type"] ?? args["schedule"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let time = Self.parseTime(hour: args["hour"], minute: args["minute"], time: args["time"])
+        let hasIntervalKey = args["interval_minutes"] != nil || args["minutes"] != nil
+        if kind == "interval" || (kind.isEmpty && hasIntervalKey && time == nil) {
+            guard let raw = args["interval_minutes"] ?? args["minutes"], let parsed = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)), parsed > 0 else { return nil }
+            return .interval(minutes: max(5, parsed))
+        }
+        if kind == "daily" || time != nil || args["weekdays_only"] != nil {
+            let base: (hour: Int, minute: Int, weekdays: Bool)
+            if case .daily(let h, let m, let wd) = fallback ?? .daily(hour: 9, minute: 0, weekdaysOnly: false) {
+                base = (h, m, wd)
+            } else {
+                base = (9, 0, false)
+            }
+            let hour = time?.hour ?? base.hour
+            let minute = time?.minute ?? base.minute
+            let weekdays = Self.boolArg(args["weekdays_only"]) ?? base.weekdays
+            return .daily(hour: hour, minute: minute, weekdaysOnly: weekdays)
+        }
+        if !requireExplicit, let fallback { return fallback }
+        return nil
+    }
+
+    /// Tool handler used by Buddy's `manage_automations` skill from any chat provider.
+    func handleTool(arguments args: [String: String]) -> ToolExecutionResult {
+        let action = (args["action"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        func failure(_ message: String) -> ToolExecutionResult {
+            ToolExecutionResult(output: "Automation error: \(message)", event: ToolEvent(toolName: "manage_automations", summary: message, succeeded: false))
+        }
+        switch action {
+        case "list":
+            if automations.isEmpty {
+                return ToolExecutionResult(
+                    output: "No automations yet. Create one with action=create, title, prompt, and time (HH:MM) or interval_minutes.",
+                    event: ToolEvent(toolName: "manage_automations", summary: "Listed automations (0)", succeeded: true)
+                )
+            }
+            let lines = automations.map { "- " + describe($0) }.joined(separator: "\n")
+            return ToolExecutionResult(
+                output: "Automations (\(automations.count)):\n\(lines)",
+                event: ToolEvent(toolName: "manage_automations", summary: "Listed automations (\(automations.count))", succeeded: true)
+            )
+        case "create", "add":
+            let title = (args["title"] ?? args["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let prompt = (args["prompt"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return failure("Title is required.") }
+            guard !prompt.isEmpty else { return failure("Prompt is required.") }
+            guard let schedule = parseSchedule(from: args) else {
+                return failure("Schedule is required: use schedule_type=daily with time (HH:MM), or schedule_type=interval with interval_minutes.")
+            }
+            let live = Self.boolArg(args["include_live_context"]) ?? true
+            guard let item = createAutomation(title: title, schedule: schedule, prompt: prompt, includeLiveContext: live) else {
+                return failure("Could not create automation.")
+            }
+            return ToolExecutionResult(
+                output: "Created automation '\(item.title)' — \(item.schedule.displayLabel), live context \(item.includeLiveContext ? "on" : "off"), prompt: \"\(item.prompt)\". It runs automatically on schedule while NotchBuddy is open (with wake catch-up).",
+                event: ToolEvent(toolName: "manage_automations", summary: "Created automation \"\(item.title)\" · \(item.schedule.displayLabel)", succeeded: true)
+            )
+        case "update", "edit":
+            let query = args["id"] ?? args["match"] ?? args["current_title"] ?? args["automation"] ?? args["title"] ?? ""
+            guard let existing = automation(matching: query) else {
+                return failure("No automation matches '\(query)'. Use action=list to see titles and ids.")
+            }
+            let newTitle = args["new_title"] ?? args["new_name"] ?? (args["id"] != nil ? args["title"] : nil)
+            var newSchedule: AutomationSchedule? = nil
+            if args["schedule_type"] != nil || args["schedule"] != nil || args["interval_minutes"] != nil || args["minutes"] != nil || args["hour"] != nil || args["minute"] != nil || args["time"] != nil || args["weekdays_only"] != nil {
+                guard let parsed = parseSchedule(from: args, fallback: existing.schedule) else {
+                    return failure("Could not understand the new schedule.")
+                }
+                newSchedule = parsed
+            }
+            guard let updated = updateAutomation(
+                id: existing.id,
+                title: newTitle,
+                schedule: newSchedule,
+                prompt: args["prompt"],
+                enabled: Self.boolArg(args["enabled"]),
+                includeLiveContext: Self.boolArg(args["include_live_context"])
+            ) else { return failure("Could not update automation.") }
+            return ToolExecutionResult(
+                output: "Updated automation '\(updated.title)' — \(updated.schedule.displayLabel), enabled: \(updated.enabled ? "yes" : "no"), live context: \(updated.includeLiveContext ? "yes" : "no"), prompt: \"\(updated.prompt)\".",
+                event: ToolEvent(toolName: "manage_automations", summary: "Updated automation \"\(updated.title)\" · \(updated.schedule.displayLabel)", succeeded: true)
+            )
+        case "delete", "remove":
+            let query = args["id"] ?? args["title"] ?? args["match"] ?? args["automation"] ?? ""
+            guard let existing = automation(matching: query) else { return failure("No automation matches '\(query)'.") }
+            _ = deleteAutomation(id: existing.id)
+            return ToolExecutionResult(
+                output: "Deleted automation '\(existing.title)'.",
+                event: ToolEvent(toolName: "manage_automations", summary: "Deleted automation \"\(existing.title)\"", succeeded: true)
+            )
+        case "enable", "disable", "pause", "resume":
+            let query = args["id"] ?? args["title"] ?? args["match"] ?? args["automation"] ?? ""
+            guard let existing = automation(matching: query) else { return failure("No automation matches '\(query)'.") }
+            let enabled = action == "enable" || action == "resume"
+            guard let updated = updateAutomation(id: existing.id, enabled: enabled) else { return failure("Could not change automation.") }
+            return ToolExecutionResult(
+                output: "\(updated.enabled ? "Enabled" : "Paused") automation '\(updated.title)'.",
+                event: ToolEvent(toolName: "manage_automations", summary: "\(updated.enabled ? "Enabled" : "Paused") automation \"\(updated.title)\"", succeeded: true)
+            )
+        default:
+            return failure("Unknown action '\(action)'. Use list, create, update, delete, enable, or disable.")
+        }
+    }
+
     // MARK: - Scheduler Loop (20s tick + Mac wake catch-up)
 
     private func startScheduler() {
