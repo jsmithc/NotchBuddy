@@ -1,6 +1,6 @@
 cask "notchbuddy" do
-  version "2.2.1"
-  sha256 "2473e04b2f2ac7ef49d9d126ff61058b3602c6e797c58dc80a5e9f78a8f7c10d"
+  version "2.2.2"
+  sha256 "bae8dcb05c1c71c2738f268cf86e5f5ef1dc3f639e78f2711515ed6392f07b17"
 
   url "https://github.com/jsmithc/NotchBuddy/releases/download/v#{version}/NotchBuddy-macOS.zip"
   name "NotchBuddy"
