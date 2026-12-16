@@ -49,6 +49,7 @@ struct NotchBuddyView: View {
     let geometry: NotchGeometry
 
     private var accent: Color { state.prefs.accent.color }
+    private var audioTint: Color { state.audio.artworkAccentColor ?? accent }
     private var petColor: Color {
         state.prefs.activeCustomStyle?.primaryColor ?? state.prefs.buddyPetColor.resolvedColor(accent: accent)
     }
@@ -61,17 +62,36 @@ struct NotchBuddyView: View {
             || state.aiChat.recentHappyBurst
             || state.aiChat.recentCompletionLabel != nil
     }
+    private var wingMeeting: UpcomingMeeting? {
+        guard state.prefs.enableCalendarWing else { return nil }
+        return state.calendar.imminentMeeting
+    }
 
     private var hasHUD: Bool {
         state.prefs.enableHUDs && state.hud.activeHUD != nil
     }
 
+    private var showDropDownSelection: Bool {
+        !state.isExpanded && state.selectionActions.isPresented
+    }
+
     private var showDropDownVoice: Bool {
-        !state.isExpanded && state.voice.phase != .idle
+        !state.isExpanded && !showDropDownSelection && state.voice.phase != .idle
+    }
+
+    private var showDropDownMeeting: Bool {
+        !state.isExpanded && !showDropDownSelection && !showDropDownVoice
+            && state.calendar.showPreflightPill
+            && (state.calendar.imminentMeeting != nil || state.calendar.nextTodayMeeting != nil)
+    }
+
+    private var showDropDownPill: Bool {
+        !state.isExpanded && !showDropDownSelection && !showDropDownVoice && !showDropDownMeeting
+            && state.pills.activePill != nil
     }
 
     private var showDropDownHUD: Bool {
-        hasHUD && !state.isExpanded && !showDropDownVoice
+        hasHUD && !state.isExpanded && !showDropDownSelection && !showDropDownVoice && !showDropDownMeeting && !showDropDownPill
     }
 
     private enum LeftWingItem: Hashable {
@@ -135,6 +155,7 @@ struct NotchBuddyView: View {
             if state.voice.phase.isActive { return 86 }
             if rightWingProgress != nil { return 84 }
             guard state.prefs.showWings else { return 0 }
+            if wingMeeting != nil { return 96 }
             if state.audio.track.isPlaying { return 24 }
             if state.timer.isRunning { return 42 }
             if state.prefs.showTelemetry { return 36 }
@@ -144,7 +165,13 @@ struct NotchBuddyView: View {
     }
     private var hasWingActivity: Bool { wingMetrics.leftContent > 0 || wingMetrics.rightContent > 0 }
     private var collapsedWidth: CGFloat {
+        if showDropDownSelection { return 464 }
         if showDropDownVoice { return max(geometry.notchWidth + 132, 336) }
+        if showDropDownMeeting { return 424 }
+        if showDropDownPill {
+            let interactive = state.pills.activePill?.isInteractive == true
+            return interactive ? 424 : max(geometry.notchWidth + 112, 316)
+        }
         if showDropDownHUD { return max(geometry.notchWidth + 64, 268) }
         return wingMetrics.width
     }
@@ -155,15 +182,21 @@ struct NotchBuddyView: View {
 
     private var currentHeight: CGFloat {
         if state.isExpanded { return state.currentExpandedHeight }
+        if showDropDownSelection { return geometry.notchHeight + 174 }
         if showDropDownVoice { return geometry.notchHeight + 42 }
+        if showDropDownMeeting { return geometry.notchHeight + 60 }
+        if showDropDownPill {
+            let interactive = state.pills.activePill?.isInteractive == true
+            return geometry.notchHeight + (interactive ? 50 : 42)
+        }
         if showDropDownHUD { return geometry.notchHeight + 36 }
         return geometry.notchHeight
     }
 
     var body: some View {
-        let hasDropDown = showDropDownHUD || showDropDownVoice
+        let hasDropDown = showDropDownSelection || showDropDownHUD || showDropDownVoice || showDropDownMeeting || showDropDownPill
         let topEar: CGFloat = state.isExpanded ? 15 : (hasDropDown ? 12 : 9)
-        let bottomRadius: CGFloat = state.isExpanded ? 26 : (hasDropDown ? 17 : 11)
+        let bottomRadius: CGFloat = state.isExpanded ? 26 : (showDropDownSelection ? 22 : (hasDropDown ? 17 : 11))
 
         ZStack(alignment: .top) {
             Color.clear
@@ -176,19 +209,27 @@ struct NotchBuddyView: View {
                         .fill(Color.black)
                         .shadow(
                             color: .black.opacity(state.isExpanded ? 0.55 : (hasDropDown ? 0.48 : 0.0)),
-                            radius: state.isExpanded ? 20 : (hasDropDown ? 13 : 0),
+                            radius: state.isExpanded ? 20 : (hasDropDown ? 14 : 0),
                             x: 0,
-                            y: state.isExpanded ? 10 : (hasDropDown ? 5 : 0)
+                            y: state.isExpanded ? 10 : (hasDropDown ? 6 : 0)
                         )
                 )
                 .overlay(alignment: .top) {
-                    // 1. Collapsed dynamic wings (strictly framed to currentWidth x notchHeight)
+                    // 1. Collapsed interactive dynamic wings (strictly framed to currentWidth x notchHeight)
                     if !state.isExpanded && !hasDropDown {
-                        collapsedWings.frame(width: currentWidth, height: geometry.notchHeight).allowsHitTesting(false)
+                        collapsedWings.frame(width: currentWidth, height: geometry.notchHeight)
                     }
                 }
                 .overlay(alignment: .top) {
-                    // 2. Slim Drop-Down Voice Push-to-Talk Transcript Pill directly below the physical notch
+                    // 2. Selection Quick Actions card (`⌥⇧B`)
+                    if showDropDownSelection {
+                        SelectionQuickActionsDropDownView(state: state, notchHeight: geometry.notchHeight)
+                            .frame(width: currentWidth, height: currentHeight)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .overlay(alignment: .top) {
+                    // 3. Slim Drop-Down Voice Push-to-Talk Transcript Pill directly below the physical notch
                     if showDropDownVoice {
                         dropDownVoiceView
                             .frame(width: currentWidth, height: currentHeight)
@@ -196,7 +237,23 @@ struct NotchBuddyView: View {
                     }
                 }
                 .overlay(alignment: .top) {
-                    // 3. Slim Drop-Down Volume / Brightness HUD directly below the physical notch
+                    // 4. Calendar Meeting Pre-Flight Pill (Join + Mic Check + Mirror)
+                    if showDropDownMeeting, let meeting = state.calendar.imminentMeeting ?? state.calendar.nextTodayMeeting {
+                        MeetingPreflightDropDownView(state: state, meeting: meeting, notchHeight: geometry.notchHeight)
+                            .frame(width: currentWidth, height: currentHeight)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .overlay(alignment: .top) {
+                    // 5. Dynamic Hardware, Downloads Tray, & `notchbuddy://notify` Pill
+                    if showDropDownPill, let pill = state.pills.activePill {
+                        NotchDynamicPillView(state: state, pill: pill, notchHeight: geometry.notchHeight)
+                            .frame(width: currentWidth, height: currentHeight)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .overlay(alignment: .top) {
+                    // 6. Slim Drop-Down Volume / Brightness HUD directly below the physical notch
                     if let hud = state.hud.activeHUD, showDropDownHUD {
                         dropDownHUDView(hud)
                             .frame(width: currentWidth, height: currentHeight)
@@ -204,7 +261,7 @@ struct NotchBuddyView: View {
                     }
                 }
                 .overlay(alignment: .top) {
-                    // 4. Full Expanded NotchBuddy Workspace
+                    // 7. Full Expanded NotchBuddy Workspace
                     if state.isExpanded {
                         expandedWorkspace
                             .frame(width: state.prefs.widthPreset.width, height: state.currentExpandedHeight)
@@ -216,10 +273,10 @@ struct NotchBuddyView: View {
                         .stroke(
                             state.isDragTargeted
                                 ? accent
-                                : (showDropDownVoice
+                                : (showDropDownVoice || showDropDownSelection
                                     ? petColor.opacity(0.45)
-                                    : Color.white.opacity(state.isExpanded ? 0.13 : (showDropDownHUD ? 0.14 : 0.0))),
-                            lineWidth: state.isDragTargeted ? 1.8 : (showDropDownVoice ? 1.0 : 0.75)
+                                    : Color.white.opacity(state.isExpanded ? 0.13 : (hasDropDown ? 0.15 : 0.0))),
+                            lineWidth: state.isDragTargeted ? 1.8 : ((showDropDownVoice || showDropDownSelection) ? 1.0 : 0.75)
                         )
                 )
                 .clipShape(NotchShape(topEarRadius: topEar, bottomCornerRadius: bottomRadius))
@@ -237,12 +294,15 @@ struct NotchBuddyView: View {
                     handleNotchDrop(providers: providers)
                 }
                 .offset(x: state.isExpanded || hasDropDown ? 0 : wingMetrics.offset)
-                .opacity((state.isHiddenForFullscreen && !state.isExpanded && !hasHUD && !showDropDownVoice) ? 0 : 1)
+                .opacity((state.isHiddenForFullscreen && !state.isExpanded && !hasDropDown) ? 0 : 1)
                 .animation(.spring(response: 0.34, dampingFraction: 0.85), value: state.isExpanded)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
                 .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownHUD)
                 .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownVoice)
+                .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownPill)
+                .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownMeeting)
+                .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownSelection)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: wingMetrics.left)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: wingMetrics.right)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: state.prefs.widthPreset)
@@ -371,34 +431,59 @@ struct NotchBuddyView: View {
                         ForEach(leftWingItems, id: \.self) { item in
                             switch item {
                             case .caffeine:
-                                CoffeeWingIcon(animate: !state.isExpanded)
-                                    .frame(width: 24, height: 22)
-                            case .micMuted:
-                                Image(systemName: "mic.slash.fill")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(.red)
-                                    .frame(width: 16, height: 20)
-                                    .accessibilityLabel("Microphone muted")
-                            case .buddy:
-                                BuddyPetView(
-                                    kind: state.prefs.buddyPetKind,
-                                    accessory: state.prefs.buddyAccessory,
-                                    color: petColor,
-                                    mood: buddyWingMood,
-                                    customStyle: state.prefs.activeCustomStyle,
-                                    size: 24,
-                                    interactive: false
-                                )
-                                .frame(width: 24, height: 24)
-                            case .equalizer:
-                                BuddyEqualizer(isPlaying: true, color: accent)
-                                    .frame(width: 18)
-                            case .fileCache:
-                                HStack(spacing: 3) {
-                                    Image(systemName: "folder.fill").font(.system(size: 10)).foregroundStyle(accent)
-                                    Text("\(state.fileCache.items.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                                Button { state.toggleCaffeine() } label: {
+                                    CoffeeWingIcon(animate: !state.isExpanded)
+                                        .frame(width: 24, height: 22)
                                 }
-                                .frame(width: 28)
+                                .buttonStyle(.plain)
+                                .help("Keep Awake is on (click to turn off)")
+                            case .micMuted:
+                                Button { state.audio.toggleMicMute() } label: {
+                                    Image(systemName: "mic.slash.fill")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(.red)
+                                        .frame(width: 16, height: 20)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Microphone muted")
+                                .help("Microphone muted (click to unmute)")
+                            case .buddy:
+                                Button { state.expand(tab: .buddy) } label: {
+                                    BuddyPetView(
+                                        kind: state.prefs.buddyPetKind,
+                                        accessory: state.prefs.buddyAccessory,
+                                        color: petColor,
+                                        mood: buddyWingMood,
+                                        customStyle: state.prefs.activeCustomStyle,
+                                        size: 24,
+                                        interactive: false
+                                    )
+                                    .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Click to open \(state.prefs.buddyName)")
+                            case .equalizer:
+                                Button { state.audio.togglePlayPause() } label: {
+                                    BuddyEqualizer(
+                                        isPlaying: true,
+                                        color: audioTint,
+                                        level: state.audio.liveAudioLevel,
+                                        hasLiveMeter: state.audio.hasLiveAudioMeter
+                                    )
+                                    .frame(width: 18)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Click to pause/play audio")
+                            case .fileCache:
+                                Button { state.expand(tab: .files) } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "folder.fill").font(.system(size: 10)).foregroundStyle(accent)
+                                        Text("\(state.fileCache.items.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                                    }
+                                    .frame(width: 28)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Open File Cache")
                             case .telemetry:
                                 MiniTelemetryBars(stats: state.telemetry.stats)
                                     .frame(width: 28)
@@ -435,11 +520,39 @@ struct NotchBuddyView: View {
                                 color: petColor
                             )
                         } else if let progress = rightWingProgress {
-                            BuddyWingProgressView(progress: progress, color: petColor)
+                            Button { state.expand(tab: .buddy) } label: {
+                                BuddyWingProgressView(progress: progress, color: petColor)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open Buddy chat")
+                        } else if let meeting = wingMeeting {
+                            Button { state.calendar.togglePreflightPill() } label: {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(meeting.calendarColor)
+                                        .frame(width: 6, height: 6)
+                                    Text(meeting.wingCountdown())
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(meeting.isHappeningNow() ? .green : meeting.calendarColor)
+                                    Text(meeting.shortTitle)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.88))
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help("Click for Join, Mic Check & Mirror")
                         } else if state.audio.track.isPlaying {
-                            MediaArtworkView(audio: state.audio, size: 24)
+                            Button { state.audio.togglePlayPause() } label: {
+                                MediaArtworkView(audio: state.audio, size: 24)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Click to pause/play")
                         } else if state.timer.isRunning {
-                            Text(state.timer.formattedRemaining).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.orange)
+                            Button { state.expand(tab: .tools) } label: {
+                                Text(state.timer.formattedRemaining).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.orange)
+                            }
+                            .buttonStyle(.plain)
                         } else if state.prefs.showTelemetry {
                             Text(String(format: "%.0fW", state.telemetry.stats.watts)).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
                         }
@@ -703,30 +816,34 @@ struct MiniTelemetryBars: View {
 struct BuddyEqualizer: View {
     let isPlaying: Bool
     let color: Color
-    @State private var phase = false
+    var level: Double = 0
+    var hasLiveMeter: Bool = false
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { idx in
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(color)
-                    .frame(width: 2.5, height: barHeight(for: idx))
-                    .animation(
-                        isPlaying
-                            ? .easeInOut(duration: 0.36 + Double(idx) * 0.12).repeatForever(autoreverses: true)
-                            : .default,
-                        value: phase
-                    )
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isPlaying)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let h = barHeight(for: idx, time: t)
+                    Capsule()
+                        .fill(color)
+                        .frame(width: 2.4, height: h)
+                }
             }
+            .frame(height: 13, alignment: .bottom)
         }
-        .frame(height: 12)
-        .onAppear { if isPlaying { phase = true } }
-        .onChange(of: isPlaying) { _, playing in phase = playing }
     }
 
-    private func barHeight(for index: Int) -> CGFloat {
+    private func barHeight(for index: Int, time t: Double) -> CGFloat {
         guard isPlaying else { return 3 }
-        return phase ? [11, 5, 10][index] : [4, 12, 5][index]
+        let freqs: [Double] = [5.4, 7.6, 6.2, 8.8]
+        let phases: [Double] = [0.0, 1.3, 2.5, 3.7]
+        let organic = 0.5 + 0.5 * sin(t * freqs[index] + phases[index])
+        let energy: Double = hasLiveMeter
+            ? min(max(level * 1.15, 0.14), 1.0)
+            : (0.48 + 0.34 * sin(t * 2.3 + Double(index) * 0.9))
+        let frac = min(max(0.22 + 0.78 * organic * energy, 0.2), 1.0)
+        return CGFloat(3.0 + 10.0 * frac)
     }
 }
 

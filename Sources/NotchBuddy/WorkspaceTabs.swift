@@ -196,11 +196,12 @@ struct HomeTabView: View {
 
     private var homeMusicCard: some View {
         let track = state.audio.track
+        let musicTint = state.audio.artworkAccentColor ?? accent
         return VStack(spacing: 3) {
             // Larger centered album cover on top
             ZStack(alignment: .topTrailing) {
                 artworkBadge(size: musicArtworkSize)
-                    .shadow(color: .black.opacity(0.42), radius: 6, y: 2)
+                    .shadow(color: musicTint.opacity(0.32), radius: 10, y: 2)
                 if state.timer.isRunning {
                     Text(state.timer.formattedRemaining)
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
@@ -234,7 +235,7 @@ struct HomeTabView: View {
                     let frac = min(max(track.position / track.duration, 0), 1)
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.14))
-                        Capsule().fill(accent).frame(width: geo.size.width * frac)
+                        Capsule().fill(musicTint).frame(width: geo.size.width * frac)
                     }
                 }
                 .frame(height: 2.5)
@@ -252,7 +253,7 @@ struct HomeTabView: View {
                     Button { state.audio.togglePlayPause() } label: {
                         Image(systemName: track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(musicTint)
                     }
                     .buttonStyle(.plain)
                     .help(track.isPlaying ? "Pause" : "Play")
@@ -266,7 +267,7 @@ struct HomeTabView: View {
                     Button { state.audio.togglePlayPause() } label: {
                         Image(systemName: track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.system(size: 21))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(musicTint)
                     }
                     .buttonStyle(.plain)
                     .help("Play / Pause")
@@ -278,8 +279,8 @@ struct HomeTabView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
-                            .background(accent.opacity(0.22), in: Capsule())
-                            .foregroundStyle(accent)
+                            .background(musicTint.opacity(0.22), in: Capsule())
+                            .foregroundStyle(musicTint)
                     }
                     .buttonStyle(.plain)
                 }
@@ -290,7 +291,20 @@ struct HomeTabView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07))
+                if state.audio.artworkAccentColor != nil {
+                    RadialGradient(
+                        colors: [musicTint.opacity(0.22), .clear],
+                        center: .top,
+                        startRadius: 8,
+                        endRadius: 130
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
+            }
+        )
     }
 
     private func quickChatPanel(compact: Bool) -> some View {
@@ -300,6 +314,9 @@ struct HomeTabView: View {
             .replacingOccurrences(of: "(?i)[-_](?:IQ[1-4]|Q[2-8]|BF16|FP16|F16|F32)(?:[._-][A-Z0-9]+)*$", with: "", options: .regularExpression)
             .replacingOccurrences(of: "-", with: " "))
         return VStack(alignment: .leading, spacing: compact ? 5 : 7) {
+            if !compact, state.prefs.enableCalendarWing, let meeting = state.calendar.imminentMeeting {
+                homeMeetingBanner(meeting)
+            }
             quickChatHeader(compact: compact, model: model, session: session)
 
             if let session, !session.messages.isEmpty {
@@ -360,6 +377,49 @@ struct HomeTabView: View {
                 state.onRequestKeyFocus?()
             }
         }
+    }
+
+    private func homeMeetingBanner(_ meeting: UpcomingMeeting) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(meeting.calendarColor).frame(width: 6, height: 6)
+            Text(meeting.wingCountdown())
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(meeting.isHappeningNow() ? .green : meeting.calendarColor)
+            Text(meeting.title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button { state.audio.toggleMicMute() } label: {
+                Image(systemName: state.audio.isMicMuted ? "mic.slash.fill" : "mic.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(state.audio.isMicMuted ? .red : .white.opacity(0.75))
+            }
+            .buttonStyle(.plain)
+            .help(state.audio.isMicMuted ? "Mic muted" : "Mute mic before joining")
+            Button { withAnimation { state.showMirror = true } } label: {
+                Image(systemName: "camera.viewfinder")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.green)
+            }
+            .buttonStyle(.plain)
+            .help("Camera mirror check")
+            if meeting.joinURL != nil {
+                Button { state.calendar.join(meeting) } label: {
+                    Text("Join")
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.green, in: Capsule())
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4.5)
+        .background(meeting.calendarColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(meeting.calendarColor.opacity(0.35), lineWidth: 0.7))
     }
 
     private func quickChatHeader(compact: Bool, model: String, session: ChatSession?) -> some View {
@@ -669,21 +729,33 @@ struct AudioTabView: View {
     }
 
     var body: some View {
+        let audioTint = state.audio.artworkAccentColor ?? accent
         HStack(spacing: 10) {
             // Left: Now Playing Card — Large album cover top-left, title & artist on right, timeline bottom-left, controls bottom-right
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center, spacing: 14) {
                     MediaArtworkView(audio: state.audio, size: audioArtworkSize)
-                        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+                        .shadow(color: audioTint.opacity(0.38), radius: 12, y: 3)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        if state.audio.track.app != .none {
-                            Text(state.audio.track.isYouTube ? "YouTube" : state.audio.track.app.rawValue)
-                                .font(.system(size: 9, weight: .semibold))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(accent.opacity(0.22), in: Capsule())
-                                .foregroundStyle(accent)
+                        HStack(spacing: 6) {
+                            if state.audio.track.app != .none {
+                                Text(state.audio.track.isYouTube ? "YouTube" : state.audio.track.app.rawValue)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(audioTint.opacity(0.24), in: Capsule())
+                                    .foregroundStyle(audioTint)
+                            }
+                            if state.audio.track.isPlaying {
+                                BuddyEqualizer(
+                                    isPlaying: true,
+                                    color: audioTint,
+                                    level: state.audio.liveAudioLevel,
+                                    hasLiveMeter: state.audio.hasLiveAudioMeter
+                                )
+                                .frame(width: 18)
+                            }
                         }
                         Text(state.audio.track.title)
                             .font(.system(size: 14.5, weight: .bold))
@@ -712,7 +784,7 @@ struct AudioTabView: View {
                                 in: 0...max(state.audio.track.duration, 1)
                             )
                             .controlSize(.mini)
-                            .tint(accent)
+                            .tint(audioTint)
 
                             HStack {
                                 Text(formatSec(state.audio.track.position))
@@ -727,7 +799,7 @@ struct AudioTabView: View {
                         // Subtle live bar for streams/browser audio without duration
                         VStack(alignment: .leading, spacing: 3) {
                             Capsule()
-                                .fill(state.audio.track.isPlaying ? accent.opacity(0.45) : Color.white.opacity(0.14))
+                                .fill(state.audio.track.isPlaying ? audioTint.opacity(0.50) : Color.white.opacity(0.14))
                                 .frame(height: 3.5)
                             Text(state.audio.track.isPlaying ? "Live playback" : "Idle")
                                 .font(.system(size: 9, weight: .medium))
@@ -745,7 +817,7 @@ struct AudioTabView: View {
                         Button { state.audio.togglePlayPause() } label: {
                             Image(systemName: state.audio.track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                                 .font(.system(size: 27))
-                                .foregroundStyle(accent)
+                                .foregroundStyle(audioTint)
                         }
                         .buttonStyle(.plain)
 
@@ -761,18 +833,31 @@ struct AudioTabView: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.07))
+                    if state.audio.artworkAccentColor != nil {
+                        RadialGradient(
+                            colors: [audioTint.opacity(0.24), .clear],
+                            center: .topLeading,
+                            startRadius: 10,
+                            endRadius: 210
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+            )
 
-            // Right: Output Switcher + Volume + Mute/Mic
-            VStack(alignment: .leading, spacing: 8) {
+            // Right: Output Switcher + Input Mic Switcher + Volume + Mute/Mic
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Label("Output", systemImage: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                    Label("Audio I/O", systemImage: state.audio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.8))
                     Spacer()
                     Text(state.audio.isMuted ? "Muted" : "\(Int(state.audio.systemVolume))%")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(state.audio.isMuted ? .red : accent)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(state.audio.isMuted ? .red : audioTint)
                 }
 
                 // Output Device Switcher
@@ -788,22 +873,54 @@ struct AudioTabView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: audioDeviceIcon(for: activeDeviceName))
-                            .font(.system(size: 10))
-                            .foregroundStyle(accent)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(audioTint)
                         Text(activeDeviceName)
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.white.opacity(0.9))
                             .lineLimit(1)
                         Spacer()
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8.5))
+                            .font(.system(size: 8))
                             .foregroundStyle(.white.opacity(0.5))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4.5)
                     .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
                 }
                 .menuStyle(.borderlessButton)
+                .help("Output device")
+
+                // Input Mic Device Switcher
+                let activeInputName = state.audio.inputDevices.first(where: \.isDefault)?.name ?? "Default Mic"
+                Menu {
+                    ForEach(state.audio.inputDevices) { dev in
+                        Button {
+                            state.audio.selectInputDevice(dev)
+                        } label: {
+                            Label(dev.name, systemImage: dev.isDefault ? "checkmark.circle.fill" : "mic.fill")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: state.audio.isMicMuted ? "mic.slash.fill" : "mic.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(state.audio.isMicMuted ? .red : .pink)
+                        Text(activeInputName)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4.5)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .menuStyle(.borderlessButton)
+                .help("Input microphone device")
 
                 Slider(
                     value: Binding(
@@ -812,16 +929,17 @@ struct AudioTabView: View {
                     ),
                     in: 0...100
                 )
-                .tint(accent)
+                .controlSize(.small)
+                .tint(audioTint)
 
                 Spacer(minLength: 0)
 
                 HStack(spacing: 6) {
                     Button { state.audio.toggleMute() } label: {
                         Label(state.audio.isMuted ? "Unmute" : "Mute", systemImage: state.audio.isMuted ? "speaker.wave.1.fill" : "speaker.slash.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5.5)
+                            .padding(.vertical, 5)
                             .background(state.audio.isMuted ? Color.red.opacity(0.24) : Color.white.opacity(0.10), in: Capsule())
                             .foregroundStyle(state.audio.isMuted ? .red : .white)
                     }
@@ -829,8 +947,8 @@ struct AudioTabView: View {
 
                     Button { state.audio.toggleMicMute() } label: {
                         Image(systemName: state.audio.isMicMuted ? "mic.slash.fill" : "mic.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 30, height: 24)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 28, height: 22)
                             .background(state.audio.isMicMuted ? Color.red.opacity(0.24) : Color.white.opacity(0.10), in: Capsule())
                             .foregroundStyle(state.audio.isMicMuted ? .red : .white.opacity(0.85))
                     }
@@ -838,7 +956,7 @@ struct AudioTabView: View {
                     .help(state.audio.isMicMuted ? "Unmute Microphone" : "Mute Microphone")
                 }
             }
-            .padding(12)
+            .padding(10)
             .frame(width: rightColumnWidth)
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))

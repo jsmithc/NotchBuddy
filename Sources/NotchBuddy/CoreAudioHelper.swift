@@ -8,6 +8,12 @@ struct AudioOutputDevice: Identifiable, Equatable, Sendable {
     let isDefault: Bool
 }
 
+struct AudioInputDevice: Identifiable, Equatable, Sendable {
+    let id: AudioDeviceID
+    let name: String
+    let isDefault: Bool
+}
+
 enum CoreAudioHelper {
     /// Active output processes include browsers and apps without a Now Playing integration.
     static func activeOutputProcesses() -> [(pid_t, String)] {
@@ -297,6 +303,52 @@ enum CoreAudioHelper {
             mElement: kAudioObjectPropertyElementMain
         )
         AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, size, &target)
+    }
+
+    static func listInputDevices() -> [AudioInputDevice] {
+        let currentDefault = defaultInputDeviceID() ?? 0
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize) == noErr,
+              dataSize > 0 else { return [] }
+
+        let count = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
+        var ids = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &ids) == noErr else {
+            return []
+        }
+
+        var result: [AudioInputDevice] = []
+        for id in ids {
+            guard hasInputStreams(id), let name = deviceName(id), !name.isEmpty else { continue }
+            result.append(AudioInputDevice(id: id, name: name, isDefault: id == currentDefault))
+        }
+        return result
+    }
+
+    static func setDefaultInputDevice(_ id: AudioDeviceID) {
+        var target = id
+        let size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, size, &target)
+    }
+
+    private static func hasInputStreams(_ deviceID: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        return AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &size) == noErr && size > 0
     }
 
     private static func hasOutputStreams(_ deviceID: AudioDeviceID) -> Bool {

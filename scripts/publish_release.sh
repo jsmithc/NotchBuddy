@@ -84,7 +84,7 @@ upload_asset() {
   local file="$1"
   local mime="$2"
   echo "Uploading ${file}..."
-  curl -fsSL -X POST \
+  curl -fsSL --retry 3 --retry-delay 2 --http1.1 -X POST \
     -H "Accept: application/vnd.github+json" \
     -H "Authorization: Bearer ${TOKEN}" \
     -H "Content-Type: ${mime}" \

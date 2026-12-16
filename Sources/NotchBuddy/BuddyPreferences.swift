@@ -253,6 +253,18 @@ final class BuddyPreferences {
     var micKeyPushToTalk: Bool {
         didSet { UserDefaults.standard.set(micKeyPushToTalk, forKey: "nb.micKeyPushToTalk") }
     }
+    var enableHardwarePills: Bool {
+        didSet { UserDefaults.standard.set(enableHardwarePills, forKey: "nb.enableHardwarePills") }
+    }
+    var enableDownloadsPill: Bool {
+        didSet { UserDefaults.standard.set(enableDownloadsPill, forKey: "nb.enableDownloadsPill") }
+    }
+    var enableNotchScroll: Bool {
+        didSet { UserDefaults.standard.set(enableNotchScroll, forKey: "nb.enableNotchScroll") }
+    }
+    var enableCalendarWing: Bool {
+        didSet { UserDefaults.standard.set(enableCalendarWing, forKey: "nb.enableCalendarWing") }
+    }
     var followActiveScreen: Bool {
         didSet { UserDefaults.standard.set(followActiveScreen, forKey: "nb.followActiveScreen") }
     }
@@ -371,6 +383,10 @@ final class BuddyPreferences {
         self.showTelemetry = d.object(forKey: "nb.showTelemetry") as? Bool ?? false
         self.showBuddyInLeftWing = d.object(forKey: "nb.showBuddyInLeftWing") as? Bool ?? true
         self.micKeyPushToTalk = d.object(forKey: "nb.micKeyPushToTalk") as? Bool ?? true
+        self.enableHardwarePills = d.object(forKey: "nb.enableHardwarePills") as? Bool ?? true
+        self.enableDownloadsPill = d.object(forKey: "nb.enableDownloadsPill") as? Bool ?? true
+        self.enableNotchScroll = d.object(forKey: "nb.enableNotchScroll") as? Bool ?? true
+        self.enableCalendarWing = d.object(forKey: "nb.enableCalendarWing") as? Bool ?? true
         self.followActiveScreen = d.object(forKey: "nb.followActiveScreen") as? Bool ?? false
         self.hideInFullscreen = d.object(forKey: "nb.hideInFullscreen") as? Bool ?? true
         if let savedActions = d.stringArray(forKey: "nb.homeActions") {

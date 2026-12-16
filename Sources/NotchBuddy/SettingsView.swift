@@ -402,7 +402,22 @@ struct CustomizeTabView: View {
         VStack(alignment: .leading, spacing: 12) {
             toggle("Show activity wings", Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
             toggle("Animate Buddy in left wing", Binding(get: { state.prefs.showBuddyInLeftWing }, set: { state.prefs.showBuddyInLeftWing = $0 }))
+            toggle("Scroll over notch for volume (⌥ brightness)", Binding(get: { state.prefs.enableNotchScroll }, set: { state.prefs.enableNotchScroll = $0 }))
+            toggle("Hardware pills (Power, AirPods, Caps Lock)", Binding(get: { state.prefs.enableHardwarePills }, set: { state.prefs.enableHardwarePills = $0; state.pills.enableHardwarePills = $0 }))
+            toggle("Live Downloads tray pill", Binding(get: { state.prefs.enableDownloadsPill }, set: { state.prefs.enableDownloadsPill = $0; state.pills.enableDownloadsPill = $0 }))
             toggle("Show system telemetry", Binding(get: { state.prefs.showTelemetry }, set: { state.prefs.showTelemetry = $0 }))
+            Divider().overlay(.white.opacity(0.1))
+            toggle("Calendar Next-Up meeting wing", Binding(get: { state.prefs.enableCalendarWing }, set: { state.prefs.enableCalendarWing = $0 }))
+            note(state.calendar.statusMessage)
+            HStack(spacing: 6) {
+                if !state.calendar.isAuthorized {
+                    Button("Connect Calendar") { state.calendar.requestAccess() }
+                    Button("Calendar Settings") { state.calendar.openCalendarSettings() }
+                } else {
+                    Button("Refresh Events") { state.calendar.refresh() }
+                }
+            }.controlSize(.small)
+            Divider().overlay(.white.opacity(0.1))
             Picker("Volume & brightness indicators", selection: Binding(get: { state.prefs.enableHUDs }, set: { state.prefs.enableHUDs = $0; state.hud.enabled = $0 })) {
                 Text("macOS system").tag(false)
                 Text("NotchBuddy").tag(true)
@@ -447,6 +462,18 @@ struct CustomizeTabView: View {
                     }.buttonStyle(.plain).help(tab.rawValue)
                 }
             }
+            note("Shortcuts: ⌥Space toggle · ⌥⇧V clipboard · ⌥⇧B selection actions · Hold F5 mic key for voice.")
+            HStack(spacing: 6) {
+                Button("Test Notch Pill") {
+                    state.isExpanded = false
+                    state.pills.showCustomNotification(title: "Build Passed", subtitle: "0 errors · notchbuddy://notify", icon: "checkmark.circle.fill", tint: "green", duration: 3.5)
+                }
+                Button("Copy CLI Hook") {
+                    let cmd = #"open "notchbuddy://notify?title=Build+Passed&subtitle=0+errors&icon=checkmark.circle.fill&tint=green""#
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(cmd, forType: .string)
+                }
+            }.controlSize(.small)
             HStack {
                 note("NotchBuddy \(state.updater.currentVersion)")
                 Spacer()

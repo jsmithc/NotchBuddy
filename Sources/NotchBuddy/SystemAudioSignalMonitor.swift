@@ -6,21 +6,33 @@ import Foundation
 final class AudioSignalState: @unchecked Sendable {
     private let lock = NSLock()
     private var lastSound: UInt64 = 0
+    private var lastPeak: Float = 0
+    private var lastPeakAt: UInt64 = 0
     private var _isRunning = false
     private var _status = "Detect other apps with system audio permission."
     func record(peak: Float, at time: UInt64) {
-        guard peak.isFinite, peak > 0.00001, lock.try() else { return }
-        lastSound = time
+        guard peak.isFinite, lock.try() else { return }
+        if peak > 0.00001 {
+            lastSound = time
+        }
+        lastPeak = lastPeak * 0.45 + max(0, peak) * 0.55
+        lastPeakAt = time
         lock.unlock()
     }
     func set(running: Bool, status: String) {
         lock.lock(); defer { lock.unlock() }
         _isRunning = running; _status = status
-        if !running { lastSound = 0 }
+        if !running { lastSound = 0; lastPeak = 0; lastPeakAt = 0 }
     }
     func snapshot(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> (running: Bool, hasSound: Bool, status: String) {
         lock.lock(); defer { lock.unlock() }
         return (_isRunning, _isRunning && lastSound > 0 && now >= lastSound && now - lastSound < 1_000_000_000, _status)
+    }
+    func normalizedLevel(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Double {
+        lock.lock(); defer { lock.unlock() }
+        guard _isRunning, lastPeakAt > 0, now >= lastPeakAt, now - lastPeakAt < 350_000_000 else { return 0 }
+        let scaled = min(max(Double(lastPeak) * 2.8, 0.0), 1.0)
+        return pow(scaled, 0.65)
     }
 }
 

@@ -4,6 +4,7 @@ import Carbon
 import ApplicationServices
 import Foundation
 import Observation
+import SwiftUI
 
 enum AudioSourceApp: String, Sendable {
     case music = "Music"
@@ -33,10 +34,14 @@ struct AudioTrackInfo: Sendable, Equatable {
 final class AudioController {
     var track = AudioTrackInfo()
     var artworkImage: NSImage?
+    var artworkAccentColor: Color?
+    var liveAudioLevel: Double = 0.0
+    var hasLiveAudioMeter: Bool { detectAllAppSound && soundMeter.state.snapshot().running }
     var systemVolume: Double = 50
     var isMuted: Bool = false
     var isMicMuted: Bool = false
     var outputDevices: [AudioOutputDevice] = []
+    var inputDevices: [AudioInputDevice] = []
 
     private var refreshInProgress = false
     private var isStopped = false
@@ -50,6 +55,7 @@ final class AudioController {
     private var artworkTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var pollTimer: Timer?
+    private var meterTimer: Timer?
 
     init() {
         let center = DistributedNotificationCenter.default()
@@ -87,6 +93,19 @@ final class AudioController {
             Task { @MainActor in self?.refresh() }
         }
         if let pollTimer { RunLoop.main.add(pollTimer, forMode: .common) }
+
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.075, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.track.isPlaying && self.detectAllAppSound {
+                    let level = self.soundMeter.state.normalizedLevel()
+                    self.liveAudioLevel = self.liveAudioLevel * 0.4 + level * 0.6
+                } else if self.liveAudioLevel > 0.001 {
+                    self.liveAudioLevel = 0
+                }
+            }
+        }
+        if let meterTimer { RunLoop.main.add(meterTimer, forMode: .common) }
     }
 
     func stop() {
@@ -95,6 +114,8 @@ final class AudioController {
         artworkTask?.cancel(); artworkTask = nil
         pollTimer?.invalidate()
         pollTimer = nil
+        meterTimer?.invalidate()
+        meterTimer = nil
         let center = DistributedNotificationCenter.default()
         for obs in observers { center.removeObserver(obs) }
         observers.removeAll()
@@ -107,6 +128,7 @@ final class AudioController {
         isMuted = CoreAudioHelper.isOutputMuted()
         isMicMuted = CoreAudioHelper.isInputMuted()
         outputDevices = CoreAudioHelper.listOutputDevices()
+        inputDevices = CoreAudioHelper.listInputDevices()
     }
 
     func refresh() {
@@ -250,11 +272,21 @@ final class AudioController {
         refreshSystemAudio()
     }
 
+    func selectInputDevice(_ device: AudioInputDevice) {
+        CoreAudioHelper.setDefaultInputDevice(device.id)
+        refreshSystemAudio()
+    }
+
+    func applyArtwork(_ image: NSImage?) {
+        artworkImage = image
+        artworkAccentColor = image.flatMap { Self.extractVibrantAccentColor(from: $0) }
+    }
+
     private func updateArtworkIfNeeded(track: AudioTrackInfo) {
         let identity = track.app == .music && track.hasTrack ? "Music|\(track.artworkIdentity)|\(track.title)|\(track.artist)" : track.artworkURLString
         guard identity != lastArtworkURL else { return }
         lastArtworkURL = identity
-        artworkTask?.cancel(); artworkImage = nil
+        artworkTask?.cancel(); artworkImage = nil; artworkAccentColor = nil
         guard !identity.isEmpty else { return }
         artworkTask = Task { [weak self] in
             var data: Data?
@@ -265,8 +297,71 @@ final class AudioController {
                 if let (result, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200, result.count < 8_000_000 { data = result }
             }
             guard !Task.isCancelled, let self, self.lastArtworkURL == identity else { return }
-            if let data, let image = NSImage(data: data) { self.artworkImage = image }
+            if let data, let image = NSImage(data: data) {
+                self.applyArtwork(image)
+            }
         }
+    }
+
+    /// Extracts a vivid, readable accent tint from album cover art (brightened for dark OLED notch readability).
+    static func extractVibrantAccentColor(from image: NSImage) -> Color? {
+        var rect = NSRect(origin: .zero, size: image.size)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &pixels,
+                  width: side,
+                  height: side,
+                  bitsPerComponent: 8,
+                  bytesPerRow: side * 4,
+                  space: cs,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        ctx.interpolationQuality = .low
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        var bestScore: Double = 0
+        var bestR: Double = 0, bestG: Double = 0, bestB: Double = 0
+        var avgR: Double = 0, avgG: Double = 0, avgB: Double = 0, avgCount: Double = 0
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = Double(pixels[i + 3]) / 255.0
+            guard a > 0.4 else { continue }
+            let r = Double(pixels[i]) / 255.0
+            let g = Double(pixels[i + 1]) / 255.0
+            let b = Double(pixels[i + 2]) / 255.0
+            let mx = max(r, max(g, b))
+            let mn = min(r, min(g, b))
+            let sat = mx > 0.001 ? (mx - mn) / mx : 0
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            avgR += r; avgG += g; avgB += b; avgCount += 1
+            // Favor vivid, mid-to-bright pixels over washed-out white or murky black
+            let lumWeight = (lum > 0.12 && lum < 0.90) ? 1.0 : 0.25
+            let score = sat * (0.45 + 0.55 * mx) * lumWeight
+            if score > bestScore {
+                bestScore = score
+                bestR = r; bestG = g; bestB = b
+            }
+        }
+
+        let r: Double, g: Double, b: Double
+        if bestScore > 0.16 {
+            r = bestR; g = bestG; b = bestB
+        } else if avgCount > 0 {
+            r = avgR / avgCount; g = avgG / avgCount; b = avgB / avgCount
+        } else {
+            return nil
+        }
+
+        // Convert to HSB and lift brightness/saturation gently so it always glows cleanly on pure black
+        let ns = NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        var h: CGFloat = 0, s: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
+        ns.getHue(&h, saturation: &s, brightness: &br, alpha: &al)
+        let tunedS = min(max(s, 0.42), 0.92)
+        let tunedB = min(max(br, 0.72), 0.98)
+        return Color(hue: Double(h), saturation: Double(tunedS), brightness: Double(tunedB))
     }
 
     nonisolated private static func queryMusicArtwork() -> Data? {

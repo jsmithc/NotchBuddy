@@ -30,6 +30,9 @@ final class BuddyState {
     let dropFolders = DropFoldersStore()
     let aiChat = AIChatController()
     let voice = BuddyVoiceController()
+    let pills = NotchPillController()
+    let selectionActions = SelectionActionController()
+    let calendar = CalendarMeetingController()
     let timer = TimerController()
     let updater = UpdateManager()
     let hud = SystemHUDMonitor()
@@ -83,6 +86,12 @@ final class BuddyState {
 
     private var caffeineProcess: Process?
 
+    var hasInteractiveDropDown: Bool {
+        selectionActions.isPresented
+            || calendar.showPreflightPill
+            || (pills.activePill?.isInteractive == true)
+    }
+
     var currentExpandedHeight: CGFloat {
         if prefs.widthPreset == .standard { return 234 }
         if selectedTab == .home && !showMirror {
@@ -122,6 +131,17 @@ final class BuddyState {
         self.voice.onTranscriptReady = { [weak self] transcript in
             guard let self else { return }
             self.aiChat.sendVoicePrompt(transcript, using: self.prefs)
+        }
+        self.pills.enableHardwarePills = prefs.enableHardwarePills
+        self.pills.enableDownloadsPill = prefs.enableDownloadsPill
+        self.pills.onPillVisibilityChanged = { [weak self] in
+            self?.onLayoutChange?()
+        }
+        self.selectionActions.onPresentationChanged = { [weak self] in
+            self?.onLayoutChange?()
+        }
+        self.calendar.onPreflightChanged = { [weak self] in
+            self?.onLayoutChange?()
         }
         self.aiChat.onStartTimerMinutes = { [weak self] mins in
             self?.timer.setPreset(minutes: mins)
@@ -170,6 +190,8 @@ final class BuddyState {
         buddyRouter.stop()
         aiChat.stop()
         voice.stop()
+        pills.stop()
+        calendar.stop()
         LocalModelRuntime.shared.shutdown()
         accounts.cancelConnection()
         audio.stop()

@@ -348,8 +348,8 @@ final class SystemHUDMonitor {
         }
     }
 
-    func show(_ kind: SystemHUDKind) {
-        guard enabled, isInterceptingNativeHUD else { return }
+    func show(_ kind: SystemHUDKind, bypassTapRequirement: Bool = false) {
+        guard enabled, (bypassTapRequirement || isInterceptingNativeHUD) else { return }
         activeHUD = kind
         onHUDShown?()
         dismissWork?.cancel()
@@ -360,6 +360,26 @@ final class SystemHUDMonitor {
         }
         dismissWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.65, execute: work)
+    }
+
+    func adjustVolumeByScroll(delta: Double) {
+        let current = (CoreAudioHelper.outputVolume() ?? ((lastVolume ?? 0.5) * 100.0)) / 100.0
+        let next = min(max(current + delta, 0.0), 1.0)
+        let muted = next <= 0.001
+        CoreAudioHelper.setOutputMuted(muted)
+        CoreAudioHelper.setOutputVolume(next * 100.0)
+        lastVolume = next
+        lastMuted = muted
+        onVolumeChanged?()
+        show(.volume(level: next, muted: muted), bypassTapRequirement: true)
+    }
+
+    func adjustBrightnessByScroll(delta: Double) {
+        let current = BrightnessController.currentBrightness() ?? (lastBrightness ?? 0.5)
+        let target = min(max(current + delta, 0.0), 1.0)
+        let actual = BrightnessController.setBrightness(target) ?? target
+        lastBrightness = actual
+        show(.brightness(level: actual), bypassTapRequirement: true)
     }
 }
 
@@ -470,10 +490,12 @@ final class SystemTelemetryMonitor {
 final class GlobalHotKeyManager {
     private var toggleRef: EventHotKeyRef?
     private var clipboardRef: EventHotKeyRef?
+    private var selectionRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
     var onToggleNotch: (() -> Void)?
     var onOpenClipboard: (() -> Void)?
+    var onSelectionQuickAction: (() -> Void)?
 
     private static weak var shared: GlobalHotKeyManager?
 
@@ -497,6 +519,8 @@ final class GlobalHotKeyManager {
                     GlobalHotKeyManager.shared?.onToggleNotch?()
                 } else if id == 2 {
                     GlobalHotKeyManager.shared?.onOpenClipboard?()
+                } else if id == 3 {
+                    GlobalHotKeyManager.shared?.onSelectionQuickAction?()
                 }
             }
             return noErr
@@ -511,14 +535,20 @@ final class GlobalHotKeyManager {
         // Option + Shift + V (keyCode 9) -> Open Clipboard History
         let id2 = EventHotKeyID(signature: 0x4E424459, id: 2)
         RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(optionKey | shiftKey), id2, GetApplicationEventTarget(), 0, &clipboardRef)
+
+        // Option + Shift + B (keyCode 11) -> Selection Quick Actions with Buddy
+        let id3 = EventHotKeyID(signature: 0x4E424459, id: 3)
+        RegisterEventHotKey(UInt32(kVK_ANSI_B), UInt32(optionKey | shiftKey), id3, GetApplicationEventTarget(), 0, &selectionRef)
     }
 
     func unregister() {
         if let toggleRef { UnregisterEventHotKey(toggleRef) }
         if let clipboardRef { UnregisterEventHotKey(clipboardRef) }
+        if let selectionRef { UnregisterEventHotKey(selectionRef) }
         if let handlerRef { RemoveEventHandler(handlerRef) }
         toggleRef = nil
         clipboardRef = nil
+        selectionRef = nil
         handlerRef = nil
     }
 }

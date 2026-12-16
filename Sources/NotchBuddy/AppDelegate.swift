@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
+    private var globalScrollMonitor: Any?
+    private var localScrollMonitor: Any?
     private var pointerPollTimer: Timer?
     private var fullscreenTimer: Timer?
     private var screenObserver: NSObjectProtocol?
@@ -47,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         state.voice.onVoiceHUDShown = { [weak self] in
             self?.panel.orderFrontRegardless()
         }
+        state.pills.onPillShown = { [weak self] in
+            self?.panel.orderFrontRegardless()
+            self?.syncPanelInteraction()
+        }
         state.onRequestKeyFocus = { [weak self] in
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)
@@ -75,7 +81,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fullscreenTimer = nil
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
+        if let globalScrollMonitor { NSEvent.removeMonitor(globalScrollMonitor) }
+        if let localScrollMonitor { NSEvent.removeMonitor(localScrollMonitor) }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    }
+
+    // MARK: - URL Scheme (`notchbuddy://notify`, `ask`, `timer`, `tab`, `toggle`)
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            handleDeepLink(url)
+        }
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "notchbuddy" else { return }
+        let host = (url.host ?? "").lowercased()
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func query(_ name: String) -> String? {
+            items.first(where: { $0.name.lowercased() == name })?.value
+        }
+
+        switch host {
+        case "notify":
+            let title = query("title") ?? query("text") ?? "NotchBuddy"
+            let subtitle = query("subtitle") ?? query("body")
+            let icon = query("icon") ?? "bell.badge.fill"
+            let tint = query("tint") ?? query("color") ?? "accent"
+            let duration = query("duration").flatMap(Double.init) ?? 4.5
+            let actionURL = query("url").flatMap(URL.init(string:))
+            state.pills.showCustomNotification(
+                title: title,
+                subtitle: subtitle,
+                icon: icon,
+                tint: tint,
+                duration: duration,
+                actionURL: actionURL
+            )
+            panel.orderFrontRegardless()
+
+        case "ask":
+            let prompt = (query("q") ?? query("prompt") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let modeRaw = query("mode")?.lowercased() {
+                if modeRaw == "coder" { state.aiChat.persona = .coder }
+                else if modeRaw == "concise" { state.aiChat.persona = .concise }
+                else if modeRaw == "chat" || modeRaw == "assistant" { state.aiChat.persona = .assistant }
+            }
+            state.expand(tab: .buddy)
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            if !prompt.isEmpty {
+                state.aiChat.sendVoicePrompt(prompt, using: state.prefs)
+            }
+
+        case "timer":
+            let mins = max(1, query("min").flatMap(Int.init) ?? query("minutes").flatMap(Int.init) ?? 15)
+            state.timer.setPreset(minutes: mins)
+            state.timer.start()
+            state.pills.showCustomNotification(
+                title: "Timer Started · \(mins)m",
+                subtitle: "Counting down in your right wing",
+                icon: "timer",
+                tint: "orange",
+                duration: 2.5
+            )
+
+        case "tab":
+            let raw = (query("name") ?? "home").lowercased()
+            let target: BuddyTab = {
+                switch raw {
+                case "audio", "music": return .audio
+                case "clip", "clipboard": return .clipboard
+                case "files", "cache": return .files
+                case "buddy", "ai", "chat": return .buddy
+                case "more", "tools", "timer", "notes": return .tools
+                case "settings", "customize": return .settings
+                default: return .home
+                }
+            }()
+            state.expand(tab: target)
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+
+        case "toggle":
+            state.toggleExpanded()
+            if state.isExpanded {
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+            }
+
+        default:
+            break
+        }
     }
 
     private func showBuddyWindow() {
@@ -115,6 +212,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.state.expand(tab: .clipboard)
             NSApp.activate(ignoringOtherApps: true)
             self.panel.makeKeyAndOrderFront(nil)
+        }
+        hotkeys.onSelectionQuickAction = { [weak self] in
+            guard let self else { return }
+            self.state.selectionActions.triggerFromHotkey()
+            self.panel.orderFrontRegardless()
+            self.syncPanelInteraction()
         }
         hotkeys.register()
     }
@@ -206,10 +309,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func syncPanelInteraction() {
-        panel.ignoresMouseEvents = !state.isExpanded
-        if state.isExpanded {
+        let needsMouse = state.isExpanded || state.hasInteractiveDropDown
+        panel.ignoresMouseEvents = !needsMouse
+        if needsMouse {
             panel.orderFrontRegardless()
         }
+    }
+
+    private func collapsedInteractiveRect(screen: NSRect) -> NSRect? {
+        if state.selectionActions.isPresented {
+            let w: CGFloat = 468
+            let h: CGFloat = geometry.notchHeight + 178
+            return NSRect(x: screen.midX - w / 2.0, y: screen.maxY - h, width: w, height: h)
+        }
+        if state.calendar.showPreflightPill {
+            let w: CGFloat = 428
+            let h: CGFloat = geometry.notchHeight + 66
+            return NSRect(x: screen.midX - w / 2.0, y: screen.maxY - h, width: w, height: h)
+        }
+        if let pill = state.pills.activePill, pill.isInteractive {
+            let w: CGFloat = 428
+            let h: CGFloat = geometry.notchHeight + 54
+            return NSRect(x: screen.midX - w / 2.0, y: screen.maxY - h, width: w, height: h)
+        }
+        return nil
     }
 
     private func setupMouseMonitoring() {
@@ -232,6 +355,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let location = NSEvent.mouseLocation
             Task { @MainActor in
                 self?.handlePointer(at: location, isDragging: isDragging, isClick: isClick)
+            }
+            return event
+        }
+
+        globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            let deltaY = event.scrollingDeltaY
+            let precise = event.hasPreciseScrollingDeltas
+            let optionHeld = event.modifierFlags.contains(.option)
+            let location = NSEvent.mouseLocation
+            Task { @MainActor in
+                self?.handleNotchScroll(at: location, deltaY: deltaY, precise: precise, optionHeld: optionHeld)
+            }
+        }
+
+        localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            let deltaY = event.scrollingDeltaY
+            let precise = event.hasPreciseScrollingDeltas
+            let optionHeld = event.modifierFlags.contains(.option)
+            let location = NSEvent.mouseLocation
+            Task { @MainActor in
+                self?.handleNotchScroll(at: location, deltaY: deltaY, precise: precise, optionHeld: optionHeld)
             }
             return event
         }
@@ -286,13 +430,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 state.scheduleCollapse(delay: 0.14)
             }
         } else {
+            // Enable clicking directly on interactive collapsed wings or active drop-down pills without blocking the rest of the screen
+            let wingHitWidth = geometry.notchWidth + 230
+            let wingStripRect = NSRect(
+                x: screen.midX - wingHitWidth / 2.0,
+                y: screen.maxY - geometry.notchHeight,
+                width: wingHitWidth,
+                height: geometry.notchHeight
+            )
+            let activePillRect = collapsedInteractiveRect(screen: screen)
+            let overInteractiveSurface = (activePillRect?.contains(point) == true)
+                || (wingStripRect.contains(point) && !notchRect.contains(point))
+
+            if panel.ignoresMouseEvents == overInteractiveSurface {
+                panel.ignoresMouseEvents = !overInteractiveSurface
+            }
+
             if notchRect.contains(point) {
                 if isDragging {
-                    state.expand(tab: .files)
+                    let optionHeld = NSEvent.modifierFlags.contains(.option)
+                    state.expand(tab: optionHeld ? .buddy : .files)
                 } else if isClick || state.prefs.hoverToOpen {
                     state.expand()
                 }
             }
+        }
+    }
+
+    private func handleNotchScroll(at point: NSPoint, deltaY: CGFloat, precise: Bool, optionHeld: Bool) {
+        guard state.prefs.enableNotchScroll, !state.isExpanded, abs(deltaY) > 0.1 else { return }
+        let screen = geometry.screenFrame
+        let scrollZone = NSRect(
+            x: screen.midX - (geometry.notchWidth / 2.0 + 115),
+            y: screen.maxY - (geometry.notchHeight + 12),
+            width: geometry.notchWidth + 230,
+            height: geometry.notchHeight + 16
+        )
+        guard scrollZone.contains(point) else { return }
+        let step = precise ? Double(deltaY) * 0.0045 : Double(deltaY) * 0.035
+        if optionHeld {
+            state.hud.adjustBrightnessByScroll(delta: step)
+        } else {
+            state.hud.adjustVolumeByScroll(delta: step)
         }
     }
 

@@ -309,6 +309,14 @@ import SwiftUI
         precondition(chat.draft == "Second draft")
         let message = ChatMessage(role: .user, text: "persist me", attachmentName: nil, timestamp: Date())
         let decoded = try! JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(message))
+        let zoomURL = CalendarMeetingController.extractMeetingURL(url: nil, location: "Room 4", notes: "Join at https://us02web.zoom.us/j/1234567890")
+        precondition(zoomURL?.host?.contains("zoom.us") == true)
+        let swatch = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { r in
+            NSColor(srgbRed: 0.12, green: 0.72, blue: 0.96, alpha: 1).setFill()
+            r.fill()
+            return true
+        }
+        precondition(AudioController.extractVibrantAccentColor(from: swatch) != nil)
         precondition(decoded == message)
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nb-discovery-\(UUID())")
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -732,6 +740,52 @@ import SwiftUI
         state.aiChat.pendingAttachment = ChatAttachment(name: "architecture.pdf +2", imagePNG: nil, textContent: "Sample PDF text")
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-tab-attachment-voice.png")
         state.aiChat.pendingAttachment = nil
+
+        // v2.0.0 visual snapshots: Calendar Next-Up wing + Pre-Flight pill + Downloads pill + Notify pill + Selection Actions + Audio Glow & Mic Switcher
+        let sampleMeeting = UpcomingMeeting(
+            id: "verify-standup",
+            title: "Engineering Standup",
+            startDate: Date().addingTimeInterval(4 * 60),
+            endDate: Date().addingTimeInterval(34 * 60),
+            calendarColorHex: "#34C7FF",
+            joinURL: URL(string: "https://us02web.zoom.us/j/1234567890"),
+            location: "Zoom"
+        )
+        state.isExpanded = false
+        state.calendar.imminentMeeting = sampleMeeting
+        state.prefs.enableCalendarWing = true
+        state.prefs.showBuddyInLeftWing = true
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "v200-meeting-wing.png")
+
+        state.calendar.showPreflightPill = true
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 140), name: "v200-meeting-preflight.png")
+        state.calendar.showPreflightPill = false
+        state.calendar.imminentMeeting = nil
+
+        state.pills.activePill = .download(url: URL(fileURLWithPath: "/tmp/quarterly-report.pdf"), fileName: "quarterly-report.pdf", sizeText: "2.4 MB")
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 130), name: "v200-download-pill.png")
+
+        state.pills.activePill = .customNotify(title: "Build Passed", subtitle: "0 errors · 42 tests green", icon: "checkmark.circle.fill", tintName: "green", actionURL: nil)
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 130), name: "v200-notify-pill.png")
+        state.pills.activePill = nil
+
+        state.selectionActions.sourceAppName = "Xcode"
+        state.selectionActions.selectedText = "func computeLayout(width: CGFloat) -> CGFloat { return max(0, width - 24) }"
+        state.selectionActions.isPresented = true
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 260), name: "v200-selection-actions.png")
+        state.selectionActions.isPresented = false
+
+        state.isExpanded = true
+        state.selectedTab = .audio
+        let sampleArt = NSImage(size: NSSize(width: 120, height: 120), flipped: false) { r in
+            NSGradient(colors: [NSColor(srgbRed: 0.14, green: 0.76, blue: 0.96, alpha: 1), NSColor(srgbRed: 0.45, green: 0.20, blue: 0.95, alpha: 1)])?.draw(in: r, angle: -45)
+            return true
+        }
+        state.audio.applyArtwork(sampleArt)
+        state.audio.track = AudioTrackInfo(app: .music, title: "Midnight City", artist: "M83", isPlaying: true, hasTrack: true, position: 84, duration: 243)
+        state.audio.inputDevices = [AudioInputDevice(id: 1, name: "MacBook Pro Microphone", isDefault: true)]
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v200-audio-glow-mic.png")
+
         state.stop()
         print("Rendered UI verification snapshots to \(path)")
     }

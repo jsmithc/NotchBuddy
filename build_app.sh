@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-1.9.0}"
+APP_VERSION="${VERSION:-2.0.0}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
@@ -81,6 +81,21 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <string>NotchBuddy uses the microphone only while you hold the Microphone key (F5) or press the voice button to talk to Buddy.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>NotchBuddy transcribes your speech when you use Push-to-Talk voice chat with Buddy.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>NotchBuddy reads upcoming events locally to show a Next-Up meeting countdown and 1-click Join in your notch wing.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>NotchBuddy reads upcoming events locally to show a Next-Up meeting countdown and 1-click Join in your notch wing.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>local.notchbuddy.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>notchbuddy</string>
+            </array>
+        </dict>
+    </array>
     <key>NSAudioCaptureUsageDescription</key>
     <string>NotchBuddy checks system sound levels to distinguish actual audio from silent apps. Audio is never saved or transmitted.</string>
     <key>NSAppleEventsUsageDescription</key>

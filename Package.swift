@@ -25,6 +25,7 @@ let package = Package(
                 .linkedFramework("CoreImage"),
                 .linkedFramework("PDFKit"),
                 .linkedFramework("Speech"),
+                .linkedFramework("EventKit"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("IOKit")
             ]
