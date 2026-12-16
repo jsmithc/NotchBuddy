@@ -156,6 +156,7 @@ enum WebAgentService: String, CaseIterable, Identifiable {
 enum AIProviderKind: String, CaseIterable, Identifiable {
     case local = "Local"
     case lapis = "Lapis"
+    case lapisCrew = "Lapis Crew"
     case webBrowser = "Browser"
     case openAICompatible = "OpenAI"
     case anthropic = "Claude"
@@ -163,25 +164,54 @@ enum AIProviderKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var defaultEndpoint: String {
+    static let recommendedModelName = "ornith-1.5-9b-64k"
+    static let recommendedModelNote = "32K+ context · target 10+ tok/s; speed depends on your Mac"
+
+    var displayName: String {
         switch self {
-        case .local: return "http://localhost:11434/v1/chat/completions"
-        case .lapis: return "http://localhost:8787/v1/chat/completions"
-        case .webBrowser: return "https://chatgpt.com"
-        case .openAICompatible: return "https://api.openai.com/v1/chat/completions"
-        case .anthropic: return "https://api.anthropic.com/v1/messages"
-        case .gemini: return "https://generativelanguage.googleapis.com/v1beta/models"
+        case .local: return "Local"
+        case .lapis: return "Lapis API"
+        case .lapisCrew: return "Crew API"
+        case .webBrowser: return "Browser"
+        case .openAICompatible: return "OpenAI"
+        case .anthropic: return "Claude"
+        case .gemini: return "Gemini"
+        }
+    }
+
+    var routeDescription: String {
+        switch self {
+        case .local: return "On-device models on this Mac"
+        case .lapis: return "Lapis Desktop models (Ornith 1.5 9B, GPT-OSS 20B)"
+        case .lapisCrew: return "Multi-API routing & strong frontier models"
+        case .webBrowser: return "Open ChatGPT, Claude, or Gemini in browser"
+        case .openAICompatible: return "ChatGPT account or OpenAI API key"
+        case .anthropic: return "Anthropic Claude API"
+        case .gemini: return "Google Gemini API"
         }
     }
 
     var defaultModel: String {
         switch self {
-        case .local: return "qwen2.5:7b"
-        case .lapis: return "gpt-oss-20b"
+        case .local: return AIProviderKind.recommendedModelName
+        case .lapis: return "ornith-1.5-9b-64k"
+        case .lapisCrew: return "auto"
         case .webBrowser: return "ChatGPT"
         case .openAICompatible: return "gpt-4o-mini"
         case .anthropic: return "claude-sonnet-4-20250514"
         case .gemini: return "gemini-2.5-flash"
+        }
+    }
+
+    var defaultEndpoint: String {
+        switch self {
+        case .local: return "http://localhost:11434/v1/chat/completions"
+        case .lapis: return "https://lapis.im/v1/local/chat/completions"
+        case .lapisCrew: return "https://lapis.im/api/crew/v1/chat/completions"
+        case .webBrowser: return "https://chatgpt.com"
+        case .openAICompatible: return "https://api.openai.com/v1/chat/completions"
+        case .anthropic: return "https://api.anthropic.com/v1/messages"
+        case .gemini: return "https://generativelanguage.googleapis.com/v1beta/models"
         }
     }
 
@@ -196,7 +226,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable {
 
     var isOpenAICompatible: Bool {
         switch self {
-        case .local, .lapis, .openAICompatible: return true
+        case .local, .lapis, .lapisCrew, .openAICompatible: return true
         default: return false
         }
     }
@@ -240,6 +270,9 @@ final class BuddyPreferences {
             UserDefaults.standard.set(raw, forKey: "nb.enabledTabs")
         }
     }
+    var automaticBuddyRouting = UserDefaults.standard.object(forKey: "nb.automaticBuddyRouting") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(automaticBuddyRouting, forKey: "nb.automaticBuddyRouting") }
+    }
     var aiProvider: AIProviderKind {
         didSet { UserDefaults.standard.set(aiProvider.rawValue, forKey: "nb.aiProvider") }
     }
@@ -252,8 +285,44 @@ final class BuddyPreferences {
     var aiModel: String {
         didSet { UserDefaults.standard.set(aiModel, forKey: "nb.aiModel") }
     }
+    private var credentialRevision = 0
+    func credentialsChanged() { credentialRevision += 1 }
     var aiApiKey: String {
-        didSet { UserDefaults.standard.set(aiApiKey, forKey: "nb.aiApiKey") }
+        get { _ = credentialRevision; return CredentialStore.read(aiProvider == .lapisCrew ? "Lapis" : aiProvider.rawValue) ?? "" }
+        set { CredentialStore.write(newValue, account: aiProvider == .lapisCrew ? "Lapis" : aiProvider.rawValue); credentialRevision += 1 }
+    }
+    var localModelPath: String = UserDefaults.standard.string(forKey: "nb.localModelPath") ?? "" {
+        didSet { UserDefaults.standard.set(localModelPath, forKey: "nb.localModelPath") }
+    }
+    var localServerPath: String = UserDefaults.standard.string(forKey: "nb.localServerPath") ?? "" {
+        didSet { UserDefaults.standard.set(localServerPath, forKey: "nb.localServerPath") }
+    }
+    var localContext: Int = UserDefaults.standard.integer(forKey: "nb.localContext") == 0 ? 32768 : UserDefaults.standard.integer(forKey: "nb.localContext") {
+        didSet { UserDefaults.standard.set(localContext, forKey: "nb.localContext") }
+    }
+    var localIdleSeconds: Double = UserDefaults.standard.object(forKey: "nb.localIdleSeconds") as? Double ?? 300 {
+        didSet { UserDefaults.standard.set(localIdleSeconds, forKey: "nb.localIdleSeconds") }
+    }
+    var modelSearchFolders: [String] = UserDefaults.standard.stringArray(forKey: "nb.modelSearchFolders") ?? [] {
+        didSet { UserDefaults.standard.set(modelSearchFolders, forKey: "nb.modelSearchFolders") }
+    }
+    var buddyIconName: String {
+        if let style = activeCustomStyle {
+            switch style.topFeature {
+            case .catEars, .foxEars: return "cat"
+            case .bunnyEars: return "hare"
+            case .antenna: return "robot"
+            case .flame: return "flame"
+            default: return style.bodyShape == .cloud ? "cloud" : "orb"
+            }
+        }
+        switch buddyPetKind {
+        case .orb: return "orb"
+        case .cat: return "cat"
+        case .pup: return "dog"
+        case .spirit: return "ghost"
+        case .bot: return "robot"
+        }
     }
     var buddyPetKind: BuddyPetKind {
         didSet { UserDefaults.standard.set(buddyPetKind.rawValue, forKey: "nb.buddyPetKind") }
@@ -327,19 +396,34 @@ final class BuddyPreferences {
         }
 
         let savedProvRaw = d.string(forKey: "nb.aiProvider") ?? ""
+        let storedKey = (d.string(forKey: "nb.aiApiKey") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackProvider: AIProviderKind = (CredentialStore.read("Lapis") ?? "").isEmpty ? .local : .lapisCrew
         let provider: AIProviderKind
         if savedProvRaw == "OpenAI / Local" {
             provider = .local
         } else if savedProvRaw == "Anthropic" {
             provider = .anthropic
         } else {
-            provider = AIProviderKind(rawValue: savedProvRaw) ?? .local
+            provider = AIProviderKind(rawValue: savedProvRaw) ?? fallbackProvider
         }
         self.aiProvider = provider
         self.webAgent = WebAgentService(rawValue: d.string(forKey: "nb.webAgent") ?? "") ?? .chatgpt
-        self.aiEndpoint = d.string(forKey: "nb.aiEndpoint") ?? provider.defaultEndpoint
-        self.aiModel = d.string(forKey: "nb.aiModel") ?? provider.defaultModel
-        self.aiApiKey = d.string(forKey: "nb.aiApiKey") ?? ""
+        let savedEndpoint = d.string(forKey: "nb.aiEndpoint") ?? provider.defaultEndpoint
+        let migratedLapisEndpoint = Self.migrateLapisEndpoint(savedEndpoint)
+        if let storedLapisEP = d.string(forKey: "nb.endpoint.Lapis") {
+            let clean = Self.migrateLapisEndpoint(storedLapisEP)
+            if clean != storedLapisEP { d.set(clean, forKey: "nb.endpoint.Lapis") }
+        }
+        if let storedLapisModel = d.string(forKey: "nb.model.Lapis"), Self.isLegacyHostedLapisModel(storedLapisModel) {
+            d.set(AIProviderKind.lapis.defaultModel, forKey: "nb.model.Lapis")
+        }
+        self.aiEndpoint = provider == .lapis ? migratedLapisEndpoint : savedEndpoint
+        let savedModel = d.string(forKey: "nb.aiModel") ?? provider.defaultModel
+        self.aiModel = (provider == .lapis && Self.isLegacyHostedLapisModel(savedModel)) ? AIProviderKind.lapis.defaultModel : savedModel
+        if !storedKey.isEmpty {
+            CredentialStore.write(storedKey, account: provider == .lapisCrew ? "Lapis" : provider.rawValue)
+            d.removeObject(forKey: "nb.aiApiKey")
+        }
         self.buddyPetKind = BuddyPetKind(rawValue: d.string(forKey: "nb.buddyPetKind") ?? "") ?? .orb
         self.buddyAccessory = BuddyAccessory(rawValue: d.string(forKey: "nb.buddyAccessory") ?? "") ?? .none
         self.buddyPetColor = BuddyPetColor(rawValue: d.string(forKey: "nb.buddyPetColor") ?? "") ?? .matchAccent
@@ -362,6 +446,14 @@ final class BuddyPreferences {
     var visibleMainTabs: [BuddyTab] {
         let list = BuddyTab.mainTabs.filter { enabledTabs.contains($0) }
         return list.isEmpty ? [.home] : list
+    }
+
+    var hasAttachedKey: Bool {
+        !aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var preferredDefaultProvider: AIProviderKind {
+        (CredentialStore.read("Lapis") ?? "").isEmpty ? .local : .lapisCrew
     }
 
     func toggleTab(_ tab: BuddyTab) {
@@ -403,24 +495,51 @@ final class BuddyPreferences {
         homeActions[slot] = action
     }
 
+    static func migrateLapisEndpoint(_ endpoint: String) -> String {
+        let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty
+            || trimmed == "http://localhost:8787/v1/chat/completions"
+            || trimmed == "https://lapis.im/v1/chat/completions" {
+            return AIProviderKind.lapis.defaultEndpoint
+        }
+        return trimmed
+    }
+
+    static func isLegacyHostedLapisModel(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        return lower == "lapis/space-bunny"
+            || lower.hasPrefix("opencode/")
+            || lower.hasPrefix("openrouter/")
+    }
+
+    func savedEndpoint(for provider: AIProviderKind) -> String {
+        if aiProvider == provider {
+            return provider == .lapis ? Self.migrateLapisEndpoint(aiEndpoint) : aiEndpoint
+        }
+        let stored = UserDefaults.standard.string(forKey: "nb.endpoint.\(provider.rawValue)") ?? provider.defaultEndpoint
+        return provider == .lapis ? Self.migrateLapisEndpoint(stored) : stored
+    }
+
     func switchProvider(_ provider: AIProviderKind) {
+        let d = UserDefaults.standard
+        d.set(aiEndpoint, forKey: "nb.endpoint.\(aiProvider.rawValue)")
+        d.set(aiModel, forKey: "nb.model.\(aiProvider.rawValue)")
         aiProvider = provider
+        let rawEndpoint = d.string(forKey: "nb.endpoint.\(provider.rawValue)") ?? provider.defaultEndpoint
+        aiEndpoint = provider == .lapis ? Self.migrateLapisEndpoint(rawEndpoint) : rawEndpoint
+        let rawModel = d.string(forKey: "nb.model.\(provider.rawValue)") ?? provider.defaultModel
+        aiModel = (provider == .lapis && Self.isLegacyHostedLapisModel(rawModel)) ? provider.defaultModel : rawModel
         if provider == .webBrowser {
             aiEndpoint = webAgent.signInURL.absoluteString
             aiModel = webAgent.rawValue
-        } else {
-            aiEndpoint = provider.defaultEndpoint
-            aiModel = provider.defaultModel
         }
     }
 
     func selectDiscoveredModel(_ model: DiscoveredModel) {
-        if model.source == "Lapis" {
-            aiProvider = .lapis
-        } else {
-            aiProvider = .local
-        }
+        let provider: AIProviderKind = model.source == "Lapis" ? .lapis : model.source == "Lapis Crew" ? .lapisCrew : .local
+        if aiProvider != provider { switchProvider(provider) }
         aiEndpoint = model.chatEndpoint
         aiModel = model.name
+        if provider == .local { localModelPath = model.filePath ?? "" }
     }
 }

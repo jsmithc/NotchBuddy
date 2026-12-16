@@ -58,21 +58,15 @@ struct NotchBuddyView: View {
         hasHUD && !state.isExpanded
     }
 
-    private var hasWingActivity: Bool {
-        guard state.prefs.showWings else { return false }
-        return state.audio.track.isPlaying
-            || state.timer.isRunning
-            || !state.fileCache.items.isEmpty
-            || state.aiChat.isSending
-            || state.prefs.showTelemetry
+    private var wingMetrics: WingMetrics {
+        guard state.prefs.showWings else { return WingMetrics(notchWidth: geometry.notchWidth, leftContent: 0, rightContent: 0) }
+        let left: CGFloat = state.isCaffeineActive ? 26 : state.aiChat.anySending ? 25 : state.audio.track.isPlaying ? 20 : !state.fileCache.items.isEmpty ? 30 : state.prefs.showTelemetry ? 28 : 0
+        let right: CGFloat = state.audio.track.isPlaying ? 24 : state.aiChat.anySending ? 62 : state.timer.isRunning ? 42 : state.prefs.showTelemetry ? 36 : 0
+        return WingMetrics(notchWidth: geometry.notchWidth, leftContent: left, rightContent: right)
     }
-
+    private var hasWingActivity: Bool { wingMetrics.leftContent > 0 || wingMetrics.rightContent > 0 }
     private var collapsedWidth: CGFloat {
-        let base = geometry.notchWidth + 24
-        if showDropDownHUD {
-            return max(geometry.notchWidth + 64, 268)
-        }
-        return hasWingActivity ? base + 124 : base
+        showDropDownHUD ? max(geometry.notchWidth + 64, 268) : wingMetrics.width
     }
 
     private var currentWidth: CGFloat {
@@ -107,10 +101,9 @@ struct NotchBuddyView: View {
                 )
                 .overlay(alignment: .top) {
                     // 1. Collapsed dynamic wings (strictly framed to currentWidth x notchHeight)
-                    collapsedWings
-                        .frame(width: currentWidth, height: geometry.notchHeight)
-                        .opacity((state.isExpanded || showDropDownHUD) ? 0 : 1)
-                        .allowsHitTesting(false)
+                    if !state.isExpanded && !showDropDownHUD {
+                        collapsedWings.frame(width: currentWidth, height: geometry.notchHeight).allowsHitTesting(false)
+                    }
                 }
                 .overlay(alignment: .top) {
                     // 2. Slim Drop-Down Volume / Brightness HUD directly below the physical notch
@@ -122,12 +115,11 @@ struct NotchBuddyView: View {
                 }
                 .overlay(alignment: .top) {
                     // 3. Full Expanded NotchBuddy Workspace
-                    expandedWorkspace
-                        .frame(width: state.prefs.widthPreset.width, height: state.currentExpandedHeight)
-                        .opacity(state.isExpanded ? 1 : 0)
-                        .scaleEffect(state.isExpanded ? 1.0 : 0.92, anchor: .top)
-                        .blur(radius: state.isExpanded ? 0 : 4)
-                        .allowsHitTesting(state.isExpanded)
+                    if state.isExpanded {
+                        expandedWorkspace
+                            .frame(width: state.prefs.widthPreset.width, height: state.currentExpandedHeight)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    }
                 }
                 .overlay(
                     NotchShape(topEarRadius: topEar, bottomCornerRadius: bottomRadius)
@@ -151,12 +143,14 @@ struct NotchBuddyView: View {
                 )) { providers in
                     handleFileDrop(providers: providers)
                 }
+                .offset(x: state.isExpanded || showDropDownHUD ? 0 : wingMetrics.offset)
                 .opacity((state.isHiddenForFullscreen && !state.isExpanded && !hasHUD) ? 0 : 1)
                 .animation(.spring(response: 0.34, dampingFraction: 0.85), value: state.isExpanded)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
                 .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
                 .animation(.spring(response: 0.26, dampingFraction: 0.82), value: showDropDownHUD)
-                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: hasWingActivity)
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: wingMetrics.left)
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: wingMetrics.right)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: state.prefs.widthPreset)
                 .animation(.easeInOut(duration: 0.2), value: state.isHiddenForFullscreen)
         }
@@ -213,61 +207,46 @@ struct NotchBuddyView: View {
 
     private var collapsedWings: some View {
         HStack(spacing: 0) {
-            if hasWingActivity {
-                HStack(spacing: 5) {
-                    if state.aiChat.isSending {
-                        BuddyPetView(
-                            kind: state.prefs.buddyPetKind,
-                            accessory: state.prefs.buddyAccessory,
-                            color: state.prefs.buddyPetColor.resolvedColor(accent: accent),
-                            mood: state.aiChat.currentMood,
-                            customStyle: state.prefs.activeCustomStyle,
-                            size: 18,
-                            interactive: false
-                        )
-                    } else if state.audio.track.isPlaying {
-                        BuddyEqualizer(isPlaying: true, color: accent)
-                    } else if !state.fileCache.items.isEmpty {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(accent)
-                        Text("\(state.fileCache.items.count)")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.9))
-                    } else if state.prefs.showTelemetry {
-                        MiniTelemetryBars(stats: state.telemetry.stats)
+            Group {
+                if wingMetrics.leftContent > 0 {
+                    HStack(spacing: 4) {
+                        if state.isCaffeineActive {
+                            CoffeeWingIcon(animate: !state.isExpanded).frame(width: 26, height: 23)
+                        } else if state.aiChat.anySending {
+                            BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle).frame(width: 20, height: 20)
+                        } else if state.audio.track.isPlaying {
+                            BuddyEqualizer(isPlaying: true, color: accent)
+                        } else if !state.fileCache.items.isEmpty {
+                            Image(systemName: "folder.fill").font(.system(size: 10)).foregroundStyle(accent)
+                            Text("\(state.fileCache.items.count)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                        } else if state.prefs.showTelemetry {
+                            MiniTelemetryBars(stats: state.telemetry.stats)
+                        }
                     }
-                }
-                .frame(width: 56, alignment: .center)
-                .padding(.leading, 10)
-
-                Spacer(minLength: geometry.notchWidth)
-
-                HStack(spacing: 4) {
-                    if state.aiChat.isSending {
-                        Text(state.aiChat.currentMood.label)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(state.prefs.buddyPetColor.resolvedColor(accent: accent))
-                            .lineLimit(1)
-                    } else if state.timer.isRunning {
-                        Text(state.timer.formattedRemaining)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.orange)
-                    } else if state.audio.track.isPlaying {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(accent)
-                    } else if state.prefs.showTelemetry {
-                        Text(String(format: "%.0fW", state.telemetry.stats.watts))
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.75))
+                    .frame(width: wingMetrics.leftContent)
+                    .padding(.leading, 21).padding(.trailing, 12)
+                } else { Color.clear.frame(width: 12) }
+            }
+            Color.clear.frame(width: geometry.notchWidth)
+            Group {
+                if wingMetrics.rightContent > 0 {
+                    HStack(spacing: 4) {
+                        if state.audio.track.isPlaying {
+                            MediaArtworkView(audio: state.audio, size: 24)
+                        } else if state.aiChat.anySending {
+                            Text(state.aiChat.currentMood.label).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(accent).lineLimit(1)
+                        } else if state.timer.isRunning {
+                            Text(state.timer.formattedRemaining).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(.orange)
+                        } else if state.prefs.showTelemetry {
+                            Text(String(format: "%.0fW", state.telemetry.stats.watts)).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+                        }
                     }
-                }
-                .frame(width: 56, alignment: .center)
-                .padding(.trailing, 10)
+                    .frame(width: wingMetrics.rightContent)
+                    .padding(.leading, 12).padding(.trailing, 21)
+                } else { Color.clear.frame(width: 12) }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(height: geometry.notchHeight)
     }
 
     private func hudTint(_ hud: SystemHUDKind) -> Color {
@@ -289,7 +268,7 @@ struct NotchBuddyView: View {
                 HStack(spacing: 2) {
                     ForEach(state.prefs.visibleMainTabs) { tab in
                         let isSelected = (state.selectedTab == tab)
-                        let showLabel = isSelected && state.prefs.widthPreset != .compact
+                        let showLabel = isSelected && state.prefs.widthPreset == .wide
                         Button {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                 state.selectedTab = tab
@@ -299,8 +278,11 @@ struct NotchBuddyView: View {
                             }
                         } label: {
                             HStack(spacing: 3) {
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 10, weight: .semibold))
+                                if tab == .buddy {
+                                    BuddyGlyph(name: state.prefs.buddyIconName, color: isSelected ? accent : .white.opacity(0.8), customStyle: state.prefs.activeCustomStyle).frame(width: 13, height: 13)
+                                } else {
+                                    Image(systemName: tab.icon).font(.system(size: 10, weight: .semibold))
+                                }
                                 if showLabel {
                                     Text(tab.shortTitle)
                                         .font(.system(size: 10, weight: .semibold))

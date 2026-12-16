@@ -1,5 +1,7 @@
 import AppKit
 import CoreAudio
+import Carbon
+import ApplicationServices
 import Foundation
 import Observation
 
@@ -7,6 +9,7 @@ enum AudioSourceApp: String, Sendable {
     case music = "Music"
     case spotify = "Spotify"
     case browser = "Browser"
+    case system = "System Audio"
     case none = ""
 }
 
@@ -19,6 +22,10 @@ struct AudioTrackInfo: Sendable, Equatable {
     var position: Double = 0
     var duration: Double = 0
     var artworkURLString: String = ""
+    var sourceURLString: String = ""
+    var artworkIdentity: String = ""
+
+    var isYouTube: Bool { sourceURLString.contains("youtube.com/") || sourceURLString.contains("youtu.be/") || artist.contains("YouTube") }
 }
 
 @MainActor
@@ -31,7 +38,16 @@ final class AudioController {
     var isMicMuted: Bool = false
     var outputDevices: [AudioOutputDevice] = []
 
+    private var refreshInProgress = false
+    private var isStopped = false
+    var detectionNote = ""
+    private let soundMeter = SystemAudioSignalMonitor()
+    var detectAllAppSound = UserDefaults.standard.bool(forKey: "nb.detectAllAppSound")
+    var soundDetectionStatus = "Uses system audio permission to check for sound. No audio is saved."
+    private var musicNotification: AudioTrackInfo?
+    private var musicNotificationAt = Date.distantPast
     private var lastArtworkURL: String = ""
+    private var artworkTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var pollTimer: Timer?
 
@@ -41,8 +57,17 @@ final class AudioController {
             forName: NSNotification.Name("com.apple.Music.playerInfo"),
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        ) { [weak self] notification in
+            let title = notification.userInfo?["Name"] as? String
+            let artist = notification.userInfo?["Artist"] as? String
+            let playing = (notification.userInfo?["Player State"] as? String) == "Playing"
+            Task { @MainActor in
+                if let title {
+                    self?.musicNotification = AudioTrackInfo(app: .music, title: title, artist: artist ?? "Apple Music", isPlaying: playing, hasTrack: true)
+                    self?.musicNotificationAt = Date()
+                }
+                self?.refresh()
+            }
         }
         let sObs = center.addObserver(
             forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
@@ -54,6 +79,8 @@ final class AudioController {
         observers = [mObs, sObs]
 
         refreshSystemAudio()
+        guard ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] != "1" else { return }
+        if detectAllAppSound && ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] != "1" { soundMeter.start() }
         refresh()
 
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
@@ -63,6 +90,9 @@ final class AudioController {
     }
 
     func stop() {
+        isStopped = true
+        soundMeter.stop()
+        artworkTask?.cancel(); artworkTask = nil
         pollTimer?.invalidate()
         pollTimer = nil
         let center = DistributedNotificationCenter.default()
@@ -81,49 +111,106 @@ final class AudioController {
 
     func refresh() {
         refreshSystemAudio()
-
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        let spotifyRunning = running.contains("com.spotify.client")
-        let musicRunning = running.contains("com.apple.Music")
-        let chromeRunning = running.contains("com.google.Chrome")
-        let safariRunning = running.contains("com.apple.Safari")
-
+        guard !isStopped, !refreshInProgress else { return }
+        refreshInProgress = true
+        let running = NSWorkspace.shared.runningApplications
+        let active = CoreAudioHelper.activeOutputProcesses()
+        let bundleIDs = Set(active.map { $0.1 })
+        let appNames = active.map { pid, bundle in
+            NSRunningApplication(processIdentifier: pid)?.localizedName
+                ?? running.first(where: { $0.bundleIdentifier == bundle })?.localizedName
+                ?? (bundle.isEmpty ? "Audio app" : bundle.components(separatedBy: ".").last ?? bundle)
+        }
+        let musicRunning = running.contains { $0.bundleIdentifier == "com.apple.Music" }
+        let spotifyRunning = running.contains { $0.bundleIdentifier == "com.spotify.client" }
+        let sound = soundMeter.state.snapshot()
+        if detectAllAppSound { soundDetectionStatus = sound.status }
+        let notificationTrack = musicRunning && Date().timeIntervalSince(musicNotificationAt) < 15 ? musicNotification : nil
+        let safariRunning = running.contains { $0.bundleIdentifier == "com.apple.Safari" }
         Task.detached(priority: .utility) {
-            var nextTrack = AudioTrackInfo()
-            if spotifyRunning, let sp = Self.querySpotify(), sp.hasTrack {
-                nextTrack = sp
-            } else if musicRunning, let mu = Self.queryMusic(), mu.hasTrack {
-                nextTrack = mu
-            } else if chromeRunning, let ch = Self.queryBrowserMedia(appName: "Google Chrome") {
-                nextTrack = ch
-            } else if safariRunning, let sf = Self.querySafariMedia() {
-                nextTrack = sf
+            var candidates: [AudioTrackInfo] = []
+            var accessibility: [AudioTrackInfo] = []
+            for bundle in [musicRunning ? "com.apple.Music" : "", spotifyRunning ? "com.spotify.client" : "", safariRunning ? "com.apple.Safari" : ""] where !bundle.isEmpty {
+                if let track = AccessibilityMediaReader.track(bundle: bundle, elements: AccessibilityMediaReader.elements(bundle: bundle)) { accessibility.append(track) }
             }
+            candidates += accessibility
+            if #unavailable(macOS 15.4), let system = await SystemNowPlaying.current() { candidates.append(system) }
+            if musicRunning, Self.canAutomate("com.apple.Music"), let track = Self.queryMusic() { candidates.insert(track, at: 0) }
+            if spotifyRunning, Self.canAutomate("com.spotify.client"), let track = Self.querySpotify() { candidates.append(track) }
+            if safariRunning, Self.canAutomate("com.apple.Safari"), let browser = Self.querySafariMedia() { candidates.insert(browser, at: 0) }
+            if let notificationTrack, !candidates.contains(where: { $0.app == .music }) { candidates.append(notificationTrack) }
+            // Open output streams are attribution only; silent streams never establish playback.
+            let isMusic = bundleIDs.contains("com.apple.Music")
+            let isSpotify = bundleIDs.contains("com.spotify.client")
+            let isBrowser = bundleIDs.contains { $0.localizedCaseInsensitiveContains("chrome") || $0.localizedCaseInsensitiveContains("safari") || $0.localizedCaseInsensitiveContains("firefox") || $0.localizedCaseInsensitiveContains("edge") || $0.localizedCaseInsensitiveContains("arc") }
+            let generic = AudioTrackInfo(app: isMusic ? .music : isSpotify ? .spotify : isBrowser ? .browser : .system,
+                                         title: "Audio playing", artist: appNames.isEmpty ? "System audio" : Array(Set(appNames)).sorted().joined(separator: ", "), isPlaying: true, hasTrack: true)
+            let next = PlaybackResolver.resolve(candidates: candidates, signal: sound.hasSound, generic: generic)
+            let candidateNotes = candidates.map { "\($0.app.rawValue): \($0.isPlaying) \($0.title)" }
+            await MainActor.run { [next] in
+                guard !self.isStopped else { return }
+                self.track = next
+                UserDefaults.standard.set(["pid": Int(getpid()), "playing": next.isPlaying, "title": next.title, "source": next.app.rawValue, "accessibility": AXIsProcessTrusted(), "musicAutomation": Self.canAutomate("com.apple.Music"), "safariAutomation": Self.canAutomate("com.apple.Safari"), "candidates": candidateNotes], forKey: "nb.liveAudioDiagnostics")
+                self.refreshInProgress = false
+                self.detectionNote = UserDefaults.standard.string(forKey: "nb.safariMediaStatus") ?? ""
+                self.updateArtworkIfNeeded(track: next)
+            }
+        }
+    }
 
-            await MainActor.run { [nextTrack] in
-                if self.track != nextTrack {
-                    self.track = nextTrack
-                }
-                self.updateArtworkIfNeeded(urlString: nextTrack.artworkURLString)
+    func setAllAppSoundDetection(_ enabled: Bool) {
+        detectAllAppSound = enabled
+        UserDefaults.standard.set(enabled, forKey: "nb.detectAllAppSound")
+        if enabled { soundMeter.start() } else { soundMeter.stop() }
+        refresh()
+    }
+
+    nonisolated private static func canAutomate(_ bundle: String) -> Bool {
+        var target = AEAddressDesc()
+        let data = Data(bundle.utf8)
+        let status = data.withUnsafeBytes { AECreateDesc(typeApplicationBundleID, $0.baseAddress, data.count, &target) }
+        guard status == noErr else { return false }
+        defer { AEDisposeDesc(&target) }
+        return AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false) == noErr
+    }
+
+    func requestMediaAccess() {
+        let bundles = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier).filter { $0 == "com.apple.Music" || $0 == "com.spotify.client" || $0 == "com.apple.Safari" }
+        Task.detached {
+            for bundle in bundles {
+                var target = AEAddressDesc()
+                let data = Data(bundle.utf8)
+                let status = data.withUnsafeBytes { AECreateDesc(typeApplicationBundleID, $0.baseAddress, data.count, &target) }
+                if status == noErr { _ = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true); AEDisposeDesc(&target) }
+            }
+            await MainActor.run { self.refresh() }
+        }
+    }
+
+    private func sendSystemMediaKey(_ code: Int) {
+        for down in [true, false] {
+            let flags = NSEvent.ModifierFlags(rawValue: down ? 0xa00 : 0xb00)
+            if let event = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: (code << 16) | (down ? 0xa00 : 0xb00), data2: -1) {
+                event.cgEvent?.post(tap: .cghidEventTap)
             }
         }
     }
 
     func togglePlayPause() {
         let target = activeOrRunningApp()
-        guard target == .spotify || target == .music else { return }
+        guard target == .spotify || target == .music else { sendSystemMediaKey(16); return }
         sendMediaCommand(app: target, command: "playpause")
     }
 
     func nextTrack() {
         let target = activeOrRunningApp()
-        guard target == .spotify || target == .music else { return }
+        guard target == .spotify || target == .music else { sendSystemMediaKey(17); return }
         sendMediaCommand(app: target, command: "next track")
     }
 
     func previousTrack() {
         let target = activeOrRunningApp()
-        guard target == .spotify || target == .music else { return }
+        guard target == .spotify || target == .music else { sendSystemMediaKey(18); return }
         sendMediaCommand(app: target, command: "previous track")
     }
 
@@ -163,26 +250,37 @@ final class AudioController {
         refreshSystemAudio()
     }
 
-    private func updateArtworkIfNeeded(urlString: String) {
-        guard urlString != lastArtworkURL else { return }
-        lastArtworkURL = urlString
-        guard !urlString.isEmpty, let url = URL(string: urlString) else {
-            artworkImage = nil
-            return
-        }
-        Task {
-            if let (data, _) = try? await URLSession.shared.data(from: url),
-               let img = NSImage(data: data) {
-                await MainActor.run {
-                    if self.lastArtworkURL == urlString {
-                        self.artworkImage = img
-                    }
-                }
+    private func updateArtworkIfNeeded(track: AudioTrackInfo) {
+        let identity = track.app == .music && track.hasTrack ? "Music|\(track.artworkIdentity)|\(track.title)|\(track.artist)" : track.artworkURLString
+        guard identity != lastArtworkURL else { return }
+        lastArtworkURL = identity
+        artworkTask?.cancel(); artworkImage = nil
+        guard !identity.isEmpty else { return }
+        artworkTask = Task { [weak self] in
+            var data: Data?
+            if track.app == .music {
+                data = await Task.detached(priority: .utility) { Self.queryMusicArtwork() }.value
+            } else if let url = URL(string: track.artworkURLString), ["https", "http"].contains(url.scheme ?? "") {
+                var request = URLRequest(url: url); request.timeoutInterval = 8
+                if let (result, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200, result.count < 8_000_000 { data = result }
             }
+            guard !Task.isCancelled, let self, self.lastArtworkURL == identity else { return }
+            if let data, let image = NSImage(data: data) { self.artworkImage = image }
         }
     }
 
+    nonisolated private static func queryMusicArtwork() -> Data? {
+        guard canAutomate("com.apple.Music") else { return nil }
+        var error: NSDictionary?
+        let source = "with timeout of 1 second\ntell application \"Music\" to get raw data of artwork 1 of current track\nend timeout"
+        guard let script = NSAppleScript(source: source) else { return nil }
+        let descriptor = script.executeAndReturnError(&error)
+        guard error == nil else { return nil }
+        return descriptor.data
+    }
+
     private func activeOrRunningApp() -> AudioSourceApp {
+        if track.isPlaying { return track.app }
         if track.app == .spotify || track.app == .music { return track.app }
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         if running.contains("com.spotify.client") { return .spotify }
@@ -202,12 +300,12 @@ final class AudioController {
     nonisolated private static func querySpotify() -> AudioTrackInfo? {
         let src = """
         tell application "Spotify"
-            set st to player state as string
-            if st is "stopped" then return ""
-            set pos to player position
-            set dur to (duration of current track) / 1000
-            set art to artwork url of current track
-            return st & "|||" & (name of current track) & "|||" & (artist of current track) & "|||" & (pos as string) & "|||" & (dur as string) & "|||" & art
+            set nbPlaybackState to player state as string
+            if nbPlaybackState is "stopped" then return ""
+            set nbPosition to player position
+            set nbDuration to (duration of current track) / 1000
+            set nbArtworkURL to artwork url of current track
+            return nbPlaybackState & "|||" & (name of current track) & "|||" & (artist of current track) & "|||" & (nbPosition as string) & "|||" & (nbDuration as string) & "|||" & nbArtworkURL
         end tell
         """
         guard let out = executeAppleScript(src), !out.isEmpty else { return nil }
@@ -228,11 +326,29 @@ final class AudioController {
     nonisolated private static func queryMusic() -> AudioTrackInfo? {
         let src = """
         tell application "Music"
-            set st to player state as string
-            if st is "stopped" then return ""
-            set pos to player position
-            set dur to duration of current track
-            return st & "|||" & (name of current track) & "|||" & (artist of current track) & "|||" & (pos as string) & "|||" & (dur as string)
+            set nbPlaybackState to player state as string
+            if nbPlaybackState is "stopped" then return ""
+            set nbPosition to 0
+            set nbDuration to 0
+            set nbTrackTitle to "Apple Music"
+            set nbArtistName to "Apple Music"
+            set nbTrackIdentity to ""
+            try
+                set nbTrackTitle to name of current track as string
+            end try
+            try
+                set nbArtistName to artist of current track as string
+            end try
+            try
+                set nbPosition to player position
+            end try
+            try
+                set nbDuration to duration of current track
+            end try
+            try
+                set nbTrackIdentity to persistent ID of current track as string
+            end try
+            return nbPlaybackState & "|||" & nbTrackTitle & "|||" & nbArtistName & "|||" & (nbPosition as string) & "|||" & (nbDuration as string) & "|||" & nbTrackIdentity
         end tell
         """
         guard let out = executeAppleScript(src), !out.isEmpty else { return nil }
@@ -246,65 +362,64 @@ final class AudioController {
             hasTrack: true,
             position: Double(p[3]) ?? 0,
             duration: max(0, Double(p[4]) ?? 0),
-            artworkURLString: ""
-        )
-    }
-
-    nonisolated private static func queryBrowserMedia(appName: String) -> AudioTrackInfo? {
-        let src = """
-        tell application "\(appName)"
-            if (count of windows) = 0 then return ""
-            set t to active tab of front window
-            set ttl to title of t
-            set u to URL of t
-            return ttl & "|||" & u
-        end tell
-        """
-        guard let out = executeAppleScript(src), !out.isEmpty else { return nil }
-        let p = out.components(separatedBy: "|||")
-        guard p.count >= 2 else { return nil }
-        let title = p[0]
-        let url = p[1].lowercased()
-        let isMediaSite = url.contains("youtube.com/watch") || url.contains("music.youtube.com") || url.contains("soundcloud.com") || url.contains("open.spotify.com")
-        guard isMediaSite else { return nil }
-        let cleanTitle = title.replacingOccurrences(of: " - YouTube", with: "")
-        return AudioTrackInfo(
-            app: .browser,
-            title: cleanTitle,
-            artist: appName,
-            isPlaying: true,
-            hasTrack: true
+            artworkURLString: "", artworkIdentity: p.count > 5 ? p[5] : ""
         )
     }
 
     nonisolated private static func querySafariMedia() -> AudioTrackInfo? {
-        let src = """
+        // Query actual media state, including background tabs. An open YouTube URL is never playback proof.
+        let javascript = #"JSON.stringify((()=>{const e=[...document.querySelectorAll('video,audio')].find(v=>!v.paused&&!v.ended&&v.readyState>=2&&!v.muted&&v.volume>0);if(!e)return null;const m=navigator.mediaSession?.metadata;return {title:m?.title||document.title,artist:m?.artist||'Safari',position:e.currentTime||0,duration:Number.isFinite(e.duration)?e.duration:0,url:location.href,artwork:m?.artwork?.[0]?.src||''};})())"#
+        let quoted = javascript.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let source = """
         tell application "Safari"
-            if (count of windows) = 0 then return ""
-            set t to current tab of front window
-            return (name of t) & "|||" & (URL of t)
+            set results to ""
+            set checkedTabs to 0
+            repeat with w in windows
+                repeat with t in tabs of w
+                    set checkedTabs to checkedTabs + 1
+                    if checkedTabs > 24 then return results
+                    try
+                        set mediaJSON to do JavaScript "\(quoted)" in t
+                        if mediaJSON is not "null" and mediaJSON is not "" then return mediaJSON
+                    on error messageText number errorNumber
+                        if errorNumber is -1743 or messageText contains "JavaScript" then return "NOTCHBUDDY_JS_PERMISSION"
+                    end try
+                end repeat
+            end repeat
+            return results
         end tell
         """
-        guard let out = executeAppleScript(src), !out.isEmpty else { return nil }
-        let p = out.components(separatedBy: "|||")
-        guard p.count >= 2 else { return nil }
-        let url = p[1].lowercased()
-        let isMediaSite = url.contains("youtube.com/watch") || url.contains("music.youtube.com") || url.contains("soundcloud.com")
-        guard isMediaSite else { return nil }
-        return AudioTrackInfo(
-            app: .browser,
-            title: p[0].replacingOccurrences(of: " - YouTube", with: ""),
-            artist: "Safari",
-            isPlaying: true,
-            hasTrack: true
-        )
+        guard let out = executeAppleScript(source) else { return nil }
+        if out == "NOTCHBUDDY_JS_PERMISSION" {
+            UserDefaults.standard.set("For Safari track details, enable Safari → Settings → Advanced → Show features for web developers, then Develop → Allow JavaScript from Apple Events. Native audio indicators are used without it.", forKey: "nb.safariMediaStatus")
+            return nil
+        }
+        UserDefaults.standard.removeObject(forKey: "nb.safariMediaStatus")
+        guard let data = out.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let title = object["title"] as? String else { return nil }
+        let sourceURL = object["url"] as? String ?? ""
+        let thumbnail = Self.youTubeThumbnail(sourceURL) ?? (object["artwork"] as? String ?? "")
+        return AudioTrackInfo(app: .browser, title: title.replacingOccurrences(of: " - YouTube", with: ""), artist: sourceURL.contains("youtube.com") ? "YouTube · Safari" : (object["artist"] as? String ?? "Safari"), isPlaying: true, hasTrack: true, position: object["position"] as? Double ?? 0, duration: object["duration"] as? Double ?? 0, artworkURLString: thumbnail, sourceURLString: sourceURL)
+    }
+
+    nonisolated static func youTubeThumbnail(_ value: String) -> String? {
+        guard let url = URLComponents(string: value), let host = url.host?.lowercased(), host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be" else { return nil }
+        let id = host == "youtu.be" ? url.path.split(separator: "/").last.map(String.init) : url.queryItems?.first(where: { $0.name == "v" })?.value
+        guard let id, id.count == 11, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+        return "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"
     }
 
     nonisolated private static func executeAppleScript(_ source: String) -> String? {
+        let app = source.contains("Safari") ? "Safari" : source.contains("Music") ? "Music" : "Player"
         var error: NSDictionary?
-        guard let script = NSAppleScript(source: source) else { return nil }
+        guard let script = NSAppleScript(source: "with timeout of 1 second\n" + source + "\nend timeout") else { return nil }
         let output = script.executeAndReturnError(&error)
-        guard error == nil else { return nil }
+        if let error {
+            UserDefaults.standard.set(String((error["NSAppleScriptErrorBriefMessage"] as? String ?? "Player query failed").prefix(160)), forKey: "nb.mediaScriptStatus.\(app)")
+            UserDefaults.standard.set(["app": app, "code": error["NSAppleScriptErrorNumber"] ?? 0, "message": String((error["NSAppleScriptErrorBriefMessage"] as? String ?? "Player query failed").prefix(160))], forKey: "nb.lastMediaScriptError")
+            return nil
+        }
+        UserDefaults.standard.set("OK", forKey: "nb.mediaScriptStatus.\(app)")
         return output.stringValue
     }
 }

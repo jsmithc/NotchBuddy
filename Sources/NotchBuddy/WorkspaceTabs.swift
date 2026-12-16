@@ -6,13 +6,35 @@ import UniformTypeIdentifiers
 struct HomeTabView: View {
     let state: BuddyState
     @State private var screenshotSplitOpen = false
+    @State private var quickSessionID: UUID?
+    @State private var quickDraft = ""
+    @FocusState private var quickFocused: Bool
     private var accent: Color { state.prefs.accent.color }
 
+    private var isSplitMusicLayout: Bool {
+        !state.showMirror && state.audio.track.isPlaying
+    }
+
     private var leftWidth: CGFloat {
+        if isSplitMusicLayout {
+            switch state.prefs.widthPreset {
+            case .compact: return 164
+            case .standard: return 190
+            case .wide: return 216
+            }
+        }
         switch state.prefs.widthPreset {
         case .compact: return 200
         case .standard: return 236
         case .wide: return 268
+        }
+    }
+
+    private var musicArtworkSize: CGFloat {
+        switch state.prefs.widthPreset {
+        case .compact: return 58
+        case .standard: return 68
+        case .wide: return 76
         }
     }
 
@@ -50,6 +72,9 @@ struct HomeTabView: View {
         .onChange(of: state.isExpanded) { _, expanded in
             if !expanded {
                 screenshotSplitOpen = false
+                quickSessionID = nil
+                quickDraft = ""
+                quickFocused = false
             }
         }
     }
@@ -154,305 +179,216 @@ struct HomeTabView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 14))
         } else if state.audio.track.isPlaying {
-            // Expanded Live Audio Wing
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    artworkBadge(size: 42)
-
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        HStack(spacing: 5) {
-                            Text("LIVE NOW")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(accent)
-                            if state.audio.track.app != .none {
-                                Text("· \(state.audio.track.app.rawValue)")
-                                    .font(.system(size: 8.5))
-                                    .foregroundStyle(.white.opacity(0.45))
-                            }
-                        }
-                        Text(state.audio.track.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(state.audio.track.artist)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 18) {
-                    if state.audio.track.app != .browser {
-                        Button { state.audio.previousTrack() } label: {
-                            Image(systemName: "backward.fill").font(.system(size: 13))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button { state.audio.togglePlayPause() } label: {
-                            Image(systemName: "pause.circle.fill")
-                                .font(.system(size: 25))
-                                .foregroundStyle(accent)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button { state.audio.nextTrack() } label: {
-                            Image(systemName: "forward.fill").font(.system(size: 13))
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button {
-                            state.selectedTab = .audio
-                        } label: {
-                            Label("Audio Controls", systemImage: "waveform")
-                                .font(.system(size: 10, weight: .semibold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(accent.opacity(0.24), in: Capsule())
-                                .foregroundStyle(accent)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer()
-
-                    if state.timer.isRunning {
-                        Text(state.timer.formattedRemaining)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color.orange.opacity(0.22), in: Capsule())
-                            .foregroundStyle(.orange)
-                    }
-                }
-                .foregroundStyle(.white)
+            // Split right side: Music on the left (bigger album cover + title/artist + controls below), Buddy quick chat on the right
+            HStack(spacing: 8) {
+                homeMusicCard
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                quickChatPanel(compact: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-        } else if state.timer.isRunning {
-            // Expanded Live Timer Wing
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Label("LIVE TIMER", systemImage: "timer")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.orange)
-                    Spacer()
-                    Text("\(Int(state.timer.totalSeconds / 60))m")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.5))
-                }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            quickChatPanel(compact: false)
+        }
+    }
 
-                Text(state.timer.formattedRemaining)
-                    .font(.system(size: 28, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .center)
+    private var homeMusicCard: some View {
+        let track = state.audio.track
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 9) {
+                artworkBadge(size: musicArtworkSize)
+                    .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
 
-                GeometryReader { geo in
-                    let pct = state.timer.totalSeconds > 0
-                        ? Double(state.timer.totalSeconds - state.timer.remainingSeconds) / Double(state.timer.totalSeconds)
-                        : 0
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.10))
-                        Capsule().fill(Color.orange)
-                            .frame(width: max(0, geo.size.width * min(max(pct, 0), 1)))
+                VStack(alignment: .leading, spacing: 2) {
+                    if track.app != .none {
+                        Text(track.isYouTube ? "YOUTUBE" : track.app.rawValue.uppercased())
+                            .font(.system(size: 7.5, weight: .bold))
+                            .tracking(0.4)
+                            .foregroundStyle(accent)
+                            .lineLimit(1)
                     }
-                }
-                .frame(height: 4)
-
-                HStack(spacing: 8) {
-                    Button { state.timer.toggle() } label: {
-                        Label("Pause", systemImage: "pause.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                            .background(Color.orange.opacity(0.25), in: Capsule())
-                            .foregroundStyle(.orange)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { state.timer.reset() } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(width: 24, height: 22)
-                            .background(Color.white.opacity(0.10), in: Circle())
-                            .foregroundStyle(.white.opacity(0.8))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-        } else if !state.fileCache.items.isEmpty {
-            // Expanded Live File Cache Wing
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Label("LIVE CACHE", systemImage: "tray.full.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(accent)
-                    Spacer()
-                    Text("\(state.fileCache.items.count) files · \(state.fileCache.formattedTotalCache)")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-
-                HStack(spacing: 6) {
-                    ForEach(state.fileCache.items.prefix(4)) { item in
-                        VStack(spacing: 2) {
-                            Image(nsImage: item.icon)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 26, height: 26)
-                            Text(item.name)
-                                .font(.system(size: 9))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .lineLimit(1)
-                                .frame(width: 54)
-                        }
-                        .padding(5)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
-                        .onDrag { state.fileCache.itemProvider(for: item) }
-                    }
+                    Text(track.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(track.artist)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-                Spacer(minLength: 0)
+            Spacer(minLength: 0)
 
-                HStack(spacing: 6) {
-                    Button { state.selectedTab = .files } label: {
-                        Text("Open Files")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(accent.opacity(0.24), in: Capsule())
+            if track.duration > 1 {
+                GeometryReader { geo in
+                    let frac = min(max(track.position / track.duration, 0), 1)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.14))
+                        Capsule().fill(accent).frame(width: geo.size.width * frac)
+                    }
+                }
+                .frame(height: 3.5)
+            }
+
+            HStack(spacing: 14) {
+                if track.app != .browser && track.app != .system {
+                    Button { state.audio.previousTrack() } label: {
+                        Image(systemName: "backward.fill").font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Previous track")
+
+                    Button { state.audio.togglePlayPause() } label: {
+                        Image(systemName: track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 24))
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
+                    .help(track.isPlaying ? "Pause" : "Play")
 
-                    Button { state.fileCache.shareViaAirDrop(state.fileCache.items) } label: {
-                        Label("AirDrop", systemImage: "airplayaudio")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.85))
+                    Button { state.audio.nextTrack() } label: {
+                        Image(systemName: "forward.fill").font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
-                }
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-        } else {
-            // Idle Live Overview Card (with optional live telemetry mini-bars)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(state.clockText)
-                            .font(.system(size: 24, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text(dateSubtitle)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                    Spacer()
-                    if state.prefs.showTelemetry {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(String(format: "RAM %.0f%% · CPU %.0f%%", state.telemetry.stats.ramFraction * 100, state.telemetry.stats.cpuFraction * 100))
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.75))
-                            Text(String(format: "%.1f W · %d%%", state.telemetry.stats.watts, state.batteryPercent))
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(accent)
-                        }
-                    } else {
-                        HStack(spacing: 4) {
-                            Image(systemName: state.isPluggedIn ? "bolt.fill" : "battery.75percent")
-                                .font(.system(size: 10))
-                                .foregroundStyle(state.isPluggedIn ? .green : accent)
-                            Text("\(state.batteryPercent)%")
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.85))
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(Color.white.opacity(0.08), in: Capsule())
-                    }
-                }
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 6) {
-                    Button {
-                        state.timer.setPreset(minutes: 15)
-                        state.timer.start()
-                    } label: {
-                        Label("15m Timer", systemImage: "timer")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.orange.opacity(0.20), in: Capsule())
-                            .foregroundStyle(.orange)
+                    .help("Next track")
+                } else {
+                    Button { state.audio.togglePlayPause() } label: {
+                        Image(systemName: track.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
+                    .help("Play / Pause")
 
                     Button {
-                        state.selectedTab = .buddy
-                        state.onRequestKeyFocus?()
+                        state.selectedTab = .audio
                     } label: {
-                        Label("Ask \(state.prefs.buddyName.isEmpty ? "Buddy" : state.prefs.buddyName)", systemImage: "pawprint.fill")
-                            .font(.system(size: 10, weight: .semibold))
+                        Label("Audio", systemImage: "waveform")
+                            .font(.system(size: 9.5, weight: .semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(accent.opacity(0.22), in: Capsule())
                             .foregroundStyle(accent)
                     }
                     .buttonStyle(.plain)
+                }
 
-                    Button {
-                        state.selectedTab = .clipboard
-                    } label: {
-                        Label("Clips", systemImage: "doc.on.clipboard")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    .buttonStyle(.plain)
+                if state.timer.isRunning {
+                    Spacer(minLength: 0)
+                    Text(state.timer.formattedRemaining)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.22), in: Capsule())
+                        .foregroundStyle(.orange)
                 }
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity, alignment: .center)
+            .foregroundStyle(.white.opacity(0.92))
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    @ViewBuilder
-    private func artworkBadge(size: CGFloat) -> some View {
-        if let art = state.audio.artworkImage {
-            Image(nsImage: art)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(
-                        LinearGradient(
-                            colors: [accent.opacity(0.85), accent.opacity(0.35)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: size, height: size)
-                BuddyEqualizer(isPlaying: true, color: .white)
+    private func quickChatPanel(compact: Bool) -> some View {
+        let session = quickSessionID.flatMap { state.aiChat.session(withID: $0) }
+        let model = state.prefs.aiModel.isEmpty ? "Choose model" : (state.prefs.aiModel == "auto" ? "Auto" : state.prefs.aiModel
+            .components(separatedBy: "/").last!.replacingOccurrences(of: ".gguf", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "(?i)[-_](?:IQ[1-4]|Q[2-8]|BF16|FP16|F16|F32)(?:[._-][A-Z0-9]+)*$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "-", with: " "))
+        return VStack(alignment: .leading, spacing: compact ? 5 : 7) {
+            HStack(spacing: 5) {
+                BuddyGlyph(name: state.prefs.buddyIconName, color: accent, customStyle: state.prefs.activeCustomStyle)
+                    .frame(width: compact ? 15 : 17, height: compact ? 15 : 17)
+                Text(compact ? state.prefs.buddyName : "Chat with \(state.prefs.buddyName) (\(model))")
+                    .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("Chat with \(state.prefs.buddyName) (\(model))")
+                Spacer(minLength: 0)
+                if let id = quickSessionID {
+                    Button { state.aiChat.selectChat(id); state.openBuddyWindow() } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: compact ? 10.5 : 11.5))
+                    }
+                    .help("Continue in Buddy window")
+                }
+                Button {
+                    quickSessionID = nil; quickDraft = ""; quickFocused = false
+                } label: {
+                    Image(systemName: session == nil ? "plus.bubble" : "xmark")
+                        .font(.system(size: compact ? 10.5 : 11.5))
+                }
+                .help(session == nil ? "New quick chat" : "Close quick chat")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.9))
+
+            if let session, !session.messages.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(session.messages.suffix(4)) { message in
+                            Text(message.text.isEmpty ? "Thinking…" : message.text)
+                                .font(.system(size: compact ? 10.5 : 11))
+                                .foregroundStyle(message.role == .error ? .red : message.role == .user ? accent : .white.opacity(0.9))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+                        }
+                    }
+                }
+            } else {
+                Text(compact ? "Quick chat with \(state.prefs.buddyName)" : "A fresh conversation, whenever you need one.")
+                    .font(.system(size: compact ? 10.5 : 11))
+                    .foregroundStyle(.white.opacity(0.48))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+            }
+
+            if let status = session?.loadingStatus { ModelLoadingBar(status: status, color: accent) }
+
+            HStack(spacing: 5) {
+                TextField(compact ? "Ask \(state.prefs.buddyName)…" : "Ask anything…", text: $quickDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: compact ? 11 : 12))
+                    .focused($quickFocused)
+                    .onSubmit { sendQuickChat() }
+                if session?.isSending == true {
+                    Button { state.aiChat.cancel(sessionID: quickSessionID) } label: { Image(systemName: "stop.circle.fill") }
+                } else {
+                    Button { sendQuickChat() } label: { Image(systemName: "arrow.up.circle.fill") }
+                        .disabled(quickDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(accent)
+            .padding(.horizontal, compact ? 8 : 10)
+            .padding(.vertical, compact ? 5.5 : 7)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .onChange(of: quickFocused) { _, focused in
+                state.isTypingFieldActive = focused
+                if focused { state.onRequestKeyFocus?() }
             }
         }
+        .padding(compact ? 10 : 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+    }
+    private func sendQuickChat() {
+        let prompt = quickDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        if quickSessionID == nil { quickSessionID = state.aiChat.newChat() }
+        guard let id = quickSessionID, state.aiChat.session(withID: id)?.isSending != true else { return }
+        state.aiChat.send(prompt: prompt, using: state.prefs, in: id)
+        quickDraft = ""
+    }
+
+    private func artworkBadge(size: CGFloat) -> some View {
+        MediaArtworkView(audio: state.audio, size: size)
     }
 
     private func triggerFullScreenScreenshot() {
@@ -646,32 +582,7 @@ struct AudioTabView: View {
             // Left: Now Playing Card
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    if let art = state.audio.artworkImage {
-                        Image(nsImage: art)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 50, height: 50)
-                            .clipShape(RoundedRectangle(cornerRadius: 11))
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 11)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [accent.opacity(0.85), accent.opacity(0.35)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .frame(width: 50, height: 50)
-                            if state.audio.track.isPlaying {
-                                BuddyEqualizer(isPlaying: true, color: .white)
-                            } else {
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 19, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                    }
+                    MediaArtworkView(audio: state.audio, size: 50)
 
                     VStack(alignment: .leading, spacing: 2.5) {
                         Text(state.audio.track.title)
@@ -1698,10 +1609,11 @@ struct BuddyChatTabView: View {
                                             size: 26,
                                             interactive: false
                                         )
-                                        Text(custom.name)
-                                            .font(.system(size: 9, weight: .semibold))
-                                            .foregroundStyle(selected ? .white : .white.opacity(0.78))
-                                            .lineLimit(1)
+                                        HStack(spacing: 3) {
+                                            BuddyGlyph(name: "custom", color: selected ? .white : .white.opacity(0.78), customStyle: custom).frame(width: 10, height: 10)
+                                            Text(custom.name).font(.system(size: 9, weight: .semibold)).lineLimit(1)
+                                        }
+                                        .foregroundStyle(selected ? .white : .white.opacity(0.78))
                                     }
                                     .frame(width: 68)
                                     .padding(.vertical, 5)
@@ -1772,6 +1684,25 @@ struct BuddyChatTabView: View {
 
     private var chatPanel: some View {
         VStack(spacing: 7) {
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(state.aiChat.sessions) { session in
+                        Button { state.aiChat.selectChat(session.id) } label: {
+                            Label(session.title, systemImage: session.id == state.aiChat.activeSessionID ? "checkmark.bubble" : "bubble.left")
+                        }
+                    }
+                    Divider()
+                    Button("Delete this chat", role: .destructive) { state.aiChat.deleteActiveChat() }
+                } label: {
+                    Label(state.aiChat.activeSession?.title ?? "New chat", systemImage: "bubble.left.and.bubble.right")
+                        .font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                }
+                .menuStyle(.borderlessButton)
+                Spacer(minLength: 0)
+                Button { state.aiChat.newChat() } label: { Image(systemName: "plus.bubble") }.help("New chat")
+                Button { state.openBuddyWindow() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.help("Open Buddy window")
+            }
+            .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
             HStack(spacing: 5) {
                 ForEach(AgentPersona.allCases) { persona in
                     Button(persona.rawValue) { state.aiChat.persona = persona }
@@ -1785,56 +1716,7 @@ struct BuddyChatTabView: View {
 
                 Spacer()
 
-                // Live Model / Provider Quick Switcher Menu
-                Menu {
-                    if state.prefs.aiProvider == .webBrowser {
-                        ForEach(WebAgentService.allCases) { svc in
-                            Button {
-                                state.prefs.webAgent = svc
-                                state.prefs.aiModel = svc.rawValue
-                            } label: {
-                                HStack {
-                                    Text(svc.rawValue)
-                                    if state.prefs.webAgent == svc { Image(systemName: "checkmark") }
-                                }
-                            }
-                        }
-                    } else if !state.modelScanner.discoveredModels.isEmpty {
-                        ForEach(state.modelScanner.discoveredModels.prefix(20)) { m in
-                            Button {
-                                state.prefs.selectDiscoveredModel(m)
-                            } label: {
-                                HStack {
-                                    Text("\(m.name) (\(m.source))")
-                                    if state.prefs.aiModel == m.name { Image(systemName: "checkmark") }
-                                }
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("Scan Local & Lapis Models") {
-                        state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
-                    }
-                    Button("Buddy Setup...") {
-                        state.selectedTab = .settings
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("\(state.prefs.aiProvider.rawValue) · \(state.prefs.aiModel)")
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8))
-                    }
-                    .foregroundStyle(.white.opacity(0.65))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .onAppear {
-                    if state.modelScanner.lastScanDate == nil {
-                        state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
-                    }
-                }
+                ProviderModelSwitchers(state: state)
 
                 if !state.aiChat.messages.isEmpty {
                     Button("Clear") { state.aiChat.clear() }
@@ -1940,6 +1822,7 @@ struct BuddyChatTabView: View {
                 .background(petColor.opacity(0.14), in: Capsule())
             }
 
+            if let status = state.aiChat.loadingStatus { ModelLoadingBar(status: status, color: petColor) }
             HStack(spacing: 6) {
                 Button {
                     state.aiChat.attachFromCacheOrClipboard(cache: state.fileCache, clipboard: state.clipboard)
@@ -1968,9 +1851,11 @@ struct BuddyChatTabView: View {
                 }
                 .onSubmit { state.aiChat.send(using: state.prefs) }
 
-                Button { state.aiChat.send(using: state.prefs) } label: {
+                Button {
+                    if state.aiChat.isSending { state.aiChat.cancel() } else { state.aiChat.send(using: state.prefs) }
+                } label: {
                     if state.aiChat.isSending {
-                        ProgressView().controlSize(.small).frame(width: 28, height: 26)
+                        Image(systemName: "stop.circle.fill").font(.system(size: 22)).foregroundStyle(petColor)
                     } else {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 22))
@@ -1978,7 +1863,7 @@ struct BuddyChatTabView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(state.aiChat.isSending)
+                .help(state.aiChat.isSending ? "Stop response" : "Send message")
             }
         }
     }
@@ -2107,531 +1992,6 @@ struct ToolsTabView: View {
                 .frame(maxHeight: .infinity)
                 .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
             }
-        }
-    }
-}
-
-// MARK: - 6. Customize Tab (Appearance, Home 4-Tile Editor, HUDs/Monitors, AI Setup, Updates)
-struct CustomizeTabView: View {
-    let state: BuddyState
-    @FocusState private var fieldFocused: Bool
-
-    private var accent: Color { state.prefs.accent.color }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            // Left: Scrollable Appearance, Home Tiles, Behavior & Updates
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 8) {
-                    // Accent + Size
-                    HStack(spacing: 6) {
-                        ForEach(BuddyAccent.allCases) { item in
-                            Circle()
-                                .fill(item.color)
-                                .frame(width: 14, height: 14)
-                                .overlay(Circle().stroke(.white, lineWidth: state.prefs.accent == item ? 1.8 : 0))
-                                .onTapGesture { state.prefs.accent = item }
-                        }
-                        Spacer()
-                        ForEach(BuddyWidthPreset.allCases) { preset in
-                            Button(preset.rawValue.prefix(3)) { state.prefs.widthPreset = preset }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
-                                .background(state.prefs.widthPreset == preset ? accent.opacity(0.28) : Color.white.opacity(0.08), in: Capsule())
-                                .foregroundStyle(state.prefs.widthPreset == preset ? .white : .white.opacity(0.65))
-                        }
-                    }
-
-                    // Visible Tabs
-                    HStack(spacing: 4) {
-                        ForEach(BuddyTab.mainTabs) { tab in
-                            let on = state.prefs.enabledTabs.contains(tab)
-                            Button { state.prefs.toggleTab(tab) } label: {
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4.5)
-                                    .background(on ? accent.opacity(0.26) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                                    .foregroundStyle(on ? .white : .white.opacity(0.35))
-                            }
-                            .buttonStyle(.plain)
-                            .help("Toggle \(tab.rawValue)")
-                        }
-                    }
-
-                    // 4 Home Tile Customizer
-                    Text("Home Quick Tiles")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.65))
-
-                    HStack(spacing: 4) {
-                        ForEach(0..<4, id: \.self) { slot in
-                            let current = slot < state.prefs.homeActions.count ? state.prefs.homeActions[slot] : HomeActionKind.defaultFour[slot]
-                            Menu {
-                                ForEach(HomeActionKind.allCases) { choice in
-                                    Button(choice.rawValue) {
-                                        state.prefs.setHomeAction(choice, at: slot)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: current.icon).font(.system(size: 9))
-                                    Text(current.rawValue).font(.system(size: 9, weight: .medium)).lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4)
-                                .padding(.horizontal, 4)
-                                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-                                .foregroundStyle(.white.opacity(0.9))
-                            }
-                            .menuStyle(.borderlessButton)
-                        }
-                    }
-
-                    // Behavior Toggles
-                    HStack(spacing: 10) {
-                        Toggle("Hover", isOn: Binding(get: { state.prefs.hoverToOpen }, set: { state.prefs.hoverToOpen = $0 }))
-                        Toggle("Wings", isOn: Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
-                        Toggle("HUDs", isOn: Binding(
-                            get: { state.prefs.enableHUDs },
-                            set: { state.prefs.enableHUDs = $0; state.hud.enabled = $0 }
-                        ))
-                        Toggle("Stats", isOn: Binding(get: { state.prefs.showTelemetry }, set: { state.prefs.showTelemetry = $0 }))
-                    }
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10))
-
-                    HStack(spacing: 10) {
-                        Toggle("Follow Screen", isOn: Binding(get: { state.prefs.followActiveScreen }, set: { state.prefs.followActiveScreen = $0 }))
-                        Toggle("Hide Fullscreen", isOn: Binding(get: { state.prefs.hideInFullscreen }, set: { state.prefs.hideInFullscreen = $0 }))
-                        Toggle("Login", isOn: Binding(get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
-                    }
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10))
-
-                    // Native macOS HUD Suppression Status
-                    if state.prefs.enableHUDs {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(state.hud.isInterceptingNativeHUD ? Color.green : Color.orange)
-                                .frame(width: 6, height: 6)
-                            Text(state.hud.isInterceptingNativeHUD ? "macOS HUD replaced cleanly" : "Grant Accessibility to hide macOS HUD")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .lineLimit(1)
-                            Spacer()
-                            if !state.hud.isInterceptingNativeHUD {
-                                Button("Enable") {
-                                    state.hud.requestAccessibilityForHUDSuppression()
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color.orange.opacity(0.24), in: Capsule())
-                                .foregroundStyle(.orange)
-                            }
-                        }
-                    }
-
-                    // Updates Row
-                    HStack(spacing: 6) {
-                        Text("v\(state.updater.currentVersion)")
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.45))
-                        Spacer()
-                        updateButton
-                    }
-                }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-
-            // Right: AI Agent Setup (Local Scanner, Lapis Cluster, Browser Connect, Cloud APIs)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        Text("Buddy Setup")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
-                        Spacer()
-                        Button {
-                            state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: state.modelScanner.isScanning ? "hourglass" : "arrow.clockwise")
-                                    .font(.system(size: 9))
-                                Text(state.modelScanner.isScanning ? "Scanning" : "Scan")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                            }
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.85))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // Provider Pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(AIProviderKind.allCases) { kind in
-                                Button(kind.rawValue) {
-                                    state.prefs.switchProvider(kind)
-                                    if kind == .local || kind == .lapis {
-                                        state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: kind)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3)
-                                .background(state.prefs.aiProvider == kind ? accent.opacity(0.30) : Color.white.opacity(0.08), in: Capsule())
-                                .foregroundStyle(state.prefs.aiProvider == kind ? .white : .white.opacity(0.65))
-                            }
-                        }
-                    }
-
-                    switch state.prefs.aiProvider {
-                    case .local:
-                        localAgentSection
-                    case .lapis:
-                        lapisAgentSection
-                    case .webBrowser:
-                        browserAgentSection
-                    case .openAICompatible, .anthropic, .gemini:
-                        cloudAPIAgentSection
-                    }
-                }
-            }
-            .onAppear {
-                state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: state.prefs.aiProvider)
-            }
-            .onChange(of: fieldFocused) { _, focused in state.isTypingFieldActive = focused }
-            .padding(10)
-            .frame(width: 268)
-            .frame(maxHeight: .infinity)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-        }
-    }
-
-    @ViewBuilder
-    private var localAgentSection: some View {
-        let scanner = state.modelScanner
-        let localModels = scanner.discoveredModels.filter { $0.source != "Lapis" && $0.source != "Custom" }
-
-        HStack(spacing: 5) {
-            Text(scanner.hardwareSummary)
-                .font(.system(size: 9.5))
-                .foregroundStyle(.white.opacity(0.55))
-            Spacer()
-            if scanner.status.ollamaInstalled && !scanner.status.ollamaRunning {
-                Button("Start Ollama") {
-                    scanner.launchOllamaApp()
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 9, weight: .semibold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.green.opacity(0.24), in: Capsule())
-                .foregroundStyle(.green)
-            }
-        }
-
-        if !scanner.hasAnyLocalRuntime {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("No local LLM runtime found. Install one for your Mac?")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.orange)
-                HStack(spacing: 6) {
-                    Button { scanner.installOllama() } label: {
-                        Label("Install Ollama", systemImage: "arrow.down.circle.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(accent.opacity(0.28), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button { scanner.installLlamaCpp() } label: {
-                        Label("Install llama.cpp", systemImage: "terminal.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(7)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        } else if !localModels.isEmpty {
-            Text("Installed Models (\(localModels.count))")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.65))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(localModels) { m in
-                        let selected = (state.prefs.aiModel == m.name)
-                        Button {
-                            state.prefs.selectDiscoveredModel(m)
-                        } label: {
-                            Text(m.name)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.5)
-                                .background(selected ? accent.opacity(0.32) : Color.white.opacity(0.09), in: Capsule())
-                                .foregroundStyle(selected ? .white : .white.opacity(0.82))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        } else {
-            Text("Runtime detected (\(runtimeBadges(scanner.status))) — no models pulled yet.")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.white.opacity(0.6))
-        }
-
-        Text("Recommended for \(scanner.systemRAMGB) GB")
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.6))
-
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(scanner.recommendedModels) { rec in
-                    Button {
-                        if scanner.status.ollamaInstalled {
-                            scanner.pullOllamaModel(rec.tag)
-                        } else {
-                            scanner.installOllama()
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.down.circle").font(.system(size: 8.5))
-                            Text("\(rec.tag) · \(rec.sizeGB)")
-                                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        }
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.08), in: Capsule())
-                        .foregroundStyle(.white.opacity(0.85))
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(rec.note) — pulls via Ollama")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var lapisAgentSection: some View {
-        let lapisModels = state.modelScanner.discoveredModels.filter { $0.source == "Lapis" || $0.source == "Custom" }
-
-        HStack(spacing: 5) {
-            Circle()
-                .fill(state.modelScanner.status.customEndpointReachable ? Color.green : Color.orange)
-                .frame(width: 6, height: 6)
-            Text(
-                state.modelScanner.status.customEndpointReachable
-                    ? "Connected · \(lapisModels.count) models"
-                    : "Enter Lapis gateway URL (:8787)"
-            )
-            .font(.system(size: 9.5, weight: .medium))
-            .foregroundStyle(state.modelScanner.status.customEndpointReachable ? .green : .white.opacity(0.6))
-            Spacer()
-        }
-
-        TextField("http://<lapis-host>:8787/v1/chat/completions", text: Binding(
-            get: { state.prefs.aiEndpoint },
-            set: { state.prefs.aiEndpoint = $0 }
-        ))
-        .textFieldStyle(.plain)
-        .font(.system(size: 10, design: .monospaced))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-        .focused($fieldFocused)
-        .onSubmit {
-            state.modelScanner.scan(customEndpoint: state.prefs.aiEndpoint, provider: .lapis)
-        }
-
-        if !lapisModels.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(lapisModels) { m in
-                        let selected = (state.prefs.aiModel == m.name)
-                        Button {
-                            state.prefs.selectDiscoveredModel(m)
-                        } label: {
-                            Text(m.name)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.5)
-                                .background(selected ? accent.opacity(0.32) : Color.white.opacity(0.09), in: Capsule())
-                                .foregroundStyle(selected ? .white : .white.opacity(0.82))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        } else {
-            TextField("Model ID (e.g. gpt-oss-20b)", text: Binding(
-                get: { state.prefs.aiModel },
-                set: { state.prefs.aiModel = $0 }
-            ))
-            .textFieldStyle(.plain)
-            .font(.system(size: 10, design: .monospaced))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-            .focused($fieldFocused)
-        }
-    }
-
-    @ViewBuilder
-    private var browserAgentSection: some View {
-        Text("Use your signed-in browser — no API key needed:")
-            .font(.system(size: 9.5))
-            .foregroundStyle(.white.opacity(0.6))
-
-        HStack(spacing: 6) {
-            ForEach(WebAgentService.allCases) { svc in
-                let selected = (state.prefs.webAgent == svc)
-                Button {
-                    state.prefs.webAgent = svc
-                    state.prefs.aiModel = svc.rawValue
-                    state.prefs.aiEndpoint = svc.signInURL.absoluteString
-                } label: {
-                    Text(svc.rawValue)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(selected ? accent.opacity(0.32) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                        .foregroundStyle(selected ? .white : .white.opacity(0.75))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-
-        Button {
-            NSWorkspace.shared.open(state.prefs.webAgent.signInURL)
-        } label: {
-            Label("Open \(state.prefs.webAgent.rawValue) in Browser", systemImage: "safari.fill")
-                .font(.system(size: 10, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5.5)
-                .background(accent.opacity(0.24), in: Capsule())
-                .foregroundStyle(accent)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private var cloudAPIAgentSection: some View {
-        HStack(spacing: 6) {
-            if let consoleURL = state.prefs.aiProvider.apiKeyConsoleURL {
-                Button {
-                    NSWorkspace.shared.open(consoleURL)
-                } label: {
-                    Label("Connect in Browser", systemImage: "safari.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(accent.opacity(0.24), in: Capsule())
-                        .foregroundStyle(accent)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
-                if let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !pasted.isEmpty {
-                    state.prefs.aiApiKey = pasted
-                }
-            } label: {
-                Label("Paste Key", systemImage: "doc.on.clipboard")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.10), in: Capsule())
-                    .foregroundStyle(.white.opacity(0.85))
-            }
-            .buttonStyle(.plain)
-        }
-
-        TextField("Endpoint URL", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
-            .textFieldStyle(.plain)
-            .font(.system(size: 10, design: .monospaced))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-            .focused($fieldFocused)
-
-        HStack(spacing: 6) {
-            TextField("Model", text: Binding(get: { state.prefs.aiModel }, set: { state.prefs.aiModel = $0 }))
-                .textFieldStyle(.plain)
-                .font(.system(size: 10, design: .monospaced))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                .focused($fieldFocused)
-
-            SecureField("API Key", text: Binding(get: { state.prefs.aiApiKey }, set: { state.prefs.aiApiKey = $0 }))
-                .textFieldStyle(.plain)
-                .font(.system(size: 10))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                .focused($fieldFocused)
-        }
-    }
-
-    private func runtimeBadges(_ st: LocalRuntimeStatus) -> String {
-        var names: [String] = []
-        if st.ollamaInstalled { names.append("Ollama") }
-        if st.llamaCppInstalled { names.append("llama.cpp") }
-        if st.lmStudioInstalled { names.append("LM Studio") }
-        return names.isEmpty ? "None" : names.joined(separator: ", ")
-    }
-
-    @ViewBuilder
-    private var updateButton: some View {
-        switch state.updater.status {
-        case .checking:
-            Text("Checking...").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.6))
-        case .upToDate:
-            Text("Up to date").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.green)
-        case .available(let release):
-            Button("Install v\(release.version)") { state.updater.installAvailableUpdate() }
-                .buttonStyle(.plain)
-                .font(.system(size: 9.5, weight: .semibold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.green.opacity(0.26), in: Capsule())
-                .foregroundStyle(.green)
-        case .downloading:
-            Text("Downloading...").font(.system(size: 9.5)).foregroundStyle(accent)
-        case .installing:
-            Text("Installing...").font(.system(size: 9.5)).foregroundStyle(.green)
-        case .failed:
-            Button("Retry Update") { state.updater.checkForUpdates() }
-                .buttonStyle(.plain)
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(.orange)
-        case .idle:
-            Button("Check Updates") { state.updater.checkForUpdates() }
-                .buttonStyle(.plain)
-                .font(.system(size: 9.5, weight: .semibold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.white.opacity(0.10), in: Capsule())
-                .foregroundStyle(.white.opacity(0.85))
         }
     }
 }

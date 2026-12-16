@@ -1,0 +1,405 @@
+import AppKit
+import SwiftUI
+
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case accounts = "Accounts", appearance = "Appearance", buddy = "Buddy", home = "Home", wings = "Wings", other = "Other"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .accounts: return "person.crop.circle"
+        case .appearance: return "paintbrush"
+        case .buddy: return "bubble.left"
+        case .home: return "house"
+        case .wings: return "rectangle.expand.vertical"
+        case .other: return "switch.2"
+        }
+    }
+}
+
+struct ProviderModelSwitchers: View {
+    let state: BuddyState
+    private var models: [DiscoveredModel] {
+        state.modelScanner.discoveredModels.filter {
+            switch state.prefs.aiProvider {
+            case .local: return !["Lapis", "Lapis Crew", "OpenAI", "Claude", "Gemini"].contains($0.source)
+            default: return $0.source == state.prefs.aiProvider.rawValue
+            }
+        }
+    }
+    var body: some View {
+        HStack(spacing: 5) {
+            Menu {
+                Button {
+                    state.prefs.automaticBuddyRouting = true
+                    Task { await state.buddyRouter.prepare(state: state) }
+                } label: {
+                    Label("Automatic · Crew online / Local offline", systemImage: state.prefs.automaticBuddyRouting ? "checkmark" : "circle")
+                }
+                Divider()
+                ForEach([AIProviderKind.local, .lapis, .lapisCrew]) { provider in
+                    Button {
+                        state.prefs.automaticBuddyRouting = false
+                        state.prefs.switchProvider(provider)
+                        state.configureLocalDefaults()
+                        if provider == .lapis || provider == .lapisCrew {
+                            Task { await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner) }
+                        }
+                    } label: {
+                        Label("\(provider.displayName) · \(provider.routeDescription)", systemImage: !state.prefs.automaticBuddyRouting && state.prefs.aiProvider == provider ? "checkmark" : "circle")
+                    }
+                }
+                Divider()
+                ForEach([AIProviderKind.openAICompatible, .anthropic, .gemini, .webBrowser]) { provider in
+                    Button {
+                        state.prefs.automaticBuddyRouting = false
+                        state.prefs.switchProvider(provider)
+                        state.configureLocalDefaults()
+                    } label: {
+                        Label(provider.displayName, systemImage: !state.prefs.automaticBuddyRouting && state.prefs.aiProvider == provider ? "checkmark" : "circle")
+                    }
+                }
+            } label: {
+                Text(state.prefs.automaticBuddyRouting ? "Auto · \(state.prefs.aiProvider.displayName)" : state.prefs.aiProvider.displayName).lineLimit(1)
+            }
+            .help("Provider")
+            Menu {
+                if state.prefs.aiProvider == .webBrowser {
+                    ForEach(WebAgentService.allCases) { service in
+                        Button(service.rawValue) { state.prefs.webAgent = service; state.prefs.aiModel = service.rawValue }
+                    }
+                } else {
+                    if state.prefs.aiProvider == .lapisCrew {
+                        Button("Auto · Strongest fast route") { state.prefs.aiModel = "auto" }
+                        Divider()
+                    }
+                    ForEach(models) { model in
+                        Button {
+                            state.prefs.automaticBuddyRouting = false
+                            if state.prefs.aiProvider == .local || state.prefs.aiProvider == .lapis || state.prefs.aiProvider == .lapisCrew {
+                                state.prefs.selectDiscoveredModel(model)
+                            } else { state.prefs.aiModel = model.name }
+                        } label: {
+                            let badge = model.readiness == "configured_unverified" ? "Unverified" : (model.source == "Lapis" ? "Lapis Desktop" : model.source == "Lapis Crew" ? "Crew" : model.source)
+                            Label("\(model.name) · \(badge)", systemImage: state.prefs.aiModel == model.name ? "checkmark" : "circle")
+                        }
+                    }
+                    if models.isEmpty { Text("No models loaded. Open settings to connect or scan.") }
+                    Divider()
+                    Button("Refresh models") { state.refreshProviderModels() }
+                }
+                Button("Model settings…") { state.settingsSection = .buddy; state.selectedTab = .settings }
+            } label: {
+                Text(state.prefs.aiModel == "auto" ? "Auto · Strongest" : (state.prefs.aiModel.isEmpty ? "Choose model" : state.prefs.aiModel)).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(maxWidth: 150)
+            .help("Model")
+        }
+        .menuStyle(.borderlessButton)
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(.white.opacity(0.75))
+    }
+}
+
+struct ModelLoadingBar: View {
+    let status: String
+    let color: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(status).font(.system(size: 10)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            ProgressView().progressViewStyle(.linear).tint(color).frame(height: 3)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(status)
+    }
+}
+
+struct CustomizeTabView: View {
+    let state: BuddyState
+    @FocusState private var fieldFocused: Bool
+    private var accent: Color { state.prefs.accent.color }
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(SettingsSection.allCases) { section in
+                    Button { state.settingsSection = section } label: {
+                        Label(section.rawValue, systemImage: section.icon)
+                            .font(.system(size: 11, weight: state.settingsSection == section ? .semibold : .regular))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, state.prefs.widthPreset == .standard ? 4 : 6)
+                            .background(state.settingsSection == section ? accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .foregroundStyle(state.settingsSection == section ? .white : .white.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(width: 111)
+            Rectangle().fill(.white.opacity(0.1)).frame(width: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 11) {
+                    Text(state.settingsSection.rawValue).font(.system(size: 16, weight: .semibold))
+                    settingsContent
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 5).padding(.bottom, 10)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .foregroundStyle(.white.opacity(0.9))
+        .onChange(of: fieldFocused) { _, focused in state.isTypingFieldActive = focused }
+    }
+
+    @ViewBuilder private var settingsContent: some View {
+        switch state.settingsSection {
+        case .accounts: accounts
+        case .appearance: appearance
+        case .buddy: buddy
+        case .home: home
+        case .wings: wings
+        case .other: other
+        }
+    }
+    private func note(_ text: String) -> some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).fixedSize(horizontal: false, vertical: true)
+    }
+    private func field(_ title: String, text: Binding<String>) -> some View {
+        TextField(title, text: text).textFieldStyle(.plain).font(.system(size: 11))
+            .padding(8).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7)).focused($fieldFocused)
+    }
+    private func toggle(_ title: String, _ binding: Binding<Bool>) -> some View {
+        Toggle(title, isOn: binding).toggleStyle(.switch).controlSize(.mini).font(.system(size: 11))
+    }
+    private var accounts: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("Lapis").font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if state.accounts.isConnecting {
+                    Button("Cancel") { state.accounts.cancelConnection() }
+                } else if !(CredentialStore.read("Lapis") ?? "").isEmpty {
+                    Button("Refresh") { Task { await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner) } }
+                    Button("Disconnect") { state.accounts.disconnectLapis(prefs: state.prefs, scanner: state.modelScanner) }
+                } else {
+                    Button("Connect account") { state.accounts.connectLapis(prefs: state.prefs, scanner: state.modelScanner) }
+                }
+            }
+            note(state.accounts.lapisStatus)
+            if CredentialStore.read("Lapis") == nil && CredentialStore.hasSavedKey("Lapis") {
+                Button("Unlock saved Lapis connection") {
+                    _ = CredentialStore.read("Lapis", allowInteraction: true)
+                    state.prefs.credentialsChanged()
+                    Task { await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner) }
+                }
+            }
+            if let url = state.accounts.verificationURL { Link("Open approval page · \(state.accounts.userCode)", destination: url).font(.system(size: 11)) }
+            ForEach(state.accounts.catalogErrors, id: \.self) { note($0) }
+            note("Routes: Local runs models on this Mac; Lapis API serves Lapis Desktop models (Ornith 1.5 9B, GPT-OSS 20B); Crew API uses multi-API routing across strong frontier models.")
+            Divider().overlay(.white.opacity(0.1))
+            ProviderModelSwitchers(state: state)
+            if state.prefs.aiProvider == .openAICompatible {
+                Button("Continue with ChatGPT") { state.openAIAccount.connect() }
+                note(state.openAIAccount.status)
+                    .onChange(of: state.openAIAccount.status) { _, _ in if OpenAIAccount.isConnected { state.refreshProviderModels() } }
+                if !OpenAIAccount.isConnected && CredentialStore.hasSavedKey("OpenAI.oauth") {
+                    Button("Unlock saved ChatGPT connection") {
+                        _ = CredentialStore.read("OpenAI.oauth", allowInteraction: true)
+                        state.openAIAccount.status = OpenAIAccount.isConnected ? "ChatGPT connected" : "Not connected"
+                    }
+                }
+                if OpenAIAccount.isConnected { Button("Disconnect ChatGPT") { state.openAIAccount.disconnect() } }
+                note("A connected ChatGPT account is used when the API key field is empty.")
+            }
+            if let url = state.prefs.aiProvider.apiKeyConsoleURL {
+                HStack {
+                    Link("Open \(state.prefs.aiProvider.rawValue) account", destination: url)
+                    Button("Paste API key") {
+                        if let key = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty { state.prefs.aiApiKey = key }
+                    }
+                }.font(.system(size: 11))
+            }
+            if state.prefs.aiProvider != .local && state.prefs.aiProvider != .webBrowser {
+                let account = state.prefs.aiProvider == .lapisCrew ? "Lapis" : state.prefs.aiProvider.rawValue
+                if state.prefs.aiApiKey.isEmpty && CredentialStore.hasSavedKey(account) {
+                    Button("Unlock saved API key") {
+                        _ = CredentialStore.read(account, allowInteraction: true)
+                        state.prefs.credentialsChanged()
+                    }
+                }
+                SecureField("API key", text: Binding(get: { state.prefs.aiApiKey }, set: { state.prefs.aiApiKey = $0 }))
+                    .textFieldStyle(.plain).font(.system(size: 11)).padding(8)
+                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7)).focused($fieldFocused)
+                field("Endpoint", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
+                field("Model ID", text: Binding(get: { state.prefs.aiModel }, set: { state.prefs.aiModel = $0 }))
+            }
+            if state.prefs.aiProvider == .anthropic {
+                note("Use an Anthropic API key for chat inside Buddy. Organization OAuth needs a registered application and backend.")
+            }
+            if state.prefs.aiProvider == .webBrowser {
+                Button("Open \(state.prefs.webAgent.rawValue)") { NSWorkspace.shared.open(state.prefs.webAgent.signInURL) }
+                note("Browser mode opens the provider's website. Replies stay in that browser.")
+            }
+            note("API keys are saved separately for each provider in macOS Keychain.")
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+    }
+    private var appearance: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Accent").font(.system(size: 12, weight: .medium))
+            HStack(spacing: 10) {
+                ForEach(BuddyAccent.allCases) { item in
+                    Button { state.prefs.accent = item } label: {
+                        Circle().fill(item.color).frame(width: 20, height: 20).overlay(Circle().stroke(.white, lineWidth: state.prefs.accent == item ? 2 : 0))
+                    }.buttonStyle(.plain).help(item.rawValue)
+                }
+            }
+            Picker("Workspace size", selection: Binding(get: { state.prefs.widthPreset }, set: { state.prefs.widthPreset = $0 })) {
+                ForEach(BuddyWidthPreset.allCases) { Text($0.rawValue).tag($0) }
+            }.font(.system(size: 11))
+            note("Buddy's tab icon follows the companion you choose.")
+            HStack {
+                ForEach(BuddyPetKind.allCases) { kind in
+                    Button { state.prefs.buddyPetKind = kind; state.prefs.activeCustomStyleID = nil } label: {
+                        VStack(spacing: 5) {
+                            BuddyGlyph(name: kind.glyphName, color: accent).frame(width: 22, height: 22)
+                            Text(kind.rawValue).font(.system(size: 10))
+                        }.padding(7).background(state.prefs.buddyPetKind == kind && state.prefs.activeCustomStyleID == nil ? accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+    private var buddy: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ProviderModelSwitchers(state: state)
+            Toggle("Automatically use Crew online and Local offline", isOn: Binding(get: { state.prefs.automaticBuddyRouting }, set: { enabled in
+                state.prefs.automaticBuddyRouting = enabled
+                Task { await state.buddyRouter.prepare(state: state) }
+            })).font(.system(size: 11))
+            note(state.buddyRouter.status)
+            if state.prefs.aiProvider == .lapisCrew {
+                note("Auto ranks routes by response speed and failures. Models marked Unverified are configured in Crew but have not passed a live availability check.")
+            }
+            HStack {
+                note(state.modelScanner.hardwareSummary)
+                Spacer()
+                Button(state.modelScanner.isScanning ? "Scanning…" : "Scan machine") { state.scanModels() }.disabled(state.modelScanner.isScanning)
+                Button("Choose folder") { chooseModelFolder() }
+            }.controlSize(.small)
+            note(state.modelScanner.scanMessage)
+            if state.modelScanner.isScanning { ProgressView().progressViewStyle(.linear).tint(accent) }
+            note("Recommended: Ornith 1.5 9B Q4 on 16+ GB Macs. Aim for 32K context and 10 tok/s; measure on your hardware.")
+            Link("Get Ornith GGUF", destination: URL(string: "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF")!).font(.system(size: 11))
+            ForEach(state.modelScanner.discoveredModels.filter { $0.filePath != nil }) { model in
+                Button { state.prefs.automaticBuddyRouting = false; state.prefs.selectDiscoveredModel(model) } label: {
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: state.prefs.localModelPath == model.filePath ? "checkmark.circle.fill" : "circle").foregroundStyle(accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.name).font(.system(size: 11, weight: .medium)).lineLimit(2)
+                            Text("\(model.source) · \(model.sizeLabel ?? "")").font(.system(size: 10)).foregroundStyle(.white.opacity(0.5))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                    .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain).help(model.filePath ?? "")
+            }
+            Divider()
+            Picker("llama.cpp runtime", selection: Binding(get: { state.prefs.localServerPath }, set: { state.prefs.localServerPath = $0 })) {
+                Text("Choose a runtime").tag("")
+                ForEach(state.modelScanner.serverBinaries, id: \.self) { Text($0.replacingOccurrences(of: NSHomeDirectory(), with: "~")).tag($0) }
+            }.font(.system(size: 11))
+            field("Server endpoint", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
+            Picker("Context", selection: Binding(get: { state.prefs.localContext }, set: { state.prefs.localContext = $0 })) {
+                Text("32K").tag(32768); Text("64K").tag(65536)
+            }.font(.system(size: 11))
+            Picker("Release local memory after", selection: Binding(get: { state.prefs.localIdleSeconds }, set: { state.prefs.localIdleSeconds = $0 })) {
+                Text("1 minute idle").tag(60.0); Text("5 minutes idle").tag(300.0); Text("15 minutes idle").tag(900.0)
+            }.font(.system(size: 11))
+            note(LocalModelRuntime.shared.status)
+            Button("Unload Buddy's local model") { LocalModelRuntime.shared.unload() }.controlSize(.small)
+            note("Models start only when you send. Compatible llama.cpp runtimes sleep after 60 seconds and resume on the next request. Buddy unloads only processes it started.")
+        }
+    }
+    private var home: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            note("Quick chats start a fresh Buddy conversation. When music plays, Home splits the right side into Music on the left and Buddy quick chat on the right.")
+            ForEach(0..<4, id: \.self) { slot in
+                Picker("Quick action \(slot + 1)", selection: Binding(get: { state.prefs.homeActions[slot] }, set: { state.prefs.setHomeAction($0, at: slot) })) {
+                    ForEach(HomeActionKind.allCases) { Text($0.rawValue).tag($0) }
+                }.font(.system(size: 11))
+            }
+        }
+    }
+    private var wings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            toggle("Show activity wings", Binding(get: { state.prefs.showWings }, set: { state.prefs.showWings = $0 }))
+            toggle("Show system telemetry", Binding(get: { state.prefs.showTelemetry }, set: { state.prefs.showTelemetry = $0 }))
+            Picker("Volume & brightness indicators", selection: Binding(get: { state.prefs.enableHUDs }, set: { state.prefs.enableHUDs = $0; state.hud.enabled = $0 })) {
+                Text("macOS system").tag(false)
+                Text("NotchBuddy").tag(true)
+            }.font(.system(size: 11))
+            note(state.prefs.enableHUDs && state.hud.isInterceptingNativeHUD ? "NotchBuddy handles media keys. The macOS indicators are suppressed." : "macOS handles media keys and displays its system indicators.")
+            if state.prefs.enableHUDs && !state.hud.isInterceptingNativeHUD {
+                note(state.hud.accessibilityStatus)
+                Text(state.hud.runningAppPath).font(.system(size: 10)).foregroundStyle(.white.opacity(0.55)).textSelection(.enabled)
+                if !state.hud.hasAccessibilityPermission {
+                    note("If NotchBuddy is already enabled there, remove the old row and add this copy from Applications. macOS needs your approval for the corrected app identity once.")
+                }
+                HStack {
+                    Button("Open Accessibility") { state.hud.requestAccessibilityForHUDSuppression() }
+                    Button("Show this copy") { state.hud.revealRunningApp() }
+                    Button("Recheck") { state.hud.recheckAccessibility() }
+                }.controlSize(.small)
+            }
+            note("Keep Awake shows a steaming coffee cup in the left wing.")
+        }
+    }
+    private var other: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            toggle("Open on hover", Binding(get: { state.prefs.hoverToOpen }, set: { state.prefs.hoverToOpen = $0 }))
+            toggle("Follow active screen", Binding(get: { state.prefs.followActiveScreen }, set: { state.prefs.followActiveScreen = $0 }))
+            toggle("Hide in fullscreen", Binding(get: { state.prefs.hideInFullscreen }, set: { state.prefs.hideInFullscreen = $0 }))
+            toggle("Launch at login", Binding(get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
+            Button("Enable player access") { state.audio.requestMediaAccess() }.controlSize(.small)
+            note(state.audio.detectionNote)
+            toggle("Detect sound from other apps", Binding(get: { state.audio.detectAllAppSound }, set: { state.audio.setAllAppSoundDetection($0) }))
+            note(state.audio.soundDetectionStatus)
+            if state.audio.detectAllAppSound {
+                HStack {
+                    Button("Retry sound detection") { state.audio.setAllAppSoundDetection(false); state.audio.setAllAppSoundDetection(true) }
+                    Link("Audio permissions", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
+                }.font(.system(size: 11)).controlSize(.small)
+            }
+            Text("Workspace tabs").font(.system(size: 12, weight: .medium))
+            HStack {
+                ForEach(BuddyTab.mainTabs) { tab in
+                    Button { state.prefs.toggleTab(tab) } label: {
+                        Image(systemName: tab.icon).foregroundStyle(state.prefs.enabledTabs.contains(tab) ? accent : .gray)
+                    }.buttonStyle(.plain).help(tab.rawValue)
+                }
+            }
+            HStack {
+                note("NotchBuddy \(state.updater.currentVersion)")
+                Spacer()
+                if let release = state.updater.availableRelease {
+                    Button("Install v\(release.version)") { state.updater.installAvailableUpdate() }
+                } else {
+                    Button("Check for updates") { state.updater.checkForUpdates() }
+                }
+            }.controlSize(.small)
+        }
+    }
+    private func chooseModelFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = true
+        panel.message = "Include model folders on this Mac or external disks."
+        state.isPinned = true
+        panel.begin { response in
+            Task { @MainActor in
+                if response == .OK {
+                    for url in panel.urls where !state.prefs.modelSearchFolders.contains(url.path) { state.prefs.modelSearchFolders.append(url.path) }
+                    state.scanModels()
+                }
+            }
+        }
+    }
+}

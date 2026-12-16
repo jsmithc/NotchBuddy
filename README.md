@@ -4,7 +4,7 @@ A customizable native macOS mod for notched MacBooks that turns the camera notch
 
 ## Features
 
-- **Home Dashboard:** Compact landing view with **4 customizable Quick Action tiles** on the left (`Mute`, `Screenshot`, `Mirror`, `Sleep`, `Keep Awake`, `Dark Mode`, `Hide Desktop`, `Mute Mic`) and a **Live Wing Widget** on the right that expands whatever is active on the dynamic wings (Now Playing audio, active Timer, File Cache, or optional System Telemetry).
+- **Home Dashboard:** Four customizable quick actions and a Buddy quick chat. Every quick conversation becomes its own saved Buddy chat. Playback appears on the right when no quick chat is active.
 - **Live System HUDs:** Smooth animated volume and display brightness HUD bars right in the collapsed notch wings whenever you adjust volume or brightness.
 - **Rich Tiled Clipboard History (`⌥⇧V`):** 2-column tiled card grid capturing both **text/links/code** and **images/screenshots** with thumbnails, 1-click **Copy** buttons, pinning, live search, and **drag-and-drop** straight out of any tile.
 - **Files (Drop Folders + Apple Vision Actions + Cache):**
@@ -16,9 +16,14 @@ A customizable native macOS mod for notched MacBooks that turns the camera notch
   - **Animated Notch Pets + Self-Designing Skill:** Pick from 5 built-in animated companions (**Pip** Orb, **Mochi** Cat, **Biscuit** Pup, **Bloop** Spirit, **Byte** Bot) or ask your Buddy to **design and animate its own custom style** via the built-in `design_buddy_style` skill (e.g., *"Be a neon cyberpunk fox"* or *"Turn into a sleepy cloud angel"*). Saved custom styles appear in your **Style** gallery with full animations, custom names, accessories, interactive petting, reactive moods, and collapsed-wing peeking.
   - **Tool Calling & Live Web Search (All API Modes):** Every API mode (`Local`, `Lapis`, `OpenAI`, `Claude`, `Gemini`) has live zero-key `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, and safe macOS actions (`mute`, `unmute`, `start_timer:<min>`, `open_url`, `copy_text`).
   - **Model-Size-Specific Prompting:** Automatically classifies model size (`Small ≤12B`, `Medium 13–39B`, `Large / Frontier`) — giving small local models a compact, battle-tested 4-step Chain-of-Reasoning + strict anti-hallucination prompt (verified live on `ornith-1.5-9b-64k`), while giving large frontier models a sleek autonomous prompt.
-  - **Local LLM Scanner:** Automatically scans for **Ollama**, **llama.cpp**, and **LM Studio**, lists installed local models as 1-click pills, and offers hardware-matched model recommendations & 1-click installation if no local runtime is found.
+  - **Local model discovery:** Finds running servers on custom ports and installed GGUF/MLX/Safetensors files in hidden stores, user-selected folders, and connected disks. GGUF models start on demand with llama.cpp. Ornith 1.5 9B was verified at 32K context and over 15 tokens/sec on this Mac. Other formats connect through their compatible server.
   - **Browser Mode (No API Key):** Connect directly to your signed-in **ChatGPT**, **Claude**, or **Gemini** browser session—or use **Connect in Browser** + **Paste Key** for API mode.
-  - **Lapis Cluster Support:** Built-in OpenAI-compatible **Lapis** gateway preset that auto-fetches your cluster's live `/v1/models` catalog with streaming & Vision attachment support.
+  - **Automatic Buddy routing:** Crew online with automatic model routing based on speed and reliability; Local offline or when Crew cannot be reached. Manual provider/model choices remain available. Interrupted Crew requests retain recovery references and are never silently replayed locally.
+  - **Companion design:** Refined built-in avatars and matching notch glyphs. AI-designed styles save a matching vector button icon, with size-specific prompting and automatic icon derivation for older or incomplete designs.
+  - **Media artwork and wings:** Independently sized wings keep 12pt content padding and physical-notch alignment; Music album artwork and YouTube branding/thumbnails are shared by Home, Audio, and the right wing.
+  - **Consistent Standard layout:** All Standard-mode pages use Home’s 234pt height.
+  - **Lapis accounts:** Browser device linking, authenticated catalogs, and a separate Crew provider. The server controls account access. OpenAI browser account linking and individual API-key connections are available in Accounts.
+- **Organized settings:** Accounts, Appearance, Buddy, Home, Wings, and Other have dedicated sidebar panes. System and notch HUDs are mutually exclusive. Icons follow the companion appearance; Keep Awake adds a steaming coffee cup.
 - **More Utilities & Deep Customization:** Persistent **Scratchpad**, **Quick Timer**, toggleable **Quick Mirror**, accent themes, size presets (`Compact` / `Standard` / `Wide`), **Multi-Monitor follow**, **Auto-Hide in Fullscreen**, and **Built-in Auto-Updates**.
 
 ## Requirements
@@ -78,3 +83,13 @@ NotchBuddy checks [GitHub Releases](https://github.com/jsmithc/NotchBuddy/releas
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Local verification
+
+See [VERIFICATION.md](VERIFICATION.md) for test results, remote-service failures, authentication limits, and diagnostic commands.
+
+### Playback and permission troubleshooting
+
+Open audio streams can be silent. NotchBuddy uses playback metadata, with optional sound-level detection under Customize → Other → Detect sound from other apps. The optional meter needs system-audio permission; samples are never saved or transmitted.
+
+Local builds use an available Apple Development or Developer ID identity for stable permissions. Run build_app.sh with INSTALL=1 to install the canonical /Applications/NotchBuddy.app copy. In Wings settings, Show this copy and Recheck identify the exact app being authorized. Launch-time Accessibility prompts are disabled.

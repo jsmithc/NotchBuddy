@@ -72,7 +72,7 @@ enum BuddyMood: Equatable {
     }
 }
 
-/// 60fps continuous-phase animated Buddy renderer for all 5 default Buddys and every AI-designed CustomBuddyStyle.
+/// 120fps continuous-phase animated Buddy renderer for all 5 default Buddys and every AI-designed CustomBuddyStyle.
 struct BuddyPetView: View {
     let kind: BuddyPetKind
     let accessory: BuddyAccessory
@@ -83,6 +83,7 @@ struct BuddyPetView: View {
     var interactive: Bool = true
     var fixedTime: Double? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var petImpulseAt: Double = -10
     @State private var showHeart = false
 
@@ -107,8 +108,8 @@ struct BuddyPetView: View {
             if let fixedTime {
                 renderedPet(at: fixedTime)
             } else {
-                TimelineView(.animation(minimumInterval: interactive ? (1.0 / 60.0) : (1.0 / 30.0))) { context in
-                    renderedPet(at: context.date.timeIntervalSinceReferenceDate)
+                TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: reduceMotion)) { context in
+                    renderedPet(at: reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate)
                 }
             }
         }
@@ -320,13 +321,13 @@ struct BuddyPetView: View {
         let breathScale = 1.0 + sin(t * 2.2) * 0.08
 
         ZStack {
-            // Smooth radial ambient aura (zero hard circular boundary, zero blur cost at 60fps)
+            // Smooth radial ambient aura (zero hard circular boundary, zero blur cost at 120fps)
             Circle()
                 .fill(
                     RadialGradient(
                         colors: [
-                            activePrimary.opacity(effectiveMood == .thinking || effectiveMood == .searching ? 0.42 : 0.26),
-                            activePrimary.opacity(effectiveMood == .thinking || effectiveMood == .searching ? 0.16 : 0.09),
+                            activePrimary.opacity(effectiveMood == .thinking || effectiveMood == .searching ? 0.24 : 0.12),
+                            activePrimary.opacity(effectiveMood == .thinking || effectiveMood == .searching ? 0.09 : 0.04),
                             activePrimary.opacity(0.0)
                         ],
                         center: .center,
@@ -394,355 +395,20 @@ struct BuddyPetView: View {
                             .offset(x: side * size, y: size * (0.08 - CGFloat(phase) * 0.52))
                     }
                 }
-            } else if size >= 24 {
-                // Signature ambient effects for built-in default Buddys
-                switch kind {
-                case .orb:
-                    // Subtle rotating iridescent energy ring around Pip
-                    Circle()
-                        .stroke(
-                            AngularGradient(
-                                colors: [color.opacity(0.0), Color.white.opacity(0.45), color.opacity(0.65), color.opacity(0.0)],
-                                center: .center
-                            ),
-                            lineWidth: max(1, size * 0.03)
-                        )
-                        .frame(width: size * 0.96, height: size * 0.96)
-                        .rotationEffect(.degrees((rawT * 45).truncatingRemainder(dividingBy: 360)))
-                case .spirit:
-                    // Rising water micro-bubbles around Bloop
-                    ForEach(0..<3, id: \.self) { i in
-                        let phase = (t * 0.45 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1.0)
-                        let xOff = CGFloat([-0.42, 0.42, -0.26][i]) * size
-                        Circle()
-                            .stroke(Color.white.opacity(0.55 * sin(phase * .pi)), lineWidth: 1)
-                            .frame(width: max(3, size * 0.09), height: max(3, size * 0.09))
-                            .offset(x: xOff + CGFloat(sin(phase * 6)) * 2, y: size * (0.28 - CGFloat(phase) * 0.78))
-                    }
-                case .bot:
-                    // Smooth radial cyan hover-thruster glow under Byte
-                    Ellipse()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    Color.cyan.opacity(0.55 + 0.22 * sin(t * 6.0)),
-                                    Color.cyan.opacity(0.18),
-                                    Color.cyan.opacity(0.0)
-                                ],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: size * 0.28
-                            )
-                        )
-                        .frame(width: size * 0.56, height: size * 0.16)
-                        .offset(y: size * 0.45)
-                case .cat, .pup:
-                    EmptyView()
-                }
             }
         }
     }
 
-    // MARK: - 5 Polished Default Buddys (Custom Per-Pet Animations)
-
-    @ViewBuilder
     private func presetPetBody(t: Double, rawT: Double) -> some View {
-        let grad = LinearGradient(
-            colors: [color, color.opacity(0.66)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-
-        switch kind {
-        case .orb:
-            // PIP: ChatGPT-style fluid glossy morph orb with rotating liquid highlight
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color.white.opacity(0.32), color, color.opacity(0.62)],
-                            center: UnitPoint(x: 0.35 + 0.08 * sin(t * 1.4), y: 0.30 + 0.06 * cos(t * 1.4)),
-                            startRadius: size * 0.05,
-                            endRadius: size * 0.48
-                        )
-                    )
-                    .frame(width: size * 0.84, height: size * 0.84)
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: max(0.8, size * 0.025)))
-                Ellipse()
-                    .fill(Color.white.opacity(0.24))
-                    .frame(width: size * 0.32, height: size * 0.13)
-                    .offset(x: -size * 0.11 + CGFloat(sin(t * 1.6)) * size * 0.03, y: -size * 0.23)
-                    .rotationEffect(.degrees(-20 + sin(t * 1.6) * 6))
-            }
-
-        case .cat:
-            // MOCHI: Swishing tail + independent asynchronous ear twitches + whiskers
-            let leftEarWag = -15.0 + sin(t * 2.6) * 5.0 + (sin(t * 0.9) > 0.88 ? -8.0 : 0.0)
-            let rightEarWag = 15.0 + sin(t * 2.6 - 0.8) * 5.0 + (cos(t * 1.1) > 0.90 ? 8.0 : 0.0)
-            let tailWag = 10.0 + sin(t * 3.1) * 14.0
-
-            ZStack {
-                // Swishing tail peeking gracefully behind the right side
-                PetCurvedTail()
-                    .stroke(color.opacity(0.92), style: StrokeStyle(lineWidth: max(2.2, size * 0.092), lineCap: .round))
-                    .frame(width: size * 0.36, height: size * 0.36)
-                    .rotationEffect(.degrees(tailWag), anchor: .bottomLeading)
-                    .offset(x: size * 0.42, y: size * 0.08)
-
-                // Independent twitching cat ears with soft pink inner ear
-                PetTriangle().fill(color).frame(width: size * 0.28, height: size * 0.31)
-                    .overlay(PetTriangle().fill(Color.pink.opacity(0.55)).scaleEffect(0.52).offset(y: size * 0.04))
-                    .rotationEffect(.degrees(leftEarWag)).offset(x: -size * 0.24, y: -size * 0.30)
-                PetTriangle().fill(color).frame(width: size * 0.28, height: size * 0.31)
-                    .overlay(PetTriangle().fill(Color.pink.opacity(0.55)).scaleEffect(0.52).offset(y: size * 0.04))
-                    .rotationEffect(.degrees(rightEarWag)).offset(x: size * 0.24, y: -size * 0.30)
-
-                // Soft rounded head (clean strokeBorder applied before offset)
-                RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
-                    .fill(grad)
-                    .overlay(RoundedRectangle(cornerRadius: size * 0.32, style: .continuous).strokeBorder(Color.white.opacity(0.24), lineWidth: max(0.7, size * 0.02)))
-                    .frame(width: size * 0.82, height: size * 0.72)
-                    .offset(y: size * 0.05)
-
-                // Subtle flexing whiskers (visible >= 28pt)
-                if size >= 28 {
-                    let whiskerFlex = sin(t * 2.4) * 3.5
-                    HStack(spacing: size * 0.62) {
-                        VStack(spacing: size * 0.05) {
-                            Capsule().fill(Color.white.opacity(0.55)).frame(width: size * 0.16, height: 1.2).rotationEffect(.degrees(-8 - whiskerFlex))
-                            Capsule().fill(Color.white.opacity(0.55)).frame(width: size * 0.16, height: 1.2).rotationEffect(.degrees(8 + whiskerFlex))
-                        }
-                        VStack(spacing: size * 0.05) {
-                            Capsule().fill(Color.white.opacity(0.55)).frame(width: size * 0.16, height: 1.2).rotationEffect(.degrees(8 + whiskerFlex))
-                            Capsule().fill(Color.white.opacity(0.55)).frame(width: size * 0.16, height: 1.2).rotationEffect(.degrees(-8 - whiskerFlex))
-                        }
-                    }
-                    .offset(y: size * 0.11)
-                }
-            }
-
-        case .pup:
-            // BISCUIT: Wagging pup tail + secondary phase-lagged floppy ears + cute muzzle
-            let earBounce = sin(t * 2.9 - 0.55) * 9.0 // delayed follow-through behind head hop!
-            let tailSpeed = (effectiveMood == .happy || effectiveMood == .speaking || effectiveMood == .searching) ? 9.5 : 4.8
-            let tailWag = sin(t * tailSpeed) * 18.0
-
-            ZStack {
-                // Energetic wagging tail peeking out cleanly on the right
-                Capsule()
-                    .fill(color.opacity(0.88))
-                    .frame(width: size * 0.12, height: size * 0.30)
-                    .rotationEffect(.degrees(46 + tailWag), anchor: .bottom)
-                    .offset(x: size * 0.38, y: size * 0.14)
-
-                // Floppy ears with delayed secondary bounce
-                Capsule()
-                    .fill(color.opacity(0.74))
-                    .frame(width: size * 0.22, height: size * 0.44)
-                    .rotationEffect(.degrees(14 + earBounce), anchor: .top)
-                    .offset(x: -size * 0.35, y: size * 0.06)
-                Capsule()
-                    .fill(color.opacity(0.74))
-                    .frame(width: size * 0.22, height: size * 0.44)
-                    .rotationEffect(.degrees(-14 - earBounce), anchor: .top)
-                    .offset(x: size * 0.35, y: size * 0.06)
-
-                // Rounded pup head
-                RoundedRectangle(cornerRadius: size * 0.33, style: .continuous)
-                    .fill(grad)
-                    .overlay(RoundedRectangle(cornerRadius: size * 0.33, style: .continuous).strokeBorder(Color.white.opacity(0.24), lineWidth: max(0.7, size * 0.02)))
-                    .frame(width: size * 0.76, height: size * 0.74)
-
-                // Cream snout patch
-                Ellipse()
-                    .fill(Color.white.opacity(0.26))
-                    .frame(width: size * 0.36, height: size * 0.23)
-                    .offset(y: size * 0.15)
-            }
-
-        case .spirit:
-            // BLOOP: 3-frond wave-rippled underwater gills + translucent glowing jelly body
-            ZStack {
-                ForEach([-1.0, 1.0], id: \.self) { side in
-                    VStack(spacing: size * 0.045) {
-                        ForEach(0..<3, id: \.self) { idx in
-                            let wave = sin(t * 3.4 + Double(idx) * 0.85) * 14.0
-                            Capsule()
-                                .fill(color.opacity(0.85))
-                                .frame(width: size * (idx == 1 ? 0.20 : 0.16), height: size * 0.055)
-                                .rotationEffect(.degrees(side * (6 + wave)), anchor: side < 0 ? .trailing : .leading)
-                        }
-                    }
-                    .offset(x: side * size * 0.42, y: -size * 0.01)
-                }
-
-                Circle()
-                    .fill(grad)
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.30), lineWidth: max(0.8, size * 0.022)))
-                    .frame(width: size * 0.80, height: size * 0.80)
-
-                // Glossy water highlight + rosy cheeks
-                Ellipse()
-                    .fill(Color.white.opacity(0.26))
-                    .frame(width: size * 0.26, height: size * 0.11)
-                    .offset(x: -size * 0.14, y: -size * 0.22)
-                    .rotationEffect(.degrees(-16))
-                if size >= 26 {
-                    HStack(spacing: size * 0.36) {
-                        Ellipse().fill(Color.pink.opacity(0.45)).frame(width: size * 0.13, height: size * 0.07)
-                        Ellipse().fill(Color.pink.opacity(0.45)).frame(width: size * 0.13, height: size * 0.07)
-                    }
-                    .offset(y: size * 0.11)
-                }
-            }
-
-        case .bot:
-            // BYTE: Swaying antenna with pulsing LED beacon + sleek beveled chassis + glossy visor
-            let antennaSway = sin(t * 2.8 - 0.4) * 10.0
-            let beaconColor: Color = effectiveMood == .thinking ? .orange : (effectiveMood == .searching ? .cyan : .green)
-            let beaconPulse = 0.88 + 0.24 * sin(t * 5.0)
-
-            ZStack {
-                // Swaying spring antenna
-                ZStack {
-                    Rectangle().fill(Color.white.opacity(0.65)).frame(width: max(1.5, size * 0.045), height: size * 0.18).offset(y: -size * 0.40)
-                    Circle().fill(beaconColor)
-                        .frame(width: size * 0.14, height: size * 0.14)
-                        .shadow(color: beaconColor, radius: 4)
-                        .scaleEffect(beaconPulse)
-                        .offset(y: -size * 0.49)
-                }
-                .rotationEffect(.degrees(antennaSway), anchor: .center)
-
-                // Chassis
-                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                    .fill(grad)
-                    .overlay(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: max(0.8, size * 0.022)))
-                    .frame(width: size * 0.84, height: size * 0.68)
-                    .offset(y: size * 0.05)
-
-                // Dark glossy LED visor
-                RoundedRectangle(cornerRadius: size * 0.14, style: .continuous)
-                    .fill(Color.black.opacity(0.84))
-                    .frame(width: size * 0.64, height: size * 0.35)
-                    .offset(y: size * 0.04)
-            }
-        }
+        let phase = rawT.truncatingRemainder(dividingBy: 3.7)
+        return DefaultBuddyArtwork(kind: kind, color: color, mood: effectiveMood,
+            blinking: phase > 3.54 && phase < 3.68 && effectiveMood != .happy, time: t)
+            .frame(width: size, height: size)
     }
 
-    @ViewBuilder
-    private func presetPetFace(t: Double, isBlinking: Bool) -> some View {
-        let lookX: CGFloat = effectiveMood == .searching
-            ? CGFloat(sin(t * 4.5)) * size * 0.08
-            : (effectiveMood == .thinking ? CGFloat(sin(t * 1.6)) * size * 0.05 : 0)
+    private func presetPetFace(t: Double, isBlinking: Bool) -> some View { EmptyView() }
 
-        if kind == .bot {
-            // Byte's expressive animated LED visor!
-            Group {
-                if effectiveMood == .speaking {
-                    // Live equalizer bars when speaking!
-                    HStack(spacing: size * 0.055) {
-                        ForEach(0..<4, id: \.self) { i in
-                            let h = 0.25 + 0.75 * abs(sin(t * 8.0 + Double(i) * 0.9))
-                            Capsule()
-                                .fill(Color.cyan)
-                                .shadow(color: .cyan.opacity(0.7), radius: 2)
-                                .frame(width: max(2, size * 0.07), height: max(3, size * 0.20 * h))
-                        }
-                    }
-                } else if effectiveMood == .searching {
-                    // KITT-style scanning cyan visor bar!
-                    Capsule()
-                        .fill(Color.cyan)
-                        .shadow(color: .cyan, radius: 4)
-                        .frame(width: size * 0.22, height: max(3, size * 0.08))
-                        .offset(x: CGFloat(sin(t * 5.2)) * size * 0.16)
-                } else if effectiveMood == .happy {
-                    HStack(spacing: size * 0.16) {
-                        ForEach(0..<2, id: \.self) { _ in
-                            PetHappyArc()
-                                .stroke(Color.green, style: StrokeStyle(lineWidth: max(1.6, size * 0.055), lineCap: .round))
-                                .frame(width: max(4, size * 0.14), height: max(3, size * 0.09))
-                        }
-                    }
-                } else {
-                    HStack(spacing: size * 0.16) {
-                        ForEach(0..<2, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: size * 0.04)
-                                .fill(effectiveMood == .thinking ? Color.orange : Color.cyan)
-                                .shadow(color: (effectiveMood == .thinking ? Color.orange : Color.cyan).opacity(0.8), radius: 3)
-                                .frame(width: max(3, size * 0.12), height: isBlinking ? max(1.5, size * 0.025) : max(3.5, size * 0.13))
-                        }
-                    }
-                    .offset(x: lookX)
-                }
-            }
-            .offset(y: size * 0.04)
-        } else {
-            let eyeW = max(2.5, size * 0.115)
-            let eyeH: CGFloat = isBlinking ? max(1.2, size * 0.025) : max(3.0, size * 0.14)
-
-            VStack(spacing: effectiveMood == .happy ? size * 0.08 : size * 0.045) {
-                HStack(spacing: effectiveMood == .happy ? size * 0.18 : size * 0.16) {
-                    ForEach(0..<2, id: \.self) { _ in
-                        if effectiveMood == .happy {
-                            PetHappyArc()
-                                .stroke(Color.black.opacity(0.88), style: StrokeStyle(lineWidth: max(1.5, size * 0.05), lineCap: .round))
-                                .frame(width: eyeW * 1.15, height: eyeW * 0.72)
-                        } else {
-                            ZStack(alignment: .topTrailing) {
-                                Capsule().fill(Color.black.opacity(0.88)).frame(width: eyeW, height: eyeH)
-                                if !isBlinking && size >= 22 {
-                                    Circle().fill(Color.white.opacity(0.95))
-                                        .frame(width: max(1.5, eyeW * 0.38), height: max(1.5, eyeW * 0.38))
-                                        .offset(x: -eyeW * 0.14, y: eyeH * 0.15)
-                                }
-                            }
-                        }
-                    }
-                }
-                .offset(x: lookX)
-
-                // Character-specific cute animated mouth / nose
-                if size >= 24 {
-                    if kind == .pup {
-                        VStack(spacing: size * 0.015) {
-                            Ellipse().fill(Color.black.opacity(0.85)).frame(width: size * 0.10, height: size * 0.065)
-                            if effectiveMood == .happy || effectiveMood == .speaking {
-                                // Bouncing cute pink pup tongue!
-                                Capsule().fill(Color.pink)
-                                    .frame(width: size * 0.09, height: size * (0.07 + 0.03 * abs(sin(t * 7.0))))
-                            } else {
-                                PetSmileArc().stroke(Color.black.opacity(0.7), style: StrokeStyle(lineWidth: max(1.1, size * 0.032), lineCap: .round))
-                                    .frame(width: size * 0.14, height: size * 0.055)
-                            }
-                        }
-                    } else if kind == .cat {
-                        VStack(spacing: size * 0.01) {
-                            PetTriangle().fill(Color.pink.opacity(0.85)).frame(width: size * 0.075, height: size * 0.05).rotationEffect(.degrees(180))
-                            if effectiveMood == .speaking {
-                                Capsule().fill(Color.black.opacity(0.75)).frame(width: size * 0.10, height: size * (0.04 + 0.05 * abs(sin(t * 7.5))))
-                            } else {
-                                PetSmileArc().stroke(Color.black.opacity(0.72), style: StrokeStyle(lineWidth: max(1.1, size * 0.032), lineCap: .round))
-                                    .frame(width: size * 0.14, height: size * 0.05)
-                            }
-                        }
-                    } else if effectiveMood == .speaking {
-                        Capsule().fill(Color.black.opacity(0.78))
-                            .frame(width: size * 0.12, height: size * (0.04 + 0.06 * abs(sin(t * 7.5))))
-                    } else if effectiveMood == .thinking || effectiveMood == .searching {
-                        Circle().fill(Color.black.opacity(0.68)).frame(width: size * 0.065, height: size * 0.065)
-                    } else {
-                        PetSmileArc().stroke(Color.black.opacity(0.72), style: StrokeStyle(lineWidth: max(1.2, size * 0.035), lineCap: .round))
-                            .frame(width: size * 0.14, height: size * 0.06)
-                    }
-                }
-            }
-            .offset(y: kind == .cat ? size * 0.06 : size * 0.03)
-        }
-    }
-
-    // MARK: - AI-Designed Custom Buddy Renderer (Continuous 60fps Secondary Motion)
+    // MARK: - AI-Designed Custom Buddy Renderer (Continuous 120fps Secondary Motion)
 
     @ViewBuilder
     private func customPetBody(_ style: CustomBuddyStyle, t: Double, rawT: Double) -> some View {
@@ -753,37 +419,22 @@ struct BuddyPetView: View {
         )
 
         ZStack {
-            customSideFeature(style.sideFeature, primary: style.primaryColor, accent: style.accentColor, t: t)
-            customTopFeature(style.topFeature, primary: style.primaryColor, accent: style.accentColor, t: t)
-
-            Group {
-                switch style.bodyShape {
-                case .round:
-                    Circle().fill(grad).frame(width: size * 0.80, height: size * 0.80)
-                        .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: max(0.8, size * 0.025)))
-                case .squircle:
-                    RoundedRectangle(cornerRadius: size * 0.26).fill(grad).frame(width: size * 0.78, height: size * 0.74)
-                        .overlay(RoundedRectangle(cornerRadius: size * 0.26).stroke(Color.white.opacity(0.26), lineWidth: max(0.8, size * 0.024)))
-                case .oval:
-                    Capsule().fill(grad).frame(width: size * 0.68, height: size * 0.84)
-                        .overlay(Capsule().stroke(Color.white.opacity(0.26), lineWidth: max(0.8, size * 0.024)))
-                case .diamond:
-                    PetDiamondShape().fill(grad).frame(width: size * 0.82, height: size * 0.84)
-                        .overlay(PetDiamondShape().stroke(style.accentColor.opacity(0.60), lineWidth: max(0.9, size * 0.026)))
-                case .cloud:
-                    PetCloudShape().fill(grad).frame(width: size * 0.88, height: size * 0.74)
-                        .overlay(PetCloudShape().stroke(Color.white.opacity(0.32), lineWidth: max(0.8, size * 0.022)))
-                case .hex:
-                    PetHexShape().fill(grad).frame(width: size * 0.82, height: size * 0.78)
-                        .overlay(PetHexShape().stroke(style.accentColor.opacity(0.55), lineWidth: max(0.9, size * 0.026)))
-                }
+            // Optional agent-authored vector layers behind the body
+            ForEach(style.customLayers.filter(\.behindBody)) { layer in
+                customVectorLayerView(layer, t: t)
             }
 
-            // Moving glass highlight
+            customSideFeature(style.sideFeature, style: style, t: t)
+            customTopFeature(style.topFeature, style: style, t: t)
+
+            // Main body silhouette with clipped pattern markings & subtle rim highlight
+            customBodyFillAndPattern(style, grad: grad, t: t)
+
+            // Subtle top specular highlight (gentler when patterned so stripes/spots stay bold)
             Ellipse()
-                .fill(Color.white.opacity(0.24))
-                .frame(width: size * 0.30, height: size * 0.13)
-                .offset(x: -size * 0.10 + CGFloat(sin(t * 1.6)) * size * 0.02, y: -size * 0.22)
+                .fill(Color.white.opacity(style.pattern == .none ? 0.22 : 0.14))
+                .frame(width: size * 0.28, height: size * 0.11)
+                .offset(x: -size * 0.10 + CGFloat(sin(t * 1.6)) * size * 0.02, y: -size * 0.24)
                 .rotationEffect(.degrees(-16))
 
             // Foreground side details
@@ -810,12 +461,221 @@ struct BuddyPetView: View {
                     Circle().fill(style.accentColor).frame(width: size * 0.16, height: size * 0.16).offset(y: -pawWave)
                 }
                 .offset(y: size * 0.20)
+            } else if style.sideFeature == .whiskers && size >= 26 {
+                let flex = sin(t * 2.4) * 3.5
+                HStack(spacing: size * 0.56) {
+                    VStack(spacing: size * 0.045) {
+                        Capsule().fill(style.patternColor.opacity(0.68)).frame(width: size * 0.17, height: max(1, size * 0.022)).rotationEffect(.degrees(-8 - flex))
+                        Capsule().fill(style.patternColor.opacity(0.68)).frame(width: size * 0.17, height: max(1, size * 0.022)).rotationEffect(.degrees(8 + flex))
+                    }
+                    VStack(spacing: size * 0.045) {
+                        Capsule().fill(style.patternColor.opacity(0.68)).frame(width: size * 0.17, height: max(1, size * 0.022)).rotationEffect(.degrees(8 + flex))
+                        Capsule().fill(style.patternColor.opacity(0.68)).frame(width: size * 0.17, height: max(1, size * 0.022)).rotationEffect(.degrees(-8 - flex))
+                    }
+                }
+                .offset(y: size * 0.10)
+            }
+
+            // Optional agent-authored vector layers in front of body/pattern
+            ForEach(style.customLayers.filter { !$0.behindBody }) { layer in
+                customVectorLayerView(layer, t: t)
             }
         }
     }
 
     @ViewBuilder
-    private func customTopFeature(_ feature: CustomTopFeature, primary: Color, accent: Color, t: Double) -> some View {
+    private func customBodyFillAndPattern(_ style: CustomBuddyStyle, grad: LinearGradient, t: Double) -> some View {
+        let shape = PetBodyAnyShape(style.bodyShape)
+        let dims = customBodyDimensions(for: style.bodyShape)
+        let strokeColor: Color = (style.bodyShape == .diamond || style.bodyShape == .hex)
+            ? style.accentColor.opacity(0.55)
+            : Color.white.opacity(0.28)
+
+        ZStack {
+            shape.fill(grad)
+            if style.pattern != .none {
+                customPatternOverlay(style, dims: dims, t: t)
+                    .frame(width: dims.width, height: dims.height)
+                    .clipShape(shape)
+            }
+            shape.stroke(strokeColor, lineWidth: max(0.8, size * 0.024))
+        }
+        .frame(width: dims.width, height: dims.height)
+    }
+
+    private func customBodyDimensions(for shape: CustomBodyShape) -> CGSize {
+        switch shape {
+        case .round: return CGSize(width: size * 0.80, height: size * 0.80)
+        case .squircle: return CGSize(width: size * 0.78, height: size * 0.74)
+        case .oval: return CGSize(width: size * 0.68, height: size * 0.84)
+        case .long: return CGSize(width: size * 0.66, height: size * 0.86)
+        case .pear: return CGSize(width: size * 0.80, height: size * 0.82)
+        case .diamond: return CGSize(width: size * 0.82, height: size * 0.84)
+        case .cloud: return CGSize(width: size * 0.88, height: size * 0.74)
+        case .hex: return CGSize(width: size * 0.82, height: size * 0.78)
+        }
+    }
+
+    @ViewBuilder
+    private func customPatternOverlay(_ style: CustomBuddyStyle, dims: CGSize, t: Double) -> some View {
+        let patColor = style.patternColor
+        let w = dims.width
+
+        Canvas { ctx, canvasSize in
+            let cw = canvasSize.width
+            let ch = canvasSize.height
+            switch style.pattern {
+            case .none:
+                break
+            case .zebraStripes:
+                // Iconic tapered organic zebra stripes sweeping inward from both sides + center forehead stripe
+                let leftBands: [(CGFloat, CGFloat, CGFloat)] = [
+                    (0.14, 0.34, 0.085),
+                    (0.32, 0.38, 0.092),
+                    (0.51, 0.32, 0.088),
+                    (0.70, 0.28, 0.080)
+                ]
+                for (yFrac, reach, thick) in leftBands {
+                    let y = ch * yFrac
+                    var lp = Path()
+                    lp.move(to: CGPoint(x: -2, y: y - ch * thick * 0.5))
+                    lp.addQuadCurve(to: CGPoint(x: cw * reach, y: y + ch * 0.03), control: CGPoint(x: cw * reach * 0.55, y: y - ch * 0.02))
+                    lp.addQuadCurve(to: CGPoint(x: -2, y: y + ch * thick * 0.55), control: CGPoint(x: cw * reach * 0.50, y: y + ch * thick * 0.45))
+                    lp.closeSubpath()
+                    ctx.fill(lp, with: .color(patColor))
+
+                    var rp = Path()
+                    rp.move(to: CGPoint(x: cw + 2, y: y - ch * thick * 0.45))
+                    rp.addQuadCurve(to: CGPoint(x: cw * (1 - reach), y: y + ch * 0.02), control: CGPoint(x: cw * (1 - reach * 0.55), y: y - ch * 0.02))
+                    rp.addQuadCurve(to: CGPoint(x: cw + 2, y: y + ch * thick * 0.55), control: CGPoint(x: cw * (1 - reach * 0.50), y: y + ch * thick * 0.45))
+                    rp.closeSubpath()
+                    ctx.fill(rp, with: .color(patColor))
+                }
+                // Forehead center chevron stripe
+                var centerStripe = Path()
+                centerStripe.move(to: CGPoint(x: cw * 0.44, y: -2))
+                centerStripe.addLine(to: CGPoint(x: cw * 0.56, y: -2))
+                centerStripe.addLine(to: CGPoint(x: cw * 0.50, y: ch * 0.28))
+                centerStripe.closeSubpath()
+                ctx.fill(centerStripe, with: .color(patColor))
+
+            case .tigerStripes:
+                // Bold forehead M-stripes + angled cheek stripes
+                for dx in [-0.14, 0.0, 0.14] as [CGFloat] {
+                    var s = Path()
+                    s.move(to: CGPoint(x: cw * (0.5 + dx - 0.04), y: -2))
+                    s.addLine(to: CGPoint(x: cw * (0.5 + dx + 0.04), y: -2))
+                    s.addLine(to: CGPoint(x: cw * (0.5 + dx * 0.7), y: ch * (dx == 0 ? 0.25 : 0.20)))
+                    s.closeSubpath()
+                    ctx.fill(s, with: .color(patColor))
+                }
+                for yFrac in [0.46, 0.62] as [CGFloat] {
+                    var l = Path()
+                    l.move(to: CGPoint(x: -2, y: ch * yFrac))
+                    l.addLine(to: CGPoint(x: cw * 0.26, y: ch * (yFrac + 0.05)))
+                    l.addLine(to: CGPoint(x: -2, y: ch * (yFrac + 0.09)))
+                    l.closeSubpath()
+                    ctx.fill(l, with: .color(patColor))
+
+                    var r = Path()
+                    r.move(to: CGPoint(x: cw + 2, y: ch * yFrac))
+                    r.addLine(to: CGPoint(x: cw * 0.74, y: ch * (yFrac + 0.05)))
+                    r.addLine(to: CGPoint(x: cw + 2, y: ch * (yFrac + 0.09)))
+                    r.closeSubpath()
+                    ctx.fill(r, with: .color(patColor))
+                }
+
+            case .spots:
+                let spots: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+                    (0.16, 0.20, 0.18, 0.15),
+                    (0.76, 0.24, 0.17, 0.15),
+                    (0.14, 0.66, 0.22, 0.18),
+                    (0.74, 0.68, 0.20, 0.16),
+                    (0.46, 0.10, 0.14, 0.11),
+                    (0.50, 0.84, 0.18, 0.14)
+                ]
+                for (x, y, rw, rh) in spots {
+                    ctx.fill(Path(ellipseIn: CGRect(x: cw * (x - rw * 0.5), y: ch * (y - rh * 0.5), width: cw * rw, height: ch * rh)), with: .color(patColor.opacity(0.92)))
+                }
+
+            case .panda:
+                // Classic tilted dark panda eye patches + dark lower shoulder saddle
+                let lPatch = Path(ellipseIn: CGRect(x: cw * 0.18, y: ch * 0.30, width: cw * 0.25, height: ch * 0.22))
+                let rPatch = Path(ellipseIn: CGRect(x: cw * 0.57, y: ch * 0.30, width: cw * 0.25, height: ch * 0.22))
+                ctx.fill(lPatch, with: .color(patColor))
+                ctx.fill(rPatch, with: .color(patColor))
+                ctx.fill(Path(CGRect(x: 0, y: ch * 0.78, width: cw, height: ch * 0.26)), with: .color(patColor.opacity(0.92)))
+
+            case .belly:
+                let bellyRect = CGRect(x: cw * 0.18, y: ch * 0.48, width: cw * 0.64, height: ch * 0.56)
+                ctx.fill(Path(ellipseIn: bellyRect), with: .color(patColor.opacity(0.88)))
+
+            case .scales:
+                let shimmer = 0.25 + 0.15 * sin(t * 2.4)
+                for row in 0..<4 {
+                    for col in 0..<5 {
+                        let cx = cw * (0.14 + CGFloat(col) * 0.18 + (row % 2 == 0 ? 0 : 0.09))
+                        let cy = ch * (0.20 + CGFloat(row) * 0.20)
+                        var arc = Path()
+                        arc.addArc(center: CGPoint(x: cx, y: cy), radius: cw * 0.09, startAngle: .degrees(10), endAngle: .degrees(170), clockwise: false)
+                        ctx.stroke(arc, with: .color(patColor.opacity(shimmer + 0.25)), lineWidth: max(1.0, w * 0.024))
+                    }
+                }
+
+            case .gradientBands:
+                ctx.fill(Path(CGRect(x: 0, y: ch * 0.0, width: cw, height: ch * 0.30)), with: .color(style.accentColor.opacity(0.32)))
+                ctx.fill(Path(CGRect(x: 0, y: ch * 0.68, width: cw, height: ch * 0.34)), with: .color(patColor.opacity(0.42)))
+
+            case .bandana:
+                var scarf = Path()
+                scarf.move(to: CGPoint(x: 0, y: ch * 0.74))
+                scarf.addLine(to: CGPoint(x: cw, y: ch * 0.74))
+                scarf.addLine(to: CGPoint(x: cw * 0.50, y: ch * 1.02))
+                scarf.closeSubpath()
+                ctx.fill(scarf, with: .color(patColor.opacity(0.95)))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func customVectorLayerView(_ layer: CustomVectorLayer, t: Double) -> some View {
+        let lw = CGFloat(layer.w) * size
+        let lh = CGFloat(layer.h) * size
+        let animDX: CGFloat = layer.anim == "sway" ? CGFloat(sin(t * 2.6)) * size * 0.03 : 0
+        let animDY: CGFloat = layer.anim == "bob" ? CGFloat(sin(t * 3.0)) * size * 0.035 : 0
+        let animRot: Double = layer.anim == "flap" ? sin(t * 4.8) * 14.0 : (layer.anim == "sway" ? sin(t * 2.6) * 8.0 : 0)
+        let animScale: CGFloat = layer.anim == "pulse" ? CGFloat(1.0 + 0.09 * sin(t * 3.4)) : 1.0
+
+        Group {
+            switch layer.kind {
+            case "circle":
+                Circle().fill(layer.color)
+            case "ellipse":
+                Ellipse().fill(layer.color)
+            case "rect":
+                RoundedRectangle(cornerRadius: min(lw, lh) * 0.22, style: .continuous).fill(layer.color)
+            case "capsule", "stripe":
+                Capsule().fill(layer.color)
+            case "triangle":
+                PetTriangle().fill(layer.color)
+            case "diamond":
+                PetDiamondShape().fill(layer.color)
+            default:
+                Ellipse().fill(layer.color)
+            }
+        }
+        .frame(width: lw, height: lh)
+        .scaleEffect(animScale)
+        .rotationEffect(.degrees(layer.rotation + animRot))
+        .offset(x: CGFloat(layer.x) * size + animDX, y: CGFloat(layer.y) * size + animDY)
+    }
+
+    @ViewBuilder
+    private func customTopFeature(_ feature: CustomTopFeature, style: CustomBuddyStyle, t: Double) -> some View {
+        let primary = style.primaryColor
+        let accent = style.accentColor
+        let darkMark = style.patternColor
+
         switch feature {
         case .none:
             EmptyView()
@@ -841,6 +701,47 @@ struct BuddyPetView: View {
                     .overlay(PetTriangle().fill(accent).scaleEffect(0.45).offset(y: -size * 0.06))
                     .rotationEffect(.degrees(r)).offset(x: size * 0.26, y: -size * 0.34)
             }
+        case .horseEars:
+            let l = -14.0 + sin(t * 2.7) * 5.0
+            let r = 14.0 + sin(t * 2.7 - 0.6) * 5.0
+            ZStack {
+                Capsule().fill(primary).frame(width: size * 0.16, height: size * 0.32)
+                    .overlay(Capsule().fill(darkMark.opacity(0.75)).frame(width: size * 0.08, height: size * 0.18).offset(y: size * 0.02))
+                    .rotationEffect(.degrees(l), anchor: .bottom).offset(x: -size * 0.23, y: -size * 0.38)
+                Capsule().fill(primary).frame(width: size * 0.16, height: size * 0.32)
+                    .overlay(Capsule().fill(darkMark.opacity(0.75)).frame(width: size * 0.08, height: size * 0.18).offset(y: size * 0.02))
+                    .rotationEffect(.degrees(r), anchor: .bottom).offset(x: size * 0.23, y: -size * 0.38)
+            }
+        case .mane:
+            // Tall twitching equine ears + upright swaying striped zebra/horse mane crest!
+            let l = -16.0 + sin(t * 2.8) * 5.5
+            let r = 16.0 + sin(t * 2.8 - 0.7) * 5.5
+            let sway = sin(t * 3.0) * 6.5
+            ZStack {
+                // Equine ears with crisp tips & inner ear
+                Capsule().fill(primary).frame(width: size * 0.15, height: size * 0.32)
+                    .overlay(Capsule().fill(darkMark.opacity(0.85)).frame(width: size * 0.07, height: size * 0.18))
+                    .rotationEffect(.degrees(l), anchor: .bottom).offset(x: -size * 0.24, y: -size * 0.38)
+                Capsule().fill(primary).frame(width: size * 0.15, height: size * 0.32)
+                    .overlay(Capsule().fill(darkMark.opacity(0.85)).frame(width: size * 0.07, height: size * 0.18))
+                    .rotationEffect(.degrees(r), anchor: .bottom).offset(x: size * 0.24, y: -size * 0.38)
+                // Upright tufted mane (striped alternating dark & primary tufts!)
+                HStack(spacing: -size * 0.02) {
+                    Capsule().fill(darkMark).frame(width: size * 0.085, height: size * 0.22).rotationEffect(.degrees(-14 + sway * 0.6))
+                    Capsule().fill(primary).frame(width: size * 0.085, height: size * 0.26).rotationEffect(.degrees(-3 + sway * 0.8))
+                    Capsule().fill(darkMark).frame(width: size * 0.09, height: size * 0.28).rotationEffect(.degrees(3 + sway))
+                    Capsule().fill(primary).frame(width: size * 0.08, height: size * 0.22).rotationEffect(.degrees(14 + sway * 0.6))
+                }
+                .offset(y: -size * 0.44)
+            }
+        case .floppyEars:
+            let earBounce = sin(t * 2.9 - 0.55) * 9.0
+            ZStack {
+                Capsule().fill(style.pattern == .none ? accent : darkMark).frame(width: size * 0.21, height: size * 0.44)
+                    .rotationEffect(.degrees(14 + earBounce), anchor: .top).offset(x: -size * 0.37, y: size * 0.04)
+                Capsule().fill(style.pattern == .none ? accent : darkMark).frame(width: size * 0.21, height: size * 0.44)
+                    .rotationEffect(.degrees(-14 - earBounce), anchor: .top).offset(x: size * 0.37, y: size * 0.04)
+            }
         case .bunnyEars:
             let l = -12.0 + sin(t * 3.2 - 0.4) * 10.0
             let r = 12.0 + sin(t * 3.2 - 1.0) * 10.0
@@ -854,12 +755,13 @@ struct BuddyPetView: View {
             }
         case .bearEars:
             let bob = CGFloat(sin(t * 2.6 - 0.4)) * size * 0.02
+            let earFill = style.pattern == .panda ? darkMark : primary
             ZStack {
-                Circle().fill(primary).frame(width: size * 0.26, height: size * 0.26)
-                    .overlay(Circle().fill(accent.opacity(0.55)).scaleEffect(0.52))
+                Circle().fill(earFill).frame(width: size * 0.26, height: size * 0.26)
+                    .overlay(Circle().fill(accent.opacity(0.55)).scaleEffect(0.50))
                     .offset(x: -size * 0.28, y: -size * 0.30 + bob)
-                Circle().fill(primary).frame(width: size * 0.26, height: size * 0.26)
-                    .overlay(Circle().fill(accent.opacity(0.55)).scaleEffect(0.52))
+                Circle().fill(earFill).frame(width: size * 0.26, height: size * 0.26)
+                    .overlay(Circle().fill(accent.opacity(0.55)).scaleEffect(0.50))
                     .offset(x: size * 0.28, y: -size * 0.30 - bob)
             }
         case .horns:
@@ -868,6 +770,35 @@ struct BuddyPetView: View {
                     .rotationEffect(.degrees(-28)).offset(x: -size * 0.22, y: -size * 0.38)
                 PetTriangle().fill(accent).frame(width: size * 0.18, height: size * 0.30)
                     .rotationEffect(.degrees(28)).offset(x: size * 0.22, y: -size * 0.38)
+            }
+        case .antlers:
+            let sway = sin(t * 2.1) * 4.0
+            ZStack {
+                ForEach([-1.0, 1.0], id: \.self) { side in
+                    ZStack {
+                        Capsule().fill(accent).frame(width: size * 0.06, height: size * 0.32)
+                        Capsule().fill(accent).frame(width: size * 0.05, height: size * 0.16)
+                            .rotationEffect(.degrees(side * 42)).offset(x: side * size * 0.07, y: -size * 0.04)
+                        Capsule().fill(accent).frame(width: size * 0.045, height: size * 0.13)
+                            .rotationEffect(.degrees(-side * 36)).offset(x: -side * size * 0.05, y: -size * 0.09)
+                    }
+                    .rotationEffect(.degrees(side * (16 + sway)), anchor: .bottom)
+                    .offset(x: side * size * 0.21, y: -size * 0.42)
+                }
+            }
+        case .unicornHorn:
+            let shimmer = 0.92 + 0.10 * sin(t * 4.5)
+            ZStack {
+                PetTriangle().fill(primary).frame(width: size * 0.20, height: size * 0.24)
+                    .rotationEffect(.degrees(-22)).offset(x: -size * 0.26, y: -size * 0.34)
+                PetTriangle().fill(primary).frame(width: size * 0.20, height: size * 0.24)
+                    .rotationEffect(.degrees(22)).offset(x: size * 0.26, y: -size * 0.34)
+                PetTriangle()
+                    .fill(LinearGradient(colors: [.white, accent, .pink], startPoint: .top, endPoint: .bottom))
+                    .frame(width: size * 0.16, height: size * 0.36)
+                    .shadow(color: accent.opacity(0.65), radius: 3)
+                    .scaleEffect(shimmer)
+                    .offset(y: -size * 0.46)
             }
         case .antenna:
             let sway = sin(t * 2.8 - 0.4) * 11.0
@@ -900,11 +831,35 @@ struct BuddyPetView: View {
                     .scaleEffect(x: 1.0 - CGFloat(flickerB) * 0.10, y: 1.0 + CGFloat(flickerA) * 0.14, anchor: .bottom)
                     .offset(y: -size * 0.41)
             }
+        case .crest:
+            let sway = sin(t * 3.4) * 8.0
+            HStack(spacing: -size * 0.02) {
+                Capsule().fill(accent).frame(width: size * 0.09, height: size * 0.20).rotationEffect(.degrees(-22 + sway))
+                Capsule().fill(primary).frame(width: size * 0.10, height: size * 0.28).rotationEffect(.degrees(sway))
+                Capsule().fill(accent).frame(width: size * 0.09, height: size * 0.20).rotationEffect(.degrees(22 + sway))
+            }
+            .offset(y: -size * 0.44)
+        case .crown:
+            let tilt = sin(t * 2.2) * 5.0
+            PetCrownShape()
+                .fill(LinearGradient(colors: [.yellow, .orange], startPoint: .top, endPoint: .bottom))
+                .frame(width: size * 0.36, height: size * 0.22)
+                .shadow(color: .yellow.opacity(0.45), radius: 3)
+                .rotationEffect(.degrees(tilt))
+                .offset(y: -size * 0.46)
+        case .halo:
+            Ellipse()
+                .stroke(accent.opacity(0.95), lineWidth: max(1.6, size * 0.048))
+                .shadow(color: accent.opacity(0.6), radius: 3)
+                .frame(width: size * 0.56, height: size * 0.15)
+                .offset(y: -size * 0.52 + CGFloat(sin(t * 2.5)) * size * 0.03)
         }
     }
 
     @ViewBuilder
-    private func customSideFeature(_ feature: CustomSideFeature, primary: Color, accent: Color, t: Double) -> some View {
+    private func customSideFeature(_ feature: CustomSideFeature, style: CustomBuddyStyle, t: Double) -> some View {
+        let primary = style.primaryColor
+        let accent = style.accentColor
         switch feature {
         case .angelWings:
             let flap = sin(t * 4.4) * 18.0
@@ -945,7 +900,27 @@ struct BuddyPetView: View {
                     Capsule().fill(primary.opacity(0.85)).frame(width: size * 0.19, height: size * 0.055).rotationEffect(.degrees(8 - sin(t * 3.8 + 0.9) * 12))
                 }
             }
-        case .none, .blush, .headphones, .paws:
+        case .tail:
+            let wag = 10.0 + sin(t * 3.4) * 15.0
+            ZStack(alignment: .topTrailing) {
+                PetCurvedTail()
+                    .stroke(primary.opacity(0.95), style: StrokeStyle(lineWidth: max(2.2, size * 0.085), lineCap: .round))
+                    .frame(width: size * 0.36, height: size * 0.36)
+                Circle()
+                    .fill(style.pattern == .none ? accent : style.patternColor)
+                    .frame(width: size * 0.13, height: size * 0.13)
+                    .offset(x: -size * 0.02, y: size * 0.01)
+            }
+            .rotationEffect(.degrees(wag), anchor: .bottomLeading)
+            .offset(x: size * 0.39, y: size * 0.09)
+        case .cape:
+            let flutter = sin(t * 3.2) * 5.0
+            PetTriangle()
+                .fill(LinearGradient(colors: [accent, accent.opacity(0.65)], startPoint: .top, endPoint: .bottom))
+                .frame(width: size * 1.04, height: size * 0.62)
+                .rotationEffect(.degrees(flutter), anchor: .top)
+                .offset(y: size * 0.16)
+        case .none, .blush, .headphones, .paws, .whiskers:
             EmptyView()
         }
     }
@@ -955,6 +930,7 @@ struct BuddyPetView: View {
         let lookX: CGFloat = effectiveMood == .searching
             ? CGFloat(sin(t * 4.6)) * size * 0.07
             : (effectiveMood == .thinking ? CGFloat(sin(t * 1.6)) * size * 0.04 : 0)
+        let faceYOffset: CGFloat = style.muzzle == .snout ? -size * 0.02 : 0
 
         ZStack {
             if style.eyeStyle == .visor {
@@ -979,26 +955,129 @@ struct BuddyPetView: View {
                         }
                     )
             } else {
-                VStack(spacing: effectiveMood == .happy ? size * 0.08 : size * 0.05) {
-                    HStack(spacing: effectiveMood == .happy ? size * 0.18 : size * 0.16) {
-                        ForEach(0..<2, id: \.self) { _ in
-                            customEye(style.eyeStyle, accent: style.accentColor, isBlinking: isBlinking)
+                VStack(spacing: style.muzzle == .snout ? size * 0.06 : (effectiveMood == .happy ? size * 0.08 : size * 0.05)) {
+                    ZStack {
+                        HStack(spacing: effectiveMood == .happy ? size * 0.18 : size * 0.16) {
+                            ForEach(0..<2, id: \.self) { _ in
+                                customEye(style.eyeStyle, accent: style.accentColor, isBlinking: isBlinking)
+                            }
+                        }
+                        if style.eyeStyle == .glasses && size >= 24 {
+                            HStack(spacing: 0) {
+                                Circle().stroke(style.accentColor, lineWidth: max(1.2, size * 0.032)).frame(width: size * 0.24, height: size * 0.24)
+                                Rectangle().fill(style.accentColor).frame(width: size * 0.08, height: max(1.2, size * 0.028))
+                                Circle().stroke(style.accentColor, lineWidth: max(1.2, size * 0.032)).frame(width: size * 0.24, height: size * 0.24)
+                            }
                         }
                     }
                     .offset(x: lookX)
 
-                    if size >= 24 {
-                        if effectiveMood == .speaking {
-                            Capsule().fill(Color.black.opacity(0.78))
-                                .frame(width: size * 0.12, height: size * (0.04 + 0.06 * abs(sin(t * 7.5))))
-                        } else if effectiveMood == .thinking || effectiveMood == .searching {
-                            Circle().fill(Color.black.opacity(0.68)).frame(width: size * 0.065, height: size * 0.065)
-                        } else {
-                            PetSmileArc().stroke(Color.black.opacity(0.72), style: StrokeStyle(lineWidth: max(1.2, size * 0.036), lineCap: .round))
-                                .frame(width: size * 0.14, height: size * 0.06)
-                        }
+                    if size >= 22 {
+                        customMuzzle(style, t: t)
                     }
                 }
+                .offset(y: faceYOffset)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func customMuzzle(_ style: CustomBuddyStyle, t: Double) -> some View {
+        switch style.muzzle {
+        case .snout:
+            // Rounded protruding equine/zebra/cow snout with nostrils + friendly mouth!
+            let snoutFill = style.pattern == .zebraStripes
+                ? Color(red: 0.20, green: 0.21, blue: 0.25)
+                : style.accentColor.opacity(0.92)
+            let nostrilFill = style.pattern == .zebraStripes
+                ? Color.black.opacity(0.85)
+                : Color.black.opacity(0.65)
+            ZStack {
+                Capsule()
+                    .fill(snoutFill)
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: max(0.6, size * 0.016)))
+                    .frame(width: size * 0.44, height: size * 0.24)
+                VStack(spacing: size * 0.028) {
+                    HStack(spacing: size * 0.12) {
+                        Ellipse().fill(nostrilFill).frame(width: size * 0.065, height: size * 0.05)
+                        Ellipse().fill(nostrilFill).frame(width: size * 0.065, height: size * 0.05)
+                    }
+                    if effectiveMood == .speaking {
+                        Capsule().fill(Color.black.opacity(0.82))
+                            .frame(width: size * 0.12, height: size * (0.035 + 0.045 * abs(sin(t * 7.5))))
+                    } else {
+                        PetSmileArc()
+                            .stroke(style.pattern == .zebraStripes ? Color.white.opacity(0.78) : Color.black.opacity(0.75),
+                                    style: StrokeStyle(lineWidth: max(1.1, size * 0.028), lineCap: .round))
+                            .frame(width: size * 0.16, height: size * 0.05)
+                    }
+                }
+            }
+            .offset(y: size * 0.04)
+
+        case .beak:
+            let open = effectiveMood == .speaking ? size * 0.035 * abs(sin(t * 7.5)) : 0
+            VStack(spacing: open) {
+                PetTriangle()
+                    .fill(Color.orange)
+                    .frame(width: size * 0.18, height: size * 0.13)
+                    .rotationEffect(.degrees(180))
+                if open > 0.5 {
+                    Capsule().fill(Color.orange.opacity(0.85)).frame(width: size * 0.11, height: size * 0.04)
+                }
+            }
+
+        case .catNose:
+            VStack(spacing: size * 0.012) {
+                PetTriangle().fill(Color.pink.opacity(0.88)).frame(width: size * 0.085, height: size * 0.055).rotationEffect(.degrees(180))
+                if effectiveMood == .speaking {
+                    Capsule().fill(Color.black.opacity(0.78)).frame(width: size * 0.10, height: size * (0.04 + 0.05 * abs(sin(t * 7.5))))
+                } else {
+                    PetSmileArc().stroke(Color.black.opacity(0.75), style: StrokeStyle(lineWidth: max(1.1, size * 0.032), lineCap: .round))
+                        .frame(width: size * 0.14, height: size * 0.055)
+                }
+            }
+
+        case .pupNose:
+            VStack(spacing: size * 0.015) {
+                Ellipse().fill(Color.black.opacity(0.86)).frame(width: size * 0.11, height: size * 0.07)
+                if effectiveMood == .happy || effectiveMood == .speaking {
+                    Capsule().fill(Color.pink)
+                        .frame(width: size * 0.09, height: size * (0.065 + 0.03 * abs(sin(t * 7.0))))
+                } else {
+                    PetSmileArc().stroke(Color.black.opacity(0.74), style: StrokeStyle(lineWidth: max(1.1, size * 0.032), lineCap: .round))
+                        .frame(width: size * 0.14, height: size * 0.055)
+                }
+            }
+
+        case .fangs:
+            ZStack(alignment: .top) {
+                PetSmileArc().stroke(Color.black.opacity(0.82), style: StrokeStyle(lineWidth: max(1.3, size * 0.036), lineCap: .round))
+                    .frame(width: size * 0.18, height: size * 0.065)
+                HStack(spacing: size * 0.08) {
+                    PetTriangle().fill(.white).frame(width: size * 0.045, height: size * 0.055).rotationEffect(.degrees(180))
+                    PetTriangle().fill(.white).frame(width: size * 0.045, height: size * 0.055).rotationEffect(.degrees(180))
+                }
+                .offset(y: size * 0.02)
+            }
+
+        case .cheeky:
+            HStack(spacing: size * 0.07) {
+                Ellipse().fill(Color.pink.opacity(0.55)).frame(width: size * 0.11, height: size * 0.06)
+                PetSmileArc().stroke(Color.black.opacity(0.76), style: StrokeStyle(lineWidth: max(1.2, size * 0.035), lineCap: .round))
+                    .frame(width: size * 0.13, height: size * 0.055)
+                Ellipse().fill(Color.pink.opacity(0.55)).frame(width: size * 0.11, height: size * 0.06)
+            }
+
+        case .smile:
+            if effectiveMood == .speaking {
+                Capsule().fill(Color.black.opacity(0.78))
+                    .frame(width: size * 0.12, height: size * (0.04 + 0.06 * abs(sin(t * 7.5))))
+            } else if effectiveMood == .thinking || effectiveMood == .searching {
+                Circle().fill(Color.black.opacity(0.68)).frame(width: size * 0.065, height: size * 0.065)
+            } else {
+                PetSmileArc().stroke(Color.black.opacity(0.74), style: StrokeStyle(lineWidth: max(1.2, size * 0.036), lineCap: .round))
+                    .frame(width: size * 0.14, height: size * 0.06)
             }
         }
     }
@@ -1014,12 +1093,22 @@ struct BuddyPetView: View {
             Capsule().fill(Color.black.opacity(0.88)).frame(width: w, height: max(1.2, size * 0.025))
         } else {
             switch eyeStyle {
-            case .kawaii:
+            case .kawaii, .glasses:
                 ZStack(alignment: .topTrailing) {
                     Capsule().fill(Color.black.opacity(0.88)).frame(width: w, height: max(3, size * 0.14))
                     if size >= 22 {
                         Circle().fill(Color.white.opacity(0.95)).frame(width: max(1.5, w * 0.38), height: max(1.5, w * 0.38))
                             .offset(x: -w * 0.14, y: size * 0.025)
+                    }
+                }
+            case .roundBright:
+                ZStack {
+                    Circle().fill(Color.white).frame(width: w * 1.42, height: w * 1.42)
+                        .overlay(Circle().stroke(Color.black.opacity(0.55), lineWidth: max(0.6, size * 0.016)))
+                    Circle().fill(Color.black.opacity(0.92)).frame(width: w * 0.88, height: w * 0.88)
+                    if size >= 20 {
+                        Circle().fill(Color.white).frame(width: max(1.4, w * 0.34), height: max(1.4, w * 0.34))
+                            .offset(x: w * 0.22, y: -w * 0.20)
                     }
                 }
             case .sleepy:
@@ -1080,6 +1169,69 @@ struct BuddyPetView: View {
 }
 
 // MARK: - Custom Vector Shapes
+
+private struct PetBodyAnyShape: Shape {
+    let kind: CustomBodyShape
+    init(_ kind: CustomBodyShape) { self.kind = kind }
+    func path(in rect: CGRect) -> Path {
+        switch kind {
+        case .round: return Circle().path(in: rect)
+        case .squircle: return RoundedRectangle(cornerRadius: min(rect.width, rect.height) * 0.33, style: .continuous).path(in: rect)
+        case .oval: return Capsule().path(in: rect)
+        case .long: return RoundedRectangle(cornerRadius: rect.width * 0.44, style: .continuous).path(in: rect)
+        case .pear: return PetPearShape().path(in: rect)
+        case .diamond: return PetDiamondShape().path(in: rect)
+        case .cloud: return PetCloudShape().path(in: rect)
+        case .hex: return PetHexShape().path(in: rect)
+        }
+    }
+}
+
+private struct PetPearShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = rect.width, h = rect.height, x = rect.minX, y = rect.minY
+        p.move(to: CGPoint(x: x + w * 0.50, y: y + h * 0.04))
+        p.addCurve(
+            to: CGPoint(x: x + w * 0.96, y: y + h * 0.66),
+            control1: CGPoint(x: x + w * 0.80, y: y + h * 0.04),
+            control2: CGPoint(x: x + w * 0.96, y: y + h * 0.34)
+        )
+        p.addCurve(
+            to: CGPoint(x: x + w * 0.50, y: y + h * 0.97),
+            control1: CGPoint(x: x + w * 0.96, y: y + h * 0.88),
+            control2: CGPoint(x: x + w * 0.78, y: y + h * 0.97)
+        )
+        p.addCurve(
+            to: CGPoint(x: x + w * 0.04, y: y + h * 0.66),
+            control1: CGPoint(x: x + w * 0.22, y: y + h * 0.97),
+            control2: CGPoint(x: x + w * 0.04, y: y + h * 0.88)
+        )
+        p.addCurve(
+            to: CGPoint(x: x + w * 0.50, y: y + h * 0.04),
+            control1: CGPoint(x: x + w * 0.04, y: y + h * 0.34),
+            control2: CGPoint(x: x + w * 0.20, y: y + h * 0.04)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct PetCrownShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = rect.width, h = rect.height, x = rect.minX, y = rect.minY
+        p.move(to: CGPoint(x: x + w * 0.08, y: y + h))
+        p.addLine(to: CGPoint(x: x, y: y + h * 0.25))
+        p.addLine(to: CGPoint(x: x + w * 0.28, y: y + h * 0.58))
+        p.addLine(to: CGPoint(x: x + w * 0.50, y: y))
+        p.addLine(to: CGPoint(x: x + w * 0.72, y: y + h * 0.58))
+        p.addLine(to: CGPoint(x: x + w, y: y + h * 0.25))
+        p.addLine(to: CGPoint(x: x + w * 0.92, y: y + h))
+        p.closeSubpath()
+        return p
+    }
+}
 
 private struct PetTriangle: Shape {
     func path(in rect: CGRect) -> Path {

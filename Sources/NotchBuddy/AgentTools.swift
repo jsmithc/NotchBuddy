@@ -36,7 +36,7 @@ enum ModelSizeTier: String, Sendable {
                 return .medium
             }
             return .large
-        case .local, .lapis:
+        case .local, .lapis, .lapisCrew:
             if lower.contains("small") || lower.contains("mini") || lower.contains("tiny") || lower.contains("nano") {
                 return .small
             }
@@ -72,12 +72,14 @@ enum PromptBuilder {
             ? "\nTool call format (output ONLY this tag when calling a tool): <tool_call>{\"name\":\"tool_name\",\"arguments\":{\"key\":\"value\"}}</tool_call>"
             : ""
 
+        let styleGuide = buddyStyleGuide(tier: tier, xml: useXMLToolFallback)
         switch tier {
         case .small:
             // Hyper-specific, token-efficient Chain-of-Reasoning + strict anti-hallucination prompt for 3B–12B models
             return """
             \(personaDirective)
             Today: \(currentDateString).
+            \(styleGuide)
 
             MANDATORY RULES:
             1. NEVER guess or hallucinate facts, winners, dates, software versions, prices, specs, people, or news.
@@ -95,6 +97,7 @@ enum PromptBuilder {
             return """
             \(personaDirective)
             Today: \(currentDateString).
+            \(styleGuide)
             \(searchBias)
             Tools: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action`, and `design_buddy_style` (call whenever asked to design/change your animated pet look using exact enums, a fitting fluid `motion` + `anim_speed`, and vivid `#RRGGBB` colors).
             Keep reasoning brief. Verify claims strictly against tool results, cite sources concisely, and never fabricate facts.\(xmlFallbackNote)
@@ -104,11 +107,39 @@ enum PromptBuilder {
             return """
             \(personaDirective)
             Today: \(currentDateString).
+            \(styleGuide)
             You have autonomous tool access: `web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `run_macos_action` (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`), and `design_buddy_style` (design, save, and live-equip a custom animated pet look whenever the user asks to style or theme you).
             Proactively search or chain `web_search` → `fetch_url` when accuracy matters, verify rather than guess, cite sources briefly, and keep replies crisp for a compact macOS notch panel.\(xmlFallbackNote)
             """
         }
     }
+    static func buddyStyleGuide(tier: ModelSizeTier, xml: Bool) -> String {
+        let rules = """
+        Buddy design studio: when asked to change your look or become an animal/character/theme, call `design_buddy_style` to craft BOTH a rich 120fps animated avatar AND its matching clean 13–18pt monochrome icon.
+        DESIGN RECIPES (never return a plain gray circle!):
+        - Combine `body_shape` + `pattern` + `pattern_hex` + `top_feature` + `muzzle` + `side_feature` + `eye_style` so the character is instantly recognizable!
+        - Examples: Zebra -> long white `#F8FAFC` body, `zebra_stripes` in true black `#121216`, `mane`, `snout`, `tail`, `round_bright` eyes, `icon_shape:"long"`, `icon_feature:"mane"`, `icon_pattern:"stripes"`, `icon_face:"snout"`. Panda -> round white body, `panda` in `#141418`, `bear_ears`, `pup_nose`. Owl/Penguin -> `pear` body, `belly`, `crest`, `beak`, `angel_wings`. Tiger -> `tiger_stripes`, `cat_ears`, `cat_nose`, `whiskers`.
+        - True dark blacks like `#121216` are preserved in `pattern_hex` and `accent_hex` (great for stripes, spots, panda patches).
+        - Optional `custom_layers`: add up to 8 extra animated vector shapes (`{kind, x, y, w, h, rotation, hex, anim, behind_body}`) for unique touches (bow tie, monocle, scarf, forehead star, eyebrows, extra stripes, hooves, wings) whenever a theme wants more detail!
+        - Keep the icon clean and legible at 13–18pt: set `icon_shape`, `icon_feature`, `icon_pattern` (`none`/`stripes`/`spots`), and `icon_face` (`dots`/`visor`/`snout`/`beak`/`none`). Never claim a design was saved before a successful tool result.
+        """
+        let values = """
+        Shapes: round,squircle,oval,diamond,cloud,hex,pear,long.
+        Patterns: none,zebra_stripes,tiger_stripes,spots,panda,belly,scales,gradient_bands,bandana.
+        Top/icon features: none,cat_ears,bunny_ears,fox_ears,horse_ears,floppy_ears,bear_ears,mane,horns,antlers,unicorn_horn,antenna,sprout,flame,crest,crown,halo.
+        Sides: none,angel_wings,bat_wings,fins,blush,headphones,paws,tail,whiskers,cape.
+        Muzzles: smile,snout,cat_nose,pup_nose,beak,fangs,cheeky.
+        Eyes: kawaii,visor,sleepy,starry,cat,neon_dots,round_bright,glasses.
+        Motion: float,bounce,wiggle,pulse,orbit. Speed: calm,lively,energetic. Aura: glow,sparkles,fireflies,embers,rings,hearts.
+        Icon pattern: none,stripes,spots. Icon face: dots,visor,snout,beak,none. Colors: #RRGGBB.
+        """
+        let example = ##"{"name":"Savanna Zebra","body_shape":"long","primary_hex":"#F8FAFC","accent_hex":"#CBD5E1","pattern":"zebra_stripes","pattern_hex":"#121216","top_feature":"mane","side_feature":"tail","muzzle":"snout","eye_style":"round_bright","motion":"bounce","anim_speed":"lively","aura":"glow","icon_shape":"long","icon_feature":"mane","icon_pattern":"stripes","icon_face":"snout"}"##
+        if tier == .small {
+            return rules + "\n" + values + "\nExample arguments (adapt to the user's request, do not copy literally): " + example
+        }
+        return rules + (xml ? "\n" + values + "\nExample: " + example : "\nUse the tool schema's exact enum values plus optional `custom_layers` for extra creative vector details. Keep the icon bold and minimal while preserving the character's identity.")
+    }
+
 }
 
 // MARK: - Tool Schema & Execution Engine
@@ -119,8 +150,8 @@ struct ParsedToolCall: Sendable, Equatable {
     let arguments: [String: String]
 }
 
-struct ToolEvent: Identifiable, Equatable, Sendable {
-    let id = UUID()
+struct ToolEvent: Identifiable, Equatable, Sendable, Codable {
+    var id = UUID()
     let toolName: String
     let summary: String
     let succeeded: Bool
@@ -177,22 +208,48 @@ enum AgentTools {
                 "type": "function",
                 "function": [
                     "name": "design_buddy_style",
-                    "description": "Design, animate, save, and immediately equip a fluid custom animated pet appearance for yourself based on the user's requested theme or vibe.",
+                    "description": "Design, animate, save and equip a custom animated companion avatar AND its matching minimal monochrome vector button icon. Supports rich silhouettes, markings/stripes/spots, ears/manes/antlers/crowns, snouts/beaks/noses, tails/wings/whiskers, expressive eyes, and optional freeform custom vector layers.",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "name": ["type": "string", "description": "Short 1-2 word style name (e.g. 'Neon Fox', 'Matcha Frog')"],
-                            "body_shape": ["type": "string", "enum": ["round", "squircle", "oval", "diamond", "cloud", "hex"], "description": "Body silhouette: round, squircle, oval, diamond, cloud, or hex"],
-                            "primary_hex": ["type": "string", "description": "Main vivid body color as #RRGGBB (must be bright enough to pop on pure black)"],
-                            "accent_hex": ["type": "string", "description": "Contrasting bright highlight/glow/eye color as #RRGGBB"],
-                            "top_feature": ["type": "string", "enum": ["none", "cat_ears", "bunny_ears", "fox_ears", "horns", "antenna", "sprout", "bear_ears", "flame"], "description": "Animated top/ears: none, cat_ears, bunny_ears, fox_ears, horns, antenna, sprout, bear_ears, flame"],
-                            "side_feature": ["type": "string", "enum": ["none", "angel_wings", "bat_wings", "fins", "blush", "headphones", "paws"], "description": "Animated sides: none, angel_wings, bat_wings, fins, blush, headphones, paws"],
-                            "eye_style": ["type": "string", "enum": ["kawaii", "visor", "sleepy", "starry", "cat", "neon_dots"], "description": "Animated blinking eyes: kawaii, visor, sleepy, starry, cat, neon_dots"],
-                            "motion": ["type": "string", "enum": ["float", "bounce", "wiggle", "pulse", "orbit"], "description": "Signature animation physics: float, bounce, wiggle, pulse, orbit"],
-                            "anim_speed": ["type": "string", "enum": ["calm", "lively", "energetic"], "description": "Animation tempo matching the character's vibe: calm, lively, energetic"],
-                            "aura": ["type": "string", "enum": ["glow", "sparkles", "fireflies", "embers", "rings", "hearts"], "description": "Animated particle aura: glow, sparkles, fireflies, embers, rings, hearts"]
+                            "name": ["type": "string", "description": "Short 1-3 word style name (e.g. 'Savanna Zebra', 'Matcha Frog', 'Cyber Owl')"],
+                            "body_shape": ["type": "string", "enum": ["round", "squircle", "oval", "diamond", "cloud", "hex", "pear", "long"], "description": "Body silhouette: round, squircle, oval, diamond, cloud, hex, pear (owl/penguin/frog), or long (zebra/horse/giraffe)"],
+                            "primary_hex": ["type": "string", "description": "Main body coat color as #RRGGBB (e.g. #F8FAFC for white zebra, #FB923C for tiger)"],
+                            "accent_hex": ["type": "string", "description": "Secondary highlight/accessory/eye color as #RRGGBB"],
+                            "pattern": ["type": "string", "enum": ["none", "zebra_stripes", "tiger_stripes", "spots", "panda", "belly", "scales", "gradient_bands", "bandana"], "description": "Clipped body markings: none, zebra_stripes, tiger_stripes, spots, panda, belly, scales, gradient_bands, bandana"],
+                            "pattern_hex": ["type": "string", "description": "Color for markings/stripes/spots/belly as #RRGGBB (true black #121216 is preserved for stripes/panda!)"],
+                            "top_feature": ["type": "string", "enum": ["none", "cat_ears", "bunny_ears", "fox_ears", "horse_ears", "floppy_ears", "bear_ears", "mane", "horns", "antlers", "unicorn_horn", "antenna", "sprout", "flame", "crest", "crown", "halo"], "description": "Animated top feature/ears/mane"],
+                            "side_feature": ["type": "string", "enum": ["none", "angel_wings", "bat_wings", "fins", "blush", "headphones", "paws", "tail", "whiskers", "cape"], "description": "Animated side/back feature (wings, tail, whiskers, fins, cape, blush, headphones, paws)"],
+                            "muzzle": ["type": "string", "enum": ["smile", "snout", "cat_nose", "pup_nose", "beak", "fangs", "cheeky"], "description": "Nose/mouth/muzzle style: smile, snout (zebra/horse/cow), cat_nose, pup_nose, beak, fangs, cheeky"],
+                            "eye_style": ["type": "string", "enum": ["kawaii", "visor", "sleepy", "starry", "cat", "neon_dots", "round_bright", "glasses"], "description": "Animated blinking eye style"],
+                            "motion": ["type": "string", "enum": ["float", "bounce", "wiggle", "pulse", "orbit"], "description": "Signature 120fps animation physics"],
+                            "anim_speed": ["type": "string", "enum": ["calm", "lively", "energetic"], "description": "Animation tempo matching character energy"],
+                            "aura": ["type": "string", "enum": ["glow", "sparkles", "fireflies", "embers", "rings", "hearts"], "description": "Animated ambient particle aura"],
+                            "icon_shape": ["type": "string", "enum": ["round", "squircle", "oval", "diamond", "cloud", "hex", "pear", "long"], "description": "Minimal 13-18pt button icon silhouette matching body_shape"],
+                            "icon_feature": ["type": "string", "enum": ["none", "cat_ears", "bunny_ears", "fox_ears", "horse_ears", "floppy_ears", "bear_ears", "mane", "horns", "antlers", "unicorn_horn", "antenna", "sprout", "flame", "crest", "crown", "halo"], "description": "Single crisp identifying feature on the small icon"],
+                            "icon_pattern": ["type": "string", "enum": ["none", "stripes", "spots"], "description": "Optional minimal negative-space marking on the small icon (none, stripes, spots)"],
+                            "icon_face": ["type": "string", "enum": ["dots", "visor", "snout", "beak", "none"], "description": "Minimal negative-space icon face legible at 13pt"],
+                            "custom_layers": [
+                                "type": "array",
+                                "description": "Optional up to 8 extra vector shapes for custom detail (bow tie, monocle, star badge, hooves, scarf, forehead mark). Coordinates x,y in [-0.5,0.5], w,h in [0.05,0.8].",
+                                "items": [
+                                    "type": "object",
+                                    "properties": [
+                                        "kind": ["type": "string", "enum": ["circle", "ellipse", "rect", "capsule", "triangle", "stripe", "diamond"]],
+                                        "x": ["type": "number"],
+                                        "y": ["type": "number"],
+                                        "w": ["type": "number"],
+                                        "h": ["type": "number"],
+                                        "rotation": ["type": "number"],
+                                        "hex": ["type": "string"],
+                                        "anim": ["type": "string", "enum": ["none", "bob", "sway", "pulse", "flap"]],
+                                        "behind_body": ["type": "boolean"]
+                                    ],
+                                    "required": ["kind", "x", "y", "w", "h", "hex"]
+                                ]
+                            ]
                         ],
-                        "required": ["name", "body_shape", "primary_hex", "accent_hex", "top_feature", "side_feature", "eye_style", "motion", "anim_speed", "aura"]
+                        "required": ["name", "body_shape", "primary_hex", "accent_hex", "pattern", "pattern_hex", "top_feature", "side_feature", "muzzle", "eye_style", "motion", "anim_speed", "aura", "icon_shape", "icon_feature", "icon_pattern", "icon_face"]
                     ]
                 ]
             ]
@@ -308,6 +365,16 @@ enum AgentTools {
         "web_search", "fetch_url", "calculate", "get_current_time", "get_clipboard", "run_macos_action", "design_buddy_style"
     ]
 
+    static func stringifyArg(_ value: Any) -> String {
+        if let s = value as? String { return s }
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value),
+           let json = String(data: data, encoding: .utf8) {
+            return json
+        }
+        return "\(value)"
+    }
+
     private static func decodeToolJSON(_ raw: String) -> ParsedToolCall? {
         guard let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -318,13 +385,13 @@ enum AgentTools {
 
         var args: [String: String] = [:]
         if let argDict = obj["arguments"] as? [String: Any] {
-            for (k, v) in argDict { args[k] = "\(v)" }
+            for (k, v) in argDict { args[k] = stringifyArg(v) }
         } else if let argStr = obj["arguments"] as? String,
                   let argData = argStr.data(using: .utf8),
                   let argDict = try? JSONSerialization.jsonObject(with: argData) as? [String: Any] {
-            for (k, v) in argDict { args[k] = "\(v)" }
+            for (k, v) in argDict { args[k] = stringifyArg(v) }
         } else if let params = obj["parameters"] as? [String: Any] {
-            for (k, v) in params { args[k] = "\(v)" }
+            for (k, v) in params { args[k] = stringifyArg(v) }
         }
 
         return ParsedToolCall(id: "call_\(UUID().uuidString.prefix(8))", name: name, arguments: args)
@@ -392,7 +459,7 @@ enum AgentTools {
             if let onDesignStyle {
                 result = await onDesignStyle(style)
             } else {
-                result = "Designed and equipped animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue))."
+                result = "Designed and equipped animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), pattern=\(style.pattern.rawValue)(\(style.patternHex)), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), muzzle=\(style.muzzle.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue), layers=\(style.customLayers.count), button icon=\(style.iconShape.rawValue)/\(style.iconFeature.rawValue)/\(style.iconPattern.rawValue)/\(style.iconFace.rawValue))."
             }
             return (result, ToolEvent(toolName: "design_buddy_style", summary: "Styled: \(style.name)", succeeded: true))
 

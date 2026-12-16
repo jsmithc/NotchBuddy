@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: NotchPanel!
     private var statusItem: NSStatusItem!
+    private var buddyWindow: NSWindow?
     private let state = BuddyState()
     private var geometry = NotchGeometry.current()
 
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        state.onOpenBuddyWindow = { [weak self] in self?.showBuddyWindow() }
         setupPanel()
         setupStatusItem()
         setupMouseMonitoring()
@@ -48,11 +50,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.panel.makeKeyAndOrderFront(nil)
         }
 
-        // If HUDs are enabled and Accessibility isn't granted yet, prompt once on launch so user can hide macOS's native HUD
-        if state.prefs.enableHUDs && !state.hud.hasAccessibilityPermission {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                let key = "AXTrustedCheckOptionPrompt" as CFString
-                _ = AXIsProcessTrustedWithOptions([key: kCFBooleanTrue!] as CFDictionary)
+        // Permission requests are explicit in Wings settings; never repeat a launch-time prompt.
+        state.hud.recheckAccessibility()
+        if CommandLine.arguments.contains("--request-media-access") { state.audio.requestMediaAccess() }
+        if CommandLine.arguments.contains("--inspect-media-ui") {
+            Task.detached {
+                let snapshot = ["Music": AccessibilityMediaReader.elements(bundle: "com.apple.Music"), "Safari": AccessibilityMediaReader.elements(bundle: "com.apple.Safari")]
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/NotchBuddy/media-accessibility.json"), options: .atomic)
+                }
             }
         }
     }
@@ -67,6 +73,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    }
+
+    private func showBuddyWindow() {
+        if buddyWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 550), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = "Buddy"
+            window.delegate = self
+            window.minSize = NSSize(width: 680, height: 420)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: BuddyChatTabView(state: state).padding(18).background(Color.black).preferredColorScheme(.dark))
+            window.center()
+            buddyWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        buddyWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === buddyWindow {
+            window.contentView = nil
+            buddyWindow = nil
+            state.isTypingFieldActive = false
+        }
     }
 
     private func setupHotkeys() {

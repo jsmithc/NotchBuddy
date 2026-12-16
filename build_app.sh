@@ -3,14 +3,21 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="NotchBuddy"
-APP_VERSION="${VERSION:-1.5.0}"
+APP_VERSION="${VERSION:-1.7.0}"
 APP_BUNDLE="${PROJECT_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS}/MacOS"
 RESOURCES_DIR="${CONTENTS}/Resources"
 ICON_PATH="${PROJECT_DIR}/Resources/AppIcon.icns"
 
-cd "${PROJECT_DIR}"
+cd "$PROJECT_DIR"
+SWIFT_FLAGS=(--jobs 2)
+if [[ -n "${BUILD_SCRATCH_PATH:-}" ]]; then
+  SWIFT_FLAGS+=(--scratch-path "${BUILD_SCRATCH_PATH:-}")
+fi
+if [[ "${BUILD_NO_DEBUG_INFO:-0}" == "1" ]]; then
+  SWIFT_FLAGS+=(-Xswiftc -gnone)
+fi
 
 if [[ ! -f "${ICON_PATH}" ]]; then
   echo "Generating AppIcon.icns..."
@@ -22,15 +29,15 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then
   echo "Building ${APP_NAME} (universal: arm64 + x86_64)..."
-  swift build -c release --arch arm64
-  swift build -c release --arch x86_64
-  ARM_BIN="$(swift build -c release --arch arm64 --show-bin-path)/${APP_NAME}"
-  X64_BIN="$(swift build -c release --arch x86_64 --show-bin-path)/${APP_NAME}"
+  swift build "${SWIFT_FLAGS[@]}" -c release --arch arm64
+  swift build "${SWIFT_FLAGS[@]}" -c release --arch x86_64
+  ARM_BIN="$(swift build "${SWIFT_FLAGS[@]}" -c release --arch arm64 --show-bin-path)/${APP_NAME}"
+  X64_BIN="$(swift build "${SWIFT_FLAGS[@]}" -c release --arch x86_64 --show-bin-path)/${APP_NAME}"
   lipo -create -output "${MACOS_DIR}/${APP_NAME}" "${ARM_BIN}" "${X64_BIN}"
 else
   echo "Building ${APP_NAME} (release)..."
-  swift build -c release
-  BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+  swift build "${SWIFT_FLAGS[@]}" -c release
+  BIN_PATH="$(swift build "${SWIFT_FLAGS[@]}" -c release --show-bin-path)/${APP_NAME}"
   cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
 fi
 
@@ -70,6 +77,8 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <true/>
     <key>NSCameraUsageDescription</key>
     <string>NotchBuddy uses the camera only when you open the Quick Mirror tool.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>NotchBuddy checks system sound levels to distinguish actual audio from silent apps. Audio is never saved or transmitted.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>NotchBuddy controls playback for Music/Spotify, browser media, dark mode, and system audio.</string>
     <key>NSAppTransportSecurity</key>
@@ -81,8 +90,24 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
+SIGNING_IDENTITY="${CODE_SIGN_IDENTITY:-}"
+if [[ -z "$SIGNING_IDENTITY" ]]; then
+  SIGNING_IDENTITY="$(security find-identity -v -p codesigning | awk '/"Apple Development:|"Developer ID Application:/ {print $2; exit}')"
+fi
+if [[ -n "$SIGNING_IDENTITY" ]]; then
+  codesign --force --deep --sign "$SIGNING_IDENTITY" --timestamp=none "${APP_BUNDLE}"
+else
+  echo "No signing identity available. Ad-hoc builds may require permission reauthorization after updates."
+  codesign --force --deep --sign - "${APP_BUNDLE}"
+fi
+codesign --verify --deep --strict "${APP_BUNDLE}"
 echo "Built ${APP_BUNDLE}"
+
+if [[ "${INSTALL:-0}" == "1" ]]; then
+  ditto "${APP_BUNDLE}" "/Applications/${APP_NAME}.app"
+  codesign --verify --deep --strict "/Applications/${APP_NAME}.app"
+  echo "Installed /Applications/${APP_NAME}.app"
+fi
 
 if [[ "${BUILD_DMG:-0}" == "1" ]]; then
   DMG_PATH="${PROJECT_DIR}/${APP_NAME}-macOS.dmg"

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Observation
 
-enum AgentPersona: String, CaseIterable, Identifiable {
+enum AgentPersona: String, CaseIterable, Identifiable, Codable {
     case assistant = "Assistant"
     case coder = "Coder"
     case concise = "Concise"
@@ -10,38 +10,133 @@ enum AgentPersona: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct ChatAttachment: Identifiable, Equatable {
-    let id = UUID()
+struct ChatAttachment: Identifiable, Equatable, Codable {
+    var id = UUID()
     let name: String
     let imagePNG: Data?
     let textContent: String?
 }
 
-struct ChatMessage: Identifiable, Equatable {
-    let id = UUID()
+struct ChatMessage: Identifiable, Equatable, Codable {
+    var id = UUID()
     let role: Role
     var text: String
     let attachmentName: String?
     var toolEvents: [ToolEvent] = []
     let timestamp: Date
 
-    enum Role: String {
+    enum Role: String, Codable {
         case user
         case assistant
         case error
     }
 }
 
-@MainActor
-@Observable
-final class AIChatController {
+struct ChatSession: Identifiable, Codable {
+    let id: UUID
+    var title: String
     var messages: [ChatMessage] = []
     var draft: String = ""
     var pendingAttachment: ChatAttachment?
     var persona: AgentPersona = .assistant
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
     var isSending: Bool = false
+    var loadingStatus: String?
     var activeToolStatus: String?
+
+    init(id: UUID = UUID(), title: String = "New Chat", persona: AgentPersona = .assistant) {
+        self.id = id
+        self.title = title
+        self.persona = persona
+    }
+}
+
+@MainActor
+@Observable
+final class AIChatController {
+    var sessions: [ChatSession] { didSet { scheduleSave() } }
+    var activeSessionID: UUID
     var recentHappyBurst: Bool = false
+    @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    var anySending: Bool { sessions.contains { $0.isSending } }
+    var loadingStatus: String? { activeSession?.loadingStatus }
+    private var archiveURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/NotchBuddy/chats.json")
+    }
+    private func scheduleSave() {
+        guard ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] != "1" else { return }
+        guard saveTask == nil else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            self?.saveTask = nil
+            self?.save()
+        }
+    }
+    func save() {
+        guard ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] != "1" else { return }
+        guard let data = try? JSONEncoder().encode(sessions) else { return }
+        try? FileManager.default.createDirectory(at: archiveURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? data.write(to: archiveURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archiveURL.path)
+    }
+    func cancel(sessionID: UUID? = nil) {
+        let id = sessionID ?? activeSessionID
+        tasks[id]?.cancel()
+    }
+    func stop() {
+        for task in tasks.values { task.cancel() }
+        save()
+    }
+
+    private var activeIndex: Int {
+        sessions.firstIndex(where: { $0.id == activeSessionID }) ?? 0
+    }
+
+    var activeSession: ChatSession? {
+        sessions.first(where: { $0.id == activeSessionID })
+    }
+
+    var messages: [ChatMessage] {
+        get { sessions.indices.contains(activeIndex) ? sessions[activeIndex].messages : [] }
+        set {
+            guard sessions.indices.contains(activeIndex) else { return }
+            sessions[activeIndex].messages = newValue
+        }
+    }
+
+    var draft: String {
+        get { sessions.indices.contains(activeIndex) ? sessions[activeIndex].draft : "" }
+        set {
+            guard sessions.indices.contains(activeIndex) else { return }
+            sessions[activeIndex].draft = newValue
+        }
+    }
+
+    var pendingAttachment: ChatAttachment? {
+        get { sessions.indices.contains(activeIndex) ? sessions[activeIndex].pendingAttachment : nil }
+        set {
+            guard sessions.indices.contains(activeIndex) else { return }
+            sessions[activeIndex].pendingAttachment = newValue
+        }
+    }
+
+    var persona: AgentPersona {
+        get { sessions.indices.contains(activeIndex) ? sessions[activeIndex].persona : .assistant }
+        set {
+            guard sessions.indices.contains(activeIndex) else { return }
+            sessions[activeIndex].persona = newValue
+        }
+    }
+
+    var isSending: Bool {
+        sessions.indices.contains(activeIndex) ? sessions[activeIndex].isSending : false
+    }
+
+    var activeToolStatus: String? {
+        sessions.indices.contains(activeIndex) ? sessions[activeIndex].activeToolStatus : nil
+    }
 
     var currentMood: BuddyMood {
         if recentHappyBurst { return .happy }
@@ -65,13 +160,66 @@ final class AIChatController {
         return .idle
     }
 
+    var onProviderFailure: (@MainActor (AIProviderKind) -> Void)?
+    var beforeSend: (@MainActor () async -> Void)?
     var onStartTimerMinutes: (@MainActor @Sendable (Int) -> Void)?
     var onApplyCustomStyle: (@MainActor @Sendable (CustomBuddyStyle) -> Void)?
 
+    init() {
+        let initial = ChatSession()
+        self.sessions = [initial]
+        self.activeSessionID = initial.id
+        if let data = try? Data(contentsOf: archiveURL), var restored = try? JSONDecoder().decode([ChatSession].self, from: data), !restored.isEmpty {
+            for idx in restored.indices { restored[idx].isSending = false; restored[idx].activeToolStatus = nil; restored[idx].loadingStatus = nil }
+            self.sessions = restored
+            self.activeSessionID = restored[0].id
+        }
+    }
+
+    @discardableResult
+    func newChat(persona: AgentPersona? = nil) -> UUID {
+        let session = ChatSession(persona: persona ?? self.persona)
+        sessions.insert(session, at: 0)
+        sessions[0].updatedAt = Date()
+        activeSessionID = session.id
+        return session.id
+    }
+
+    func selectChat(_ id: UUID) {
+        guard sessions.contains(where: { $0.id == id }) else { return }
+        activeSessionID = id
+    }
+
+    func session(withID id: UUID) -> ChatSession? {
+        sessions.first(where: { $0.id == id })
+    }
+
+    func deleteActiveChat() {
+        cancel()
+        guard sessions.count > 1 else {
+            clear()
+            return
+        }
+        sessions.removeAll { $0.id == activeSessionID }
+        if let first = sessions.first {
+            activeSessionID = first.id
+        }
+    }
+
     func clear() {
-        messages.removeAll()
-        pendingAttachment = nil
-        activeToolStatus = nil
+        cancel()
+        guard sessions.indices.contains(activeIndex) else { return }
+        sessions[activeIndex].messages.removeAll()
+        sessions[activeIndex].pendingAttachment = nil
+        sessions[activeIndex].activeToolStatus = nil
+        sessions[activeIndex].title = "New Chat"
+        sessions[activeIndex].updatedAt = Date()
+    }
+
+    func send(prompt: String, using prefs: BuddyPreferences, in sessionID: UUID) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        sessions[idx].draft = prompt
+        send(using: prefs, in: sessionID)
     }
 
     func copy(_ message: ChatMessage) {
@@ -81,38 +229,62 @@ final class AIChatController {
     }
 
     func attachFromCacheOrClipboard(cache: FileCacheStore, clipboard: ClipboardMonitor) {
+        var resolved: ChatAttachment?
         if let firstCache = cache.items.first {
             if let img = NSImage(data: firstCache.data),
                let tiff = img.tiffRepresentation,
                let rep = NSBitmapImageRep(data: tiff),
                let png = rep.representation(using: .png, properties: [:]) {
-                pendingAttachment = ChatAttachment(name: firstCache.name, imagePNG: png, textContent: nil)
-                return
+                resolved = ChatAttachment(name: firstCache.name, imagePNG: png, textContent: nil)
             } else if let str = String(data: firstCache.data, encoding: .utf8) {
-                pendingAttachment = ChatAttachment(name: firstCache.name, imagePNG: nil, textContent: String(str.prefix(6000)))
-                return
+                resolved = ChatAttachment(name: firstCache.name, imagePNG: nil, textContent: String(str.prefix(6000)))
             }
         }
-        if let imgData = clipboard.latestImagePNG {
-            pendingAttachment = ChatAttachment(name: "Clipboard Image", imagePNG: imgData, textContent: nil)
-        } else if let text = clipboard.latestText {
-            pendingAttachment = ChatAttachment(name: "Clipboard Text", imagePNG: nil, textContent: String(text.prefix(4000)))
+        if resolved == nil, let imgData = clipboard.latestImagePNG {
+            resolved = ChatAttachment(name: "Clipboard Image", imagePNG: imgData, textContent: nil)
+        } else if resolved == nil, let text = clipboard.latestText {
+            resolved = ChatAttachment(name: "Clipboard Text", imagePNG: nil, textContent: String(text.prefix(4000)))
+        }
+        if let resolved {
+            pendingAttachment = resolved
         }
     }
 
-    func send(using prefs: BuddyPreferences) {
-        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!prompt.isEmpty || pendingAttachment != nil), !isSending else { return }
+    private func mutateSession(_ id: UUID, _ body: (inout ChatSession) -> Void) {
+        guard let idx = sessions.firstIndex(where: { $0.id == id }) else { return }
+        body(&sessions[idx])
+    }
 
-        let attachment = pendingAttachment
-        pendingAttachment = nil
-        draft = ""
+    private static func makeTitle(from prompt: String, attachmentName: String?) -> String {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return attachmentName ?? "New Chat"
+        }
+        let singleLine = trimmed.replacingOccurrences(of: "\n", with: " ")
+        if singleLine.count <= 30 { return singleLine }
+        return String(singleLine.prefix(30)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    func send(using prefs: BuddyPreferences, in explicitSessionID: UUID? = nil) {
+        let targetSessionID = explicitSessionID ?? activeSessionID
+        guard let sessionIdx = sessions.firstIndex(where: { $0.id == targetSessionID }) else { return }
+
+        let prompt = sessions[sessionIdx].draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachment = sessions[sessionIdx].pendingAttachment
+        guard (!prompt.isEmpty || attachment != nil), !sessions[sessionIdx].isSending else { return }
+
+        sessions[sessionIdx].pendingAttachment = nil
+        sessions[sessionIdx].draft = ""
 
         let userDisplay = prompt.isEmpty ? "Analyze attached \(attachment?.name ?? "file")" : prompt
-        messages.append(ChatMessage(role: .user, text: userDisplay, attachmentName: attachment?.name, timestamp: Date()))
+        if sessions[sessionIdx].messages.isEmpty || sessions[sessionIdx].title == "New Chat" {
+            sessions[sessionIdx].title = Self.makeTitle(from: userDisplay, attachmentName: attachment?.name)
+        }
+        sessions[sessionIdx].messages.append(ChatMessage(role: .user, text: userDisplay, attachmentName: attachment?.name, timestamp: Date()))
+        sessions[sessionIdx].updatedAt = Date()
 
         // Browser (No API Key) mode: send directly into signed-in ChatGPT / Claude / Gemini browser session
-        if prefs.aiProvider == .webBrowser {
+        if prefs.aiProvider == .webBrowser && !prefs.automaticBuddyRouting {
             let service = prefs.webAgent
             var fullPrompt = userDisplay
             if let txt = attachment?.textContent {
@@ -127,28 +299,55 @@ final class AIChatController {
             let note = service == .gemini
                 ? "Opened Gemini in your browser & copied your prompt — press ⌘V to send."
                 : "Sent directly to \(service.rawValue) in your signed-in browser."
-            messages.append(ChatMessage(role: .assistant, text: note, attachmentName: nil, timestamp: Date()))
+            sessions[sessionIdx].messages.append(ChatMessage(role: .assistant, text: note, attachmentName: nil, timestamp: Date()))
+            sessions[sessionIdx].updatedAt = Date()
             return
         }
 
         let assistantPlaceholder = ChatMessage(role: .assistant, text: "", attachmentName: nil, timestamp: Date())
-        messages.append(assistantPlaceholder)
+        sessions[sessionIdx].messages.append(assistantPlaceholder)
         let targetID = assistantPlaceholder.id
-        isSending = true
-        activeToolStatus = nil
+        sessions[sessionIdx].isSending = true
+        sessions[sessionIdx].activeToolStatus = nil
+        sessions[sessionIdx].updatedAt = Date()
 
-        let history = messages.filter { $0.role != .error && $0.id != targetID }
-        let provider = prefs.aiProvider
-        let endpoint = prefs.aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = prefs.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let apiKey = prefs.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let currentPersona = persona
+        let history = sessions[sessionIdx].messages.filter { $0.role != .error && $0.id != targetID }
+        let currentPersona = sessions[sessionIdx].persona
         let buddyName = prefs.buddyName
         let timerCallback = onStartTimerMinutes
         let styleCallback = onApplyCustomStyle
 
-        Task {
+        let idleSeconds = prefs.localIdleSeconds
+        mutateSession(targetSessionID) { $0.loadingStatus = "Choosing Buddy connection…" }
+        tasks[targetSessionID] = Task {
+            var managedLocal = false
+            var submittedProvider: AIProviderKind?
+            defer {
+                if managedLocal { LocalModelRuntime.shared.finish(idleSeconds: idleSeconds) }
+                self.tasks[targetSessionID] = nil
+                self.mutateSession(targetSessionID) { $0.loadingStatus = nil; $0.isSending = false }
+            }
             do {
+                await self.beforeSend?()
+                try Task.checkCancellation()
+                let provider = prefs.aiProvider
+                let configuredEndpoint = prefs.aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                let model = prefs.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                let configuredKey = prefs.aiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                let useChatGPT = provider == .openAICompatible && OpenAIAccount.isConnected && configuredKey.isEmpty
+                let localPath = prefs.localModelPath
+                let serverPath = prefs.localServerPath
+                let context = prefs.localContext
+                self.mutateSession(targetSessionID) { $0.loadingStatus = provider == .local ? "Preparing local model…" : "Connecting to \(provider.rawValue)…" }
+                submittedProvider = provider
+                let apiKey = useChatGPT ? try await OpenAIAccount.accessToken() : configuredKey
+                var endpoint = useChatGPT ? AIProviderKind.openAICompatible.defaultEndpoint : configuredEndpoint
+                if provider == .local && !localPath.isEmpty {
+                    endpoint = try await LocalModelRuntime.shared.prepare(path: localPath, serverPath: serverPath, context: context)
+                    managedLocal = true
+                }
+                self.mutateSession(targetSessionID) { $0.loadingStatus = "Waiting for \(model.isEmpty ? provider.rawValue : model) to respond…" }
+                try Task.checkCancellation()
                 try await Self.runAgentLoop(
                     provider: provider,
                     endpoint: endpoint,
@@ -173,51 +372,69 @@ final class AIChatController {
                         await MainActor.run {
                             styleCallback?(style)
                         }
-                        return "Saved and equipped custom animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue))."
+                        return "Saved and equipped custom animated style '\(style.name)' (\(style.bodyShape.rawValue), \(style.primaryHex)/\(style.accentHex), pattern=\(style.pattern.rawValue)(\(style.patternHex)), top=\(style.topFeature.rawValue), sides=\(style.sideFeature.rawValue), muzzle=\(style.muzzle.rawValue), eyes=\(style.eyeStyle.rawValue), motion=\(style.motion.rawValue), speed=\(style.animSpeed.rawValue), aura=\(style.aura.rawValue), layers=\(style.customLayers.count), button icon=\(style.iconShape.rawValue)/\(style.iconFeature.rawValue)/\(style.iconPattern.rawValue)/\(style.iconFace.rawValue))."
                     },
                     onToolStatus: { status in
-                        await MainActor.run { self.activeToolStatus = status }
+                        await MainActor.run {
+                            self.mutateSession(targetSessionID) { $0.activeToolStatus = status; if status != nil { $0.loadingStatus = nil } }
+                        }
                     },
                     onToolEvent: { event in
                         await MainActor.run {
-                            if let idx = self.messages.firstIndex(where: { $0.id == targetID }) {
-                                self.messages[idx].toolEvents.append(event)
+                            self.mutateSession(targetSessionID) { session in
+                                if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
+                                    session.messages[idx].toolEvents.append(event)
+                                }
                             }
                         }
                     },
                     onResetAnswerText: {
                         await MainActor.run {
-                            if let idx = self.messages.firstIndex(where: { $0.id == targetID }) {
-                                self.messages[idx].text = ""
+                            self.mutateSession(targetSessionID) { session in
+                                if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
+                                    session.messages[idx].text = ""
+                                }
                             }
                         }
                     },
                     onTextUpdate: { fullCleanText in
                         await MainActor.run {
-                            if let idx = self.messages.firstIndex(where: { $0.id == targetID }) {
-                                self.messages[idx].text = fullCleanText
+                            self.mutateSession(targetSessionID) { session in
+                                if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
+                                    session.messages[idx].text = fullCleanText
+                                }
+                                session.loadingStatus = nil
+                                session.updatedAt = Date()
                             }
                         }
                     }
                 )
                 await MainActor.run {
-                    if let idx = self.messages.firstIndex(where: { $0.id == targetID }),
-                       self.messages[idx].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.messages[idx].text = "(No response received)"
+                    self.mutateSession(targetSessionID) { session in
+                        if let idx = session.messages.firstIndex(where: { $0.id == targetID }),
+                           session.messages[idx].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            session.messages[idx].text = "(No response received)"
+                        }
+                        session.activeToolStatus = nil
+                        session.isSending = false
+                        session.updatedAt = Date()
                     }
-                    self.activeToolStatus = nil
-                    self.isSending = false
                     self.recentHappyBurst = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                         self?.recentHappyBurst = false
                     }
                 }
             } catch {
+                let cancelled = Task.isCancelled
+                if !cancelled, let submittedProvider { self.onProviderFailure?(submittedProvider) }
                 await MainActor.run {
-                    self.messages.removeAll { $0.id == targetID && $0.text.isEmpty }
-                    self.messages.append(ChatMessage(role: .error, text: error.localizedDescription, attachmentName: nil, timestamp: Date()))
-                    self.activeToolStatus = nil
-                    self.isSending = false
+                    self.mutateSession(targetSessionID) { session in
+                        session.messages.removeAll { $0.id == targetID && $0.text.isEmpty }
+                        if !cancelled { session.messages.append(ChatMessage(role: .error, text: error.localizedDescription, attachmentName: nil, timestamp: Date())) }
+                        session.activeToolStatus = nil
+                        session.isSending = false
+                        session.updatedAt = Date()
+                    }
                     self.recentHappyBurst = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                         self?.recentHappyBurst = false
@@ -255,11 +472,11 @@ final class AIChatController {
             tier: tier,
             isLocalOrCluster: (provider == .local || provider == .lapis),
             currentDateString: df.string(from: Date()),
-            useXMLToolFallback: false
+            useXMLToolFallback: provider == .lapisCrew
         )
 
         switch provider {
-        case .local, .lapis, .openAICompatible:
+        case .local, .lapis, .lapisCrew, .openAICompatible:
             try await runOpenAIAgentLoop(
                 provider: provider,
                 endpoint: endpoint,
@@ -362,7 +579,7 @@ final class AIChatController {
         }
 
         let maxRounds = 4
-        var useNativeTools = true
+        var useNativeTools = provider != .lapisCrew
         let maxTokens: Int = (tier == .small) ? 1024 : (tier == .medium ? 1536 : 2048)
 
         for round in 0..<maxRounds {
@@ -481,13 +698,13 @@ final class AIChatController {
         }
     }
 
-    private struct OpenAITurnResult: Sendable {
+    struct OpenAITurnResult: Sendable {
         let rawContent: String
         let nativeToolCalls: [ParsedToolCall]
         let rejectedToolsSchema: Bool
     }
 
-    nonisolated private static func streamOpenAITurn(
+    nonisolated static func streamOpenAITurn(
         url: URL,
         model: String,
         apiKey: String,
@@ -495,13 +712,19 @@ final class AIChatController {
         includeTools: Bool,
         temperature: Double,
         maxTokens: Int,
+        session: URLSession = .shared,
+        journal: CrewRequestJournal = .shared,
         onThinking: @escaping @Sendable () async -> Void,
         onVisibleText: @escaping @Sendable (String) async -> Void
     ) async throws -> OpenAITurnResult {
-        var req = URLRequest(url: url)
+        let isOllama = url.path.hasSuffix("/api/chat") || ((url.host == "localhost" || url.host == "127.0.0.1") && url.port == 11434)
+        var nativeURL = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if isOllama { nativeURL?.path = "/api/chat" }
+        var req = URLRequest(url: nativeURL?.url ?? url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 120
+        req.timeoutInterval = 600
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("NotchBuddy/1.6.2", forHTTPHeaderField: "User-Agent")
         if !apiKey.isEmpty {
             req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
@@ -513,24 +736,80 @@ final class AIChatController {
             "max_tokens": maxTokens,
             "stream": true
         ]
+        if url.host == "lapis.im", url.path.hasPrefix("/api/crew/") {
+            body["profile"] = "interactive"
+            body["feature"] = "notchbuddy"
+            if model == "auto" || model == "inherit" { body["minimum_tier"] = "junior" }
+            body["project"] = "notchbuddy"
+            body["deadline_seconds"] = 120
+            req.setValue("nb-" + UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
+        }
         if includeTools {
             body["tools"] = AgentTools.openAIToolsSchema
             body["tool_choice"] = "auto"
         }
+        if !isOllama, url.host == "localhost" || url.host == "127.0.0.1" {
+            body["chat_template_kwargs"] = ["enable_thinking": false]
+        }
+        if isOllama {
+            body["keep_alive"] = "5m"
+            body["options"] = ["num_ctx": 32768]
+            body["think"] = false
+            body.removeValue(forKey: "tool_choice")
+            body.removeValue(forKey: "max_tokens")
+            body["options"] = ["num_ctx": 32768, "num_predict": maxTokens, "temperature": temperature]
+            body.removeValue(forKey: "temperature")
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let crewKey = req.value(forHTTPHeaderField: "Idempotency-Key")
+        if let crewKey { try await journal.begin(key: crewKey, model: model) }
+        let bytes: URLSession.AsyncBytes
+        let resp: URLResponse
+        do { (bytes, resp) = try await session.bytes(for: req) }
+        catch {
+            if let crewKey {
+                await journal.mark(key: crewKey, state: "connection_uncertain")
+                if Task.isCancelled { throw CancellationError() }
+                throw NSError(domain: "NotchBuddyCrew", code: 1, userInfo: [NSLocalizedDescriptionKey: "Crew connection lost. Request reference \(crewKey) is saved; its outcome is unknown. \(error.localizedDescription)"])
+            }
+            throw error
+        }
+        let crewRequestID = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Crew-Request-ID") ?? ""
+        if let crewKey { await journal.mark(key: crewKey, id: crewRequestID, state: "submitted") }
+        if let http = resp as? HTTPURLResponse, crewKey != nil, http.statusCode == 202 {
+            throw NSError(domain: "NotchBuddyCrew", code: 202, userInfo: [NSLocalizedDescriptionKey: "Crew request \(crewRequestID) is still pending. Its reference is saved; check its receipt before retrying."])
+        }
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            if includeTools && (http.statusCode == 400 || http.statusCode == 422) {
+            if includeTools && crewKey == nil && (http.statusCode == 400 || http.statusCode == 422) {
                 return OpenAITurnResult(rawContent: "", nativeToolCalls: [], rejectedToolsSchema: true)
             }
-            throw NSError(domain: "NotchBuddyAI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) from \(url.host ?? "endpoint")"])
+            var errorBody = ""
+            do {
+                for try await line in bytes.lines {
+                    errorBody += line
+                    if errorBody.count > 8192 { break }
+                }
+            } catch {
+                if let crewKey {
+                    await journal.mark(key: crewKey, state: "receipt_required")
+                    if Task.isCancelled { throw CancellationError() }
+                    throw NSError(domain: "NotchBuddyCrew", code: 1, userInfo: [NSLocalizedDescriptionKey: "Crew reply was lost. Saved request \(crewRequestID.isEmpty ? crewKey : crewRequestID); outcome unknown."])
+                }
+                throw error
+            }
+            let json = errorBody.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let detail = (json?["error"] as? [String: Any])?["message"] as? String ?? json?["detail"] as? String ?? "Request failed"
+            if let crewKey { await journal.mark(key: crewKey, state: "receipt_required") }
+            let reference = crewKey.map { " · Saved request " + (crewRequestID.isEmpty ? $0 : crewRequestID) } ?? ""
+            throw NSError(domain: "NotchBuddyAI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "\(detail) (HTTP \(http.statusCode))\(reference)"])
         }
 
         var rawContent = ""
         var rawFallback = ""
         var receivedSSE = false
         var notifiedThinking = false
+        var completedStream = false
 
         // Accumulate streaming tool_calls by index
         struct ToolCallAcc {
@@ -540,7 +819,9 @@ final class AIChatController {
         }
         var accMap: [Int: ToolCallAcc] = [:]
 
+        do {
         for try await line in bytes.lines {
+            try Task.checkCancellation()
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.hasPrefix("data:") {
                 receivedSSE = true
@@ -548,7 +829,17 @@ final class AIChatController {
                 if payload == "[DONE]" { break }
                 guard let data = payload.data(using: .utf8),
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let choices = json["choices"] as? [[String: Any]],
+                      json["error"] == nil else {
+                    if let data = payload.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let err = json["error"] as? [String: Any] {
+                        if let crewKey { await journal.mark(key: crewKey, state: "receipt_required") }
+                        let detail = err["message"] as? String ?? err["code"] as? String ?? "The model stream was interrupted."
+                        let reference = crewRequestID.isEmpty ? "" : " · Request \(crewRequestID)"
+                        throw NSError(domain: "NotchBuddyAI", code: 1, userInfo: [NSLocalizedDescriptionKey: detail + reference])
+                    }
+                    continue
+                }
+                if let choices = json["choices"] as? [[String: Any]], let finish = choices.first?["finish_reason"] as? String, !finish.isEmpty { completedStream = true }
+                guard let choices = json["choices"] as? [[String: Any]],
                       let delta = choices.first?["delta"] as? [String: Any] else { continue }
 
                 if let rc = delta["reasoning_content"] as? String, !rc.isEmpty, !notifiedThinking {
@@ -578,9 +869,44 @@ final class AIChatController {
                         accMap[idx] = acc
                     }
                 }
+            } else if isOllama, let data = trimmed.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                receivedSSE = true
+                if let error = json["error"] as? String {
+                    throw NSError(domain: "NotchBuddyAI", code: 1, userInfo: [NSLocalizedDescriptionKey: error])
+                }
+                if let message = json["message"] as? [String: Any] {
+                    if let thinking = message["thinking"] as? String, !thinking.isEmpty, !notifiedThinking {
+                        notifiedThinking = true
+                        await onThinking()
+                    }
+                    if let content = message["content"] as? String {
+                        rawContent += content
+                        let visible = AgentTools.stripThinkingBlocks(from: rawContent)
+                        if !visible.isEmpty { await onVisibleText(visible) }
+                    }
+                    if let calls = message["tool_calls"] as? [[String: Any]] {
+                        for call in calls {
+                            guard let fn = call["function"] as? [String: Any], let name = fn["name"] as? String else { continue }
+                            let args = fn["arguments"] as? [String: Any] ?? [:]
+                            let encoded = try JSONSerialization.data(withJSONObject: args)
+                            accMap[accMap.count] = ToolCallAcc(id: call["id"] as? String ?? "call_" + UUID().uuidString, name: name, argumentsJSON: String(decoding: encoded, as: UTF8.self))
+                        }
+                    }
+                }
+                if json["done"] as? Bool == true { break }
             } else if !trimmed.isEmpty {
                 rawFallback += trimmed
             }
+        }
+
+        } catch {
+            if let crewKey {
+                await journal.mark(key: crewKey, state: "receipt_required")
+                if Task.isCancelled { throw CancellationError() }
+                let reference = crewRequestID.isEmpty ? crewKey : crewRequestID
+                throw NSError(domain: "NotchBuddyCrew", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(error.localizedDescription) · Saved Crew request \(reference). Partial output is incomplete."])
+            }
+            throw error
         }
 
         // Non-streaming JSON fallback
@@ -604,12 +930,19 @@ final class AIChatController {
             }
         }
 
+        if let crewKey {
+            guard completedStream else {
+                await journal.mark(key: crewKey, state: "interrupted")
+                throw NSError(domain: "NotchBuddyCrew", code: 1, userInfo: [NSLocalizedDescriptionKey: "Crew stopped before confirming completion. Request \(crewRequestID.isEmpty ? crewKey : crewRequestID) is saved. Any partial reply is incomplete."])
+            }
+            await journal.mark(key: crewKey, state: "completed")
+        }
         let nativeCalls: [ParsedToolCall] = accMap.keys.sorted().compactMap { idx in
             guard let acc = accMap[idx], !acc.name.isEmpty else { return nil }
             var args: [String: String] = [:]
             if let d = acc.argumentsJSON.data(using: .utf8),
                let dict = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                for (k, v) in dict { args[k] = "\(v)" }
+                for (k, v) in dict { args[k] = AgentTools.stringifyArg(v) }
             }
             return ParsedToolCall(
                 id: acc.id.isEmpty ? "call_\(idx)" : acc.id,
@@ -702,7 +1035,7 @@ final class AIChatController {
                           let name = b["name"] as? String {
                     var args: [String: String] = [:]
                     if let input = b["input"] as? [String: Any] {
-                        for (k, v) in input { args[k] = "\(v)" }
+                        for (k, v) in input { args[k] = AgentTools.stringifyArg(v) }
                     }
                     toolCalls.append(ParsedToolCall(id: id, name: name, arguments: args))
                 }
@@ -807,7 +1140,7 @@ final class AIChatController {
                           let name = fc["name"] as? String {
                     var args: [String: String] = [:]
                     if let rawArgs = fc["args"] as? [String: Any] {
-                        for (k, v) in rawArgs { args[k] = "\(v)" }
+                        for (k, v) in rawArgs { args[k] = AgentTools.stringifyArg(v) }
                     }
                     toolCalls.append(ParsedToolCall(id: "gem_\(UUID().uuidString.prefix(6))", name: name, arguments: args))
                 }

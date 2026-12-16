@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import SwiftUI
 
+if Verification.runIfRequested() { exit(0) }
+
 // Visual verification renderer for all 5 default Buddys + custom AI-designed styles
 if let idx = CommandLine.arguments.firstIndex(of: "--test-buddys"),
    idx + 1 < CommandLine.arguments.count {

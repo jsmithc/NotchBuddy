@@ -1,0 +1,704 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+@MainActor enum Verification {
+    static func runIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        if args.contains("--verify-refinements") {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+            let saved = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            defer { UserDefaults.standard.setPersistentDomain(saved, forName: domain) }
+            let state = BuddyState()
+            state.prefs.widthPreset = .standard
+            for tab in BuddyTab.allCases {
+                state.selectedTab = tab
+                precondition(state.currentExpandedHeight == 234)
+            }
+            state.showMirror = true
+            precondition(state.currentExpandedHeight == 234)
+            state.stop()
+            let args = ["name": "Mint Sprout", "body_shape": "round", "top_feature": "sprout", "eye_style": "kawaii", "icon_shape": "squircle", "icon_feature": "sprout", "icon_face": "dots"]
+            let style = CustomBuddyStyle.from(arguments: args)
+            precondition(style.iconShape == .squircle && style.iconFeature == .sprout && style.iconFace == .dots)
+            // Zebra & rich anatomy + custom_layers + true black preservation
+            let zebra = CustomBuddyStyle.from(arguments: [
+                "name": "Savanna Zebra",
+                "body_shape": "long",
+                "primary_hex": "#F8FAFC",
+                "accent_hex": "#CBD5E1",
+                "pattern": "zebra_stripes",
+                "pattern_hex": "#121216",
+                "top_feature": "mane",
+                "side_feature": "tail",
+                "muzzle": "snout",
+                "eye_style": "round_bright",
+                "motion": "bounce",
+                "anim_speed": "lively",
+                "aura": "glow",
+                "icon_shape": "long",
+                "icon_feature": "mane",
+                "icon_pattern": "stripes",
+                "icon_face": "snout",
+                "custom_layers": "[{\"kind\":\"circle\",\"x\":0,\"y\":-0.30,\"w\":0.08,\"h\":0.08,\"hex\":\"#FDE047\",\"anim\":\"pulse\"}]"
+            ])
+            precondition(zebra.pattern == .zebraStripes && zebra.patternHex == "#121216")
+            precondition(zebra.topFeature == .mane && zebra.muzzle == .snout && zebra.sideFeature == .tail)
+            precondition(zebra.iconPattern == .stripes && zebra.iconFace == .snout && zebra.customLayers.count == 1)
+            // API route separation: Local vs Lapis Desktop API vs Crew API
+            precondition(AIProviderKind.lapis.defaultEndpoint == "https://lapis.im/v1/local/chat/completions")
+            precondition(AIProviderKind.lapisCrew.defaultEndpoint == "https://lapis.im/api/crew/v1/chat/completions")
+            precondition(BuddyPreferences.migrateLapisEndpoint("https://lapis.im/v1/chat/completions") == "https://lapis.im/v1/local/chat/completions")
+            precondition(BuddyPreferences.isLegacyHostedLapisModel("lapis/space-bunny"))
+            var legacy = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as! [String: Any]
+            for key in ["iconShape", "iconFeature", "iconFace", "pattern", "patternHex", "muzzle", "iconPattern", "customLayers"] { legacy.removeValue(forKey: key) }
+            let restored = try! JSONDecoder().decode(CustomBuddyStyle.self, from: JSONSerialization.data(withJSONObject: legacy))
+            precondition(restored.iconShape == restored.bodyShape && restored.iconFeature == restored.topFeature && restored.pattern == .none && restored.customLayers.isEmpty)
+            for tier in [ModelSizeTier.small, .medium, .large] {
+                let prompt = PromptBuilder.systemPrompt(persona: .assistant, tier: tier, isLocalOrCluster: true, currentDateString: "test", useXMLToolFallback: true)
+                precondition(prompt.contains("icon_shape") && prompt.contains("icon_feature") && prompt.contains("icon_face"))
+            }
+            let tools = AgentTools.openAIToolsSchema.compactMap { $0["function"] as? [String: Any] }
+            let schema = tools.first { $0["name"] as? String == "design_buddy_style" }!["parameters"] as! [String: Any]
+            let required = schema["required"] as! [String]
+            precondition(["icon_shape", "icon_feature", "icon_face"].allSatisfy(required.contains))
+            let coffee = WingMetrics(notchWidth: 196, leftContent: 26, rightContent: 0)
+            precondition(coffee.right == 12 && coffee.width == 267)
+            precondition(coffee.left + 98 - coffee.width / 2 + coffee.offset == 0)
+            let rightOnly = WingMetrics(notchWidth: 196, leftContent: 0, rightContent: 24)
+            precondition(rightOnly.left == 12 && rightOnly.left + 98 - rightOnly.width / 2 + rightOnly.offset == 0)
+            precondition(AudioController.youTubeThumbnail("https://www.youtube.com/watch?v=abcdefghijk") == "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg")
+            precondition(AudioController.youTubeThumbnail("https://notyoutube.com/watch?v=abcdefghijk") == nil)
+            precondition(AudioController.youTubeThumbnail("https://youtube.com/watch?v=../../bad") == nil)
+            typealias E = AccessibilityMediaReader.Element
+            let paused = [E(role: "AXGroup", title: "", detail: "", value: "", identifier: "Music.miniPlayer.contentView[isPlaying=false]"), E(role: "AXButton", title: "", detail: "Pause", value: "", identifier: "")]
+            precondition(AccessibilityMediaReader.track(bundle: "com.apple.Music", elements: paused)?.isPlaying == false)
+            let playing = [E(role: "AXGroup", title: "", detail: "", value: "", identifier: "Music.miniPlayer.contentView[isPlaying=true]")]
+            precondition(AccessibilityMediaReader.track(bundle: "com.apple.Music", elements: playing)?.isPlaying == true)
+            precondition(AccessibilityMediaReader.track(bundle: "com.apple.Safari", elements: [E(role: "AXWindow", title: "Video - YouTube", detail: "", value: "", identifier: "")]) == nil)
+            precondition(AccessibilityMediaReader.track(bundle: "com.apple.Safari", elements: [E(role: "AXButton", title: "", detail: "Unmute this tab", value: "", identifier: "")]) == nil)
+            let tab = E(role: "AXButton", title: "mute tab", detail: "volume high", value: "", identifier: "", containerTitle: "Video - YouTube")
+            let indicator = E(role: "AXButton", title: "", detail: "Mute This Tab", value: "", identifier: "UnifiedField._audioIndicator")
+            let youtube = AccessibilityMediaReader.track(bundle: "com.apple.Safari", elements: [indicator, tab])
+            precondition(youtube?.title == "Video" && youtube?.isYouTube == true)
+            print("PASS: uniform Standard height, style + icon schema for all tiers, legacy style migration, native paused/playing state, idle/muted Safari, independent wing geometry and YouTube artwork URLs")
+            return true
+        }
+        if args.contains("--verify-crew-transport") {
+            var done = false
+            Task { await verifyCrewTransport(); done = true }
+            let deadline = Date().addingTimeInterval(15)
+            while !done && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(done, "Crew transport fixture timed out")
+            return true
+        }
+        if args.contains("--verify-routing") {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+            let saved = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            defer { UserDefaults.standard.setPersistentDomain(saved, forName: domain) }
+            var done = false
+            Task { await verifyRouting(); done = true }
+            let deadline = Date().addingTimeInterval(15)
+            while !done && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(done, "Asynchronous routing checks timed out")
+            return true
+        }
+        if args.contains("--verify-audio") {
+            let silentEngine = AudioTrackInfo(app: .system, title: "Audio playing", isPlaying: true, hasTrack: true)
+            precondition(!PlaybackResolver.resolve(candidates: [], signal: false, generic: silentEngine).isPlaying)
+            var music = AudioTrackInfo(app: .music, title: "Same song", isPlaying: false, hasTrack: true)
+            let stale = AudioTrackInfo(app: .system, title: "Same song", isPlaying: true, hasTrack: true)
+            precondition(!PlaybackResolver.resolve(candidates: [stale, music], signal: false, generic: silentEngine).isPlaying)
+            music.isPlaying = true
+            precondition(PlaybackResolver.resolve(candidates: [music], signal: false, generic: silentEngine).isPlaying)
+            precondition(PlaybackResolver.resolve(candidates: [], signal: true, generic: silentEngine).isPlaying)
+            let levels = AudioSignalState()
+            levels.set(running: true, status: "Test")
+            levels.record(peak: 0, at: 10_000)
+            levels.record(peak: .nan, at: 10_000)
+            precondition(!levels.snapshot(now: 10_000).hasSound)
+            levels.record(peak: 0.1, at: 10_000)
+            precondition(levels.snapshot(now: 500_010_000).hasSound)
+            precondition(!levels.snapshot(now: 1_100_010_000).hasSound)
+            levels.set(running: false, status: "Stopped")
+            precondition(!levels.snapshot(now: 10_000).hasSound)
+            print("PASS: silent engines, paused metadata, stale Now Playing veto, true playback, signal threshold and silence expiry")
+            return true
+        }
+        if args.contains("--diagnose-permissions") {
+            let defaults: UserDefaults? = Bundle.main.bundleIdentifier == "local.notchbuddy.app" ? .standard : UserDefaults(suiteName: "local.notchbuddy.app")
+            guard let report = defaults?.dictionary(forKey: "nb.liveAccessibilityStatus"),
+                  let pid = report["pid"] as? Int, kill(pid_t(pid), 0) == 0 else {
+                print("No live app permission report. Open /Applications/NotchBuddy.app first.")
+                return true
+            }
+            print("GUI app: \(report["path"] ?? "unknown"), PID \(pid)")
+            print("Accessibility: \(report["trusted"] ?? false); media-key tap: \(report["mediaKeyTap"] ?? false)")
+            return true
+        }
+        if let idx = args.firstIndex(of: "--import-lapis-key"), args.count > idx + 1 {
+            let data = try! Data(contentsOf: URL(fileURLWithPath: args[idx + 1]))
+            let json = try! JSONSerialization.jsonObject(with: data) as! [String: String]
+            guard let key = json["lapis"], !key.isEmpty, CredentialStore.importKey(key, account: "Lapis") else { fatalError("Could not import the Lapis key") }
+            print("Lapis account saved in NotchBuddy's Keychain.")
+            return true
+        }
+        if args.contains("--diagnose-lapis") {
+            let prefs = BuddyPreferences(), scanner = LocalModelScanner(), accounts = AccountController()
+            var done = false
+            Task {
+                await accounts.refreshLapis(prefs: prefs, scanner: scanner)
+                print(accounts.lapisStatus)
+                for provider in [AIProviderKind.lapis, .lapisCrew] {
+                    print("\(provider.rawValue): \(scanner.discoveredModels.filter { $0.source == provider.rawValue }.count) models")
+                }
+                for error in accounts.catalogErrors { print(error) }
+                done = true
+            }
+            while !done { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+            return true
+        }
+        if args.contains("--diagnose-audio") {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            let audio = AudioController()
+            let until = Date().addingTimeInterval(5)
+            while Date() < until { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+            for (pid, bundle) in CoreAudioHelper.activeOutputProcesses() { print("Output: \(pid) \(bundle)") }
+            print("Detected: playing=\(audio.track.isPlaying) title=\(audio.track.title) source=\(audio.track.artist)")
+            if args.contains("--expect-idle") { precondition(!audio.track.isPlaying, "Silent output engine was incorrectly classified as playing") }
+            audio.stop()
+            return true
+        }
+        if let idx = args.firstIndex(of: "--verify-ui"), args.count > idx + 1 {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            render(to: args[idx + 1])
+            return true
+        }
+        if args.contains("--verify-core") {
+            verifyCore()
+            return true
+        }
+        if args.contains("--scan-models") {
+            let scanner = LocalModelScanner()
+            scanner.scan(customEndpoint: "", provider: .local)
+            while scanner.isScanning { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+            print(scanner.scanMessage)
+            for model in scanner.discoveredModels { print("\(model.source): \(model.name) · \(model.filePath ?? model.chatEndpoint)") }
+            for binary in scanner.serverBinaries { print("Runtime: \(binary)") }
+            return true
+        }
+        if let idx = args.firstIndex(of: "--verify-local"), args.count > idx + 2 {
+            var done = false
+            Task {
+                do {
+                    let start = Date()
+                    let endpoint = try await LocalModelRuntime.shared.prepare(path: args[idx + 1], serverPath: args[idx + 2], context: 32768)
+                    print("Cold load: \(Date().timeIntervalSince(start))s")
+                    let propsURL = URL(string: endpoint.replacingOccurrences(of: "/v1/chat/completions", with: "/props"))!
+                    let (propsData, _) = try await URLSession.shared.data(from: propsURL)
+                    let props = try JSONSerialization.jsonObject(with: propsData) as? [String: Any]
+                    let defaults = props?["default_generation_settings"] as? [String: Any]
+                    print("Server context: \(defaults?["n_ctx"] ?? props?["n_ctx"] ?? "not exposed")")
+                    for round in 1...2 {
+                        var request = URLRequest(url: URL(string: endpoint)!)
+                        request.httpMethod = "POST"; request.timeoutInterval = 180
+                        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                        request.httpBody = try JSONSerialization.data(withJSONObject: ["model": URL(fileURLWithPath: args[idx + 1]).deletingPathExtension().lastPathComponent, "messages": [["role": "user", "content": "Explain why the sky looks blue in a few sentences."]], "stream": false, "max_tokens": 96, "temperature": 0, "chat_template_kwargs": ["enable_thinking": false]])
+                        let (data, response) = try await URLSession.shared.data(for: request)
+                        precondition((response as? HTTPURLResponse)?.statusCode == 200)
+                        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                        print("Round \(round): \(json?["timings"] ?? "no timings")")
+                        let choices = json?["choices"] as? [[String: Any]]
+                        print((choices?.first?["message"] as? [String: Any])?["content"] ?? "No answer")
+                        if round == 1 {
+                            LocalModelRuntime.shared.finish(idleSeconds: 300)
+                            let resume = Date()
+                            _ = try await LocalModelRuntime.shared.prepare(path: args[idx + 1], serverPath: args[idx + 2], context: 32768)
+                            print("Warm resume: \(Date().timeIntervalSince(resume))s")
+                        }
+                    }
+                    LocalModelRuntime.shared.finish(idleSeconds: 300)
+                    LocalModelRuntime.shared.unload()
+                    precondition(LocalModelRuntime.shared.activeModelPath.isEmpty)
+                    print("PASS: model start, 32K context configuration, generation, resume, unload")
+                } catch { print("FAIL: \(error.localizedDescription)") }
+                done = true
+            }
+            while !done { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+            return true
+        }
+        if let idx = args.firstIndex(of: "--verify-chats"), args.count > idx + 1 {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+            let saved = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            defer { UserDefaults.standard.setPersistentDomain(saved, forName: domain) }
+            let prefs = BuddyPreferences()
+            prefs.switchProvider(.local); prefs.localModelPath = ""; prefs.aiEndpoint = args[idx + 1]; prefs.aiModel = "fixture"
+            let controller = AIChatController()
+            let first = controller.newChat()
+            controller.send(prompt: "alpha context", using: prefs, in: first)
+            let second = controller.newChat()
+            controller.send(prompt: "beta context", using: prefs, in: second)
+            let deadline = Date().addingTimeInterval(30)
+            while controller.anySending && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+            precondition(controller.session(withID: first)?.messages.last?.text == "Reply to alpha context")
+            precondition(controller.session(withID: second)?.messages.last?.text == "Reply to beta context")
+            precondition(controller.activeSessionID == second)
+            print("PASS: concurrent chat isolation and context switching")
+            return true
+        }
+        return false
+    }
+
+    static func verifyCore() {
+        setenv("NOTCHBUDDY_VERIFY", "1", 1)
+        precondition(LocalModelScanner.modelsURL(for: "https://lapis.im/api/crew/v1/chat/completions")?.path == "/api/crew/v1/models")
+        precondition(LocalModelScanner.modelsURL(for: "https://proxy.example/custom/v1/chat/completions")?.path == "/custom/v1/models")
+        let chat = AIChatController()
+        let first = chat.newChat()
+        chat.draft = "First draft"
+        let second = chat.newChat()
+        chat.draft = "Second draft"
+        chat.selectChat(first)
+        precondition(chat.draft == "First draft")
+        chat.selectChat(second)
+        precondition(chat.draft == "Second draft")
+        let message = ChatMessage(role: .user, text: "persist me", attachmentName: nil, timestamp: Date())
+        let decoded = try! JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(message))
+        precondition(decoded == message)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nb-discovery-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let folder = temp.appendingPathComponent(".hidden/models/custom-llama")
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = folder.appendingPathComponent("Ornith-1.5-9B-Q4_K_M.gguf")
+        try! Data(repeating: 0, count: 1_100_000).write(to: model)
+        let alias = temp.appendingPathComponent("alias.gguf")
+        try! FileManager.default.createSymbolicLink(at: alias, withDestinationURL: model)
+        let inventory = ModelInventory.scan(roots: [temp])
+        precondition(inventory.models.count == 1)
+        precondition(inventory.models[0].filePath == model.path)
+        precondition(BuddyPetKind.allCases.map(\.glyphName).count == Set(BuddyPetKind.allCases.map(\.glyphName)).count)
+        print("PASS: custom endpoint paths, chat drafts, message persistence, hidden GGUF discovery, symlink deduplication, unique buddy icons")
+    }
+
+    static func verifyCrewTransport() async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nb-crew-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("requests.json")
+        let journal = CrewRequestJournal(file: file)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CrewTransportFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        for fixture in ["auto", "manual", "truncated", "done-only", "pending", "failed", "lost-id"] {
+            do {
+                let result = try await AIChatController.streamOpenAITurn(
+                    url: URL(string: "https://lapis.im/api/crew/v1/chat/completions?fixture=\(fixture)")!,
+                    model: fixture == "auto" ? "auto" : "specific-model", apiKey: "fixture-key",
+                    messages: [["role": "user", "content": "Hello"]], includeTools: false,
+                    temperature: 0, maxTokens: 128, session: session, journal: journal,
+                    onThinking: {}, onVisibleText: { _ in })
+                precondition(["auto", "manual"].contains(fixture), "Incomplete Crew response was accepted")
+                precondition(result.rawContent == "OK")
+            } catch {
+                precondition(!["auto", "manual"].contains(fixture), "Valid Crew fixture failed: \(error)")
+                precondition(error.localizedDescription.contains("req_") || error.localizedDescription.contains("HTTP"))
+            }
+        }
+        let records = try! JSONDecoder().decode([CrewRequestJournal.Record].self, from: Data(contentsOf: file))
+        precondition(records.count == 7 && records.filter { $0.state == "completed" }.count == 2)
+        precondition(records.allSatisfy { !$0.key.isEmpty })
+        let uncertain = records.filter { $0.requestID.isEmpty }
+        precondition(uncertain.count == 1 && uncertain[0].state == "receipt_required")
+        precondition(records.filter { $0.state == "interrupted" }.count == 2)
+        // Reopening and adding preserves uncertain references across app launches.
+        let reopened = CrewRequestJournal(file: file)
+        try! await reopened.begin(key: "extra-reference", model: "auto")
+        let restored = try! JSONDecoder().decode([CrewRequestJournal.Record].self, from: Data(contentsOf: file))
+        precondition(restored.count == 8)
+        print("PASS: exact/Auto Crew request contracts, valid streams, truncated tool text, DONE without finish, pending/errors and durable recovery references")
+    }
+
+    static func verifyRouting() async {
+        let prefs = BuddyPreferences()
+        prefs.automaticBuddyRouting = true
+        prefs.switchProvider(.local)
+        prefs.aiModel = "my-local-model"
+        prefs.aiEndpoint = "http://localhost:9000/v1/chat/completions"
+        prefs.localModelPath = "/existing/model.gguf"
+        let credentials = RoutingTestCredentials()
+        let router = AutomaticBuddyRouter(keyReader: { credentials.key }, availability: { _ in true })
+        router.updateConnection(online: true)
+        await router.prepare(prefs: prefs)
+        precondition(prefs.aiProvider == .lapisCrew && prefs.aiModel == "auto")
+        router.updateConnection(online: false)
+        await router.prepare(prefs: prefs)
+        precondition(prefs.aiProvider == .local && prefs.aiModel == "my-local-model")
+        precondition(prefs.aiEndpoint.contains(":9000") && prefs.localModelPath == "/existing/model.gguf")
+        router.updateConnection(online: true)
+        await router.prepare(prefs: prefs)
+        precondition(prefs.aiProvider == .lapisCrew)
+        credentials.key = ""
+        await router.prepare(prefs: prefs)
+        precondition(prefs.aiProvider == .local)
+        router.stop()
+
+        // Deferred checks exercise mutations while a real prepare call is suspended.
+        credentials.key = "owner-key"
+        let gate = RoutingAvailabilityGate()
+        let deferred = AutomaticBuddyRouter(keyReader: { credentials.key }, availability: { await gate.check($0) })
+        deferred.updateConnection(online: true)
+        let offline = Task { await deferred.prepare(prefs: prefs) }
+        await gate.waitForCalls(1)
+        deferred.updateConnection(online: false)
+        await gate.release(true)
+        await offline.value
+        precondition(prefs.aiProvider == .local)
+
+        deferred.updateConnection(online: true)
+        let manual = Task { await deferred.prepare(prefs: prefs) }
+        await gate.waitForCalls(2)
+        prefs.automaticBuddyRouting = false
+        prefs.switchProvider(.anthropic)
+        await gate.release(true)
+        await manual.value
+        precondition(prefs.aiProvider == .anthropic)
+
+        prefs.automaticBuddyRouting = true
+        deferred.updateConnection(online: true)
+        let disconnected = Task { await deferred.prepare(prefs: prefs) }
+        await gate.waitForCalls(3)
+        credentials.key = ""
+        await gate.release(true)
+        await disconnected.value
+        precondition(prefs.aiProvider == .local)
+
+        credentials.key = "old-key"
+        deferred.updateConnection(online: true)
+        let old = Task { await deferred.prepare(prefs: prefs) }
+        await gate.waitForCalls(4)
+        credentials.key = "new-key"
+        let fresh = Task { await deferred.prepare(prefs: prefs) }
+        await gate.waitForCalls(5)
+        await gate.release(true)
+        await old.value; await fresh.value
+        precondition(prefs.aiProvider == .lapisCrew)
+
+        deferred.updateConnection(online: true)
+        let cancelled = Task { await deferred.prepare(prefs: prefs) }
+        await gate.waitForCalls(6)
+        let surviving = Task { await deferred.prepare(prefs: prefs) }
+        await Task.yield()
+        cancelled.cancel()
+        await gate.release(true)
+        await cancelled.value; await surviving.value
+        precondition(prefs.aiProvider == .lapisCrew)
+        deferred.noteCrewFailure()
+        await deferred.prepare(prefs: prefs)
+        precondition(prefs.aiProvider == .local)
+        deferred.stop()
+
+        let unavailable = AutomaticBuddyRouter(keyReader: { credentials.key }, availability: { _ in false })
+        unavailable.updateConnection(online: true)
+        await unavailable.prepare(prefs: prefs)
+        precondition(prefs.aiProvider == .local)
+        unavailable.stop()
+        print("PASS: online Crew, offline Local with saved model, reconnect, account removal/rotation, path/manual races, shared cancellation and unavailable service")
+    }
+
+    static func render(to path: String) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let defaults = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+        defer { UserDefaults.standard.setPersistentDomain(defaults, forName: domain) }
+        let state = BuddyState()
+        state.audio.stop()
+        state.prefs.enableHUDs = false
+        state.hud.enabled = false
+        state.prefs.hasNamedBuddy = true
+        state.prefs.buddyName = "Pip"
+        state.prefs.aiProvider = .local
+        state.prefs.aiModel = "Ornith-1.5-9B-Q4_K_M"
+        state.isExpanded = true
+        state.isPinned = true
+        state.audio.track = AudioTrackInfo()
+        let out = URL(fileURLWithPath: path, isDirectory: true)
+        try! FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        func snapshot<V: View>(_ view: V, size: NSSize, name: String) {
+            let hosting = NSHostingView(rootView: view.preferredColorScheme(.dark))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = hosting
+            window.orderFront(nil)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+            if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                if let data = rep.representation(using: .png, properties: [:]) { try! data.write(to: out.appendingPathComponent(name)) }
+            }
+            window.orderOut(nil)
+        }
+        for preset in BuddyWidthPreset.allCases {
+            state.prefs.widthPreset = preset
+            state.selectedTab = .home
+            snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "home-\(preset.rawValue).png")
+            for section in SettingsSection.allCases {
+                state.settingsSection = section
+                state.selectedTab = .settings
+                snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "settings-\(section.rawValue)-\(preset.rawValue).png")
+            }
+        }
+        state.aiChat.sessions = [ChatSession(title: "Weekend ideas")]
+        state.aiChat.activeSessionID = state.aiChat.sessions[0].id
+        state.prefs.widthPreset = .standard
+        for tab in BuddyTab.allCases {
+            state.selectedTab = tab
+            snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "standard-page-\(tab.rawValue).png")
+        }
+        snapshot(HStack(spacing: 24) {
+            ForEach(BuddyPetKind.allCases) { kind in
+                VStack(spacing: 14) {
+                    BuddyPetView(kind: kind, accessory: .none, color: .mint, mood: .idle, size: 88, interactive: false, fixedTime: 0.6)
+                    HStack(spacing: 12) {
+                        BuddyGlyph(name: kind.glyphName).frame(width: 13, height: 13)
+                        BuddyGlyph(name: kind.glyphName).frame(width: 18, height: 18)
+                        BuddyGlyph(name: kind.glyphName).frame(width: 26, height: 26)
+                    }
+                    Text(kind.rawValue).font(.system(size: 12)).foregroundStyle(.white)
+                }
+            }
+        }.padding(24).background(.black), size: NSSize(width: 760, height: 210), name: "refined-avatars-icons.png")
+        let iconStyles = [
+            CustomBuddyStyle.from(arguments: [
+                "name": "Savanna Zebra",
+                "body_shape": "long",
+                "primary_hex": "#F8FAFC",
+                "accent_hex": "#CBD5E1",
+                "pattern": "zebra_stripes",
+                "pattern_hex": "#121216",
+                "top_feature": "mane",
+                "side_feature": "tail",
+                "muzzle": "snout",
+                "eye_style": "round_bright",
+                "motion": "bounce",
+                "anim_speed": "lively",
+                "aura": "glow",
+                "icon_shape": "long",
+                "icon_feature": "mane",
+                "icon_pattern": "stripes",
+                "icon_face": "snout"
+            ]),
+            CustomBuddyStyle.from(arguments: [
+                "name": "Bamboo Panda",
+                "body_shape": "round",
+                "primary_hex": "#F8FAFC",
+                "accent_hex": "#86EFAC",
+                "pattern": "panda",
+                "pattern_hex": "#141418",
+                "top_feature": "bear_ears",
+                "side_feature": "paws",
+                "muzzle": "pup_nose",
+                "eye_style": "kawaii",
+                "motion": "wiggle",
+                "anim_speed": "calm",
+                "aura": "sparkles",
+                "icon_shape": "round",
+                "icon_feature": "bear_ears",
+                "icon_pattern": "spots",
+                "icon_face": "dots"
+            ]),
+            CustomBuddyStyle.from(arguments: [
+                "name": "Snowy Owl",
+                "body_shape": "pear",
+                "primary_hex": "#E2E8F0",
+                "accent_hex": "#FBBF24",
+                "pattern": "belly",
+                "pattern_hex": "#FFFFFF",
+                "top_feature": "crest",
+                "side_feature": "angel_wings",
+                "muzzle": "beak",
+                "eye_style": "round_bright",
+                "motion": "float",
+                "anim_speed": "calm",
+                "aura": "sparkles",
+                "icon_shape": "pear",
+                "icon_feature": "crest",
+                "icon_pattern": "none",
+                "icon_face": "beak"
+            ]),
+            CustomBuddyStyle.from(arguments: [
+                "name": "Tiger Cub",
+                "body_shape": "squircle",
+                "primary_hex": "#FB923C",
+                "accent_hex": "#FEF08A",
+                "pattern": "tiger_stripes",
+                "pattern_hex": "#1C1410",
+                "top_feature": "cat_ears",
+                "side_feature": "whiskers",
+                "muzzle": "cat_nose",
+                "eye_style": "cat",
+                "motion": "bounce",
+                "anim_speed": "energetic",
+                "aura": "embers",
+                "icon_shape": "squircle",
+                "icon_feature": "cat_ears",
+                "icon_pattern": "stripes",
+                "icon_face": "dots"
+            ]),
+            CustomBuddyStyle.from(arguments: [
+                "name": "Royal Cat",
+                "body_shape": "round",
+                "primary_hex": "#A78BFA",
+                "accent_hex": "#FDE047",
+                "pattern": "bandana",
+                "pattern_hex": "#EC4899",
+                "top_feature": "crown",
+                "side_feature": "cape",
+                "muzzle": "cat_nose",
+                "eye_style": "glasses",
+                "motion": "float",
+                "anim_speed": "lively",
+                "aura": "sparkles",
+                "icon_shape": "round",
+                "icon_feature": "crown",
+                "icon_pattern": "none",
+                "icon_face": "dots",
+                "custom_layers": "[{\"kind\":\"diamond\",\"x\":0,\"y\":0.32,\"w\":0.16,\"h\":0.12,\"hex\":\"#FDE047\",\"anim\":\"pulse\"}]"
+            ])
+        ]
+        snapshot(HStack(spacing: 24) {
+            ForEach(iconStyles) { style in
+                VStack(spacing: 10) {
+                    BuddyPetView(kind: .orb, accessory: .none, color: style.primaryColor, mood: .idle, customStyle: style, size: 78, interactive: false, fixedTime: 0.55)
+                    HStack(spacing: 14) {
+                        BuddyGlyph(name: "custom", customStyle: style).frame(width: 14, height: 14)
+                        BuddyGlyph(name: "custom", customStyle: style).frame(width: 24, height: 24)
+                    }
+                    Text(style.name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                }
+            }
+        }.padding(24).background(.black), size: NSSize(width: 720, height: 220), name: "custom-avatar-icons.png")
+        state.selectedTab = .buddy
+        state.aiChat.sessions = [ChatSession(title: "Weekend ideas"), ChatSession(title: "A different context")]
+        state.aiChat.activeSessionID = state.aiChat.sessions[0].id
+        state.aiChat.messages = [ChatMessage(role: .user, text: "Let's plan something for Saturday.", attachmentName: nil, timestamp: Date()), ChatMessage(role: .assistant, text: "How about a morning walk, then a relaxed afternoon at home?", attachmentName: nil, timestamp: Date())]
+        snapshot(BuddyChatTabView(state: state).padding(18).background(.black), size: NSSize(width: 820, height: 520), name: "buddy-window.png")
+        state.prefs.automaticBuddyRouting = true
+        state.prefs.switchProvider(.lapisCrew)
+        state.prefs.aiModel = "auto"
+        state.buddyRouter.status = "Online · Crew chooses for speed and reliability"
+        snapshot(BuddyChatTabView(state: state).padding(18).background(.black), size: NSSize(width: 820, height: 520), name: "buddy-crew-auto.png")
+        state.settingsSection = .buddy
+        state.selectedTab = .settings
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "settings-auto-crew.png")
+        state.prefs.switchProvider(.local)
+        state.buddyRouter.status = "Offline · Local Buddy"
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "settings-auto-local.png")
+        state.selectedTab = .buddy
+
+        state.aiChat.sessions[0].loadingStatus = "Waiting for Lapis to load the model…"
+        state.aiChat.sessions[0].isSending = true
+        for preset in BuddyWidthPreset.allCases {
+            state.prefs.widthPreset = preset
+            snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-loading-\(preset.rawValue).png")
+        }
+        state.prefs.widthPreset = .standard
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-loading.png")
+        state.aiChat.sessions[0].isSending = false
+        state.aiChat.sessions[0].loadingStatus = nil
+        state.selectedTab = .home
+        state.audio.track = AudioTrackInfo(app: .music, title: "Midnight City", artist: "M83", isPlaying: true, hasTrack: true, position: 84, duration: 243)
+        for preset in BuddyWidthPreset.allCases {
+            state.prefs.widthPreset = preset
+            snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "home-music-split-\(preset.rawValue).png")
+        }
+        state.prefs.widthPreset = .standard
+        state.audio.track = AudioTrackInfo(app: .browser, title: "A video playing in the background", artist: "YouTube · Safari", isPlaying: true, hasTrack: true)
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "home-audio.png")
+        state.isExpanded = false
+        state.isCaffeineActive = true
+        state.prefs.showTelemetry = false
+        state.prefs.showWings = true
+        state.audio.track = AudioTrackInfo()
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "coffee-wing.png")
+        state.audio.track = AudioTrackInfo(app: .browser, title: "A video playing", artist: "YouTube · Safari", isPlaying: true, hasTrack: true, sourceURLString: "https://www.youtube.com/watch?v=abcdefghijk")
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "coffee-youtube-wings.png")
+        state.isCaffeineActive = false
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "youtube-wings.png")
+        state.isExpanded = true
+        state.selectedTab = .audio
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "youtube-audio-page.png")
+        snapshot(HStack(spacing: 20) { ForEach(BuddyPetKind.allCases) { BuddyGlyph(name: $0.glyphName, color: .white).frame(width: 30, height: 30) }; CoffeeWingIcon(animate: false).frame(width: 30, height: 30) }.padding(20).background(.black), size: NSSize(width: 360, height: 80), name: "icons.png")
+        state.stop()
+        print("Rendered UI verification snapshots to \(path)")
+    }
+}
+
+private actor RoutingAvailabilityGate {
+    var calls = 0
+    var pending: [CheckedContinuation<Bool, Never>] = []
+    func check(_ key: String) async -> Bool {
+        calls += 1
+        return await withCheckedContinuation { pending.append($0) }
+    }
+    func waitForCalls(_ target: Int) async {
+        let deadline = Date().addingTimeInterval(5)
+        while calls < target && Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        precondition(calls >= target, "Availability probe did not start")
+    }
+    func release(_ value: Bool) {
+        let continuations = pending; pending = []
+        for continuation in continuations { continuation.resume(returning: value) }
+    }
+}
+
+@MainActor private final class RoutingTestCredentials {
+    var key = "owner-key"
+}
+
+private final class CrewTransportFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let fixture = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value ?? "manual"
+        var data = request.httpBody
+        if data == nil, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            var collected = Data()
+            while stream.hasBytesAvailable {
+                let count = stream.read(&bytes, maxLength: bytes.count)
+                if count <= 0 { break }
+                collected.append(contentsOf: bytes.prefix(count))
+            }
+            data = collected
+        }
+        let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        precondition(request.value(forHTTPHeaderField: "Idempotency-Key")?.hasPrefix("nb-") == true)
+        precondition(body["profile"] as? String == "interactive")
+        if fixture == "auto" { precondition(body["minimum_tier"] as? String == "junior") }
+        else { precondition(body["minimum_tier"] == nil) }
+        let status = fixture == "pending" ? 202 : fixture == "lost-id" ? 502 : fixture == "failed" ? 503 : 200
+        var headers = ["Content-Type": "text/event-stream"]
+        if fixture != "lost-id" { headers["X-Crew-Request-ID"] = "req_00000000000000000000000000000001" }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        let payload: String
+        switch fixture {
+        case "truncated": payload = "data: {\"choices\":[{\"delta\":{\"content\":\"<tool_call>copy_text\"}}]}\n\n"
+        case "done-only": payload = "data: [DONE]\n\n"
+        case "pending": payload = "{\"state\":\"running\"}"
+        case "lost-id": payload = "{\"error\":{\"code\":\"connection_uncertain\"}}"
+        case "failed": payload = "{\"error\":{\"message\":\"Service unavailable\"}}"
+        default: payload = "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}

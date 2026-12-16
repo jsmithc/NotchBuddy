@@ -34,15 +34,56 @@ final class BuddyState {
     let hud = SystemHUDMonitor()
     let telemetry = SystemTelemetryMonitor()
     let modelScanner = LocalModelScanner()
+    let accounts = AccountController()
+    let buddyRouter = AutomaticBuddyRouter()
+    let openAIAccount = OpenAIAccount()
+    var settingsSection: SettingsSection = .accounts
+    var onOpenBuddyWindow: (() -> Void)?
+    func openBuddyWindow() { onOpenBuddyWindow?() }
+    func scanModels() {
+        modelScanner.scan(customEndpoint: prefs.aiEndpoint, provider: prefs.aiProvider, apiKey: prefs.aiApiKey, folders: prefs.modelSearchFolders)
+    }
+
+    func configureLocalDefaults() {
+        if prefs.localServerPath.isEmpty {
+            prefs.localServerPath = modelScanner.serverBinaries.first(where: { $0.hasPrefix("/opt/homebrew") || $0.contains("/Library/Application Support/") }) ?? modelScanner.serverBinaries.first ?? ""
+        }
+        if prefs.aiProvider == .local, prefs.localModelPath.isEmpty,
+           prefs.aiModel.isEmpty || prefs.aiModel == AIProviderKind.recommendedModelName,
+           let model = modelScanner.discoveredModels.first(where: { $0.source == "GGUF" && $0.name.lowercased().contains("ornith") }) {
+            prefs.selectDiscoveredModel(model)
+        }
+    }
+
+    func refreshProviderModels() {
+        let provider = prefs.aiProvider, endpoint = prefs.aiEndpoint, configuredKey = prefs.aiApiKey
+        if provider == .local { scanModels(); return }
+        if provider == .lapis || provider == .lapisCrew {
+            Task { await accounts.refreshLapis(prefs: prefs, scanner: modelScanner) }
+            return
+        }
+        Task {
+            do {
+                let key = provider == .openAICompatible && configuredKey.isEmpty && OpenAIAccount.isConnected
+                    ? try await OpenAIAccount.accessToken() : configuredKey
+                let models = try await LocalModelScanner.probe(endpoint: endpoint, source: provider.rawValue, apiKey: key)
+                modelScanner.discoveredModels.removeAll { $0.source == provider.rawValue }
+                modelScanner.discoveredModels += models
+            } catch {
+                modelScanner.scanMessage = "Could not refresh \(provider.rawValue): \(error.localizedDescription)"
+            }
+        }
+    }
 
     private var caffeineProcess: Process?
 
     var currentExpandedHeight: CGFloat {
+        if prefs.widthPreset == .standard { return 234 }
         if selectedTab == .home && !showMirror {
             switch prefs.widthPreset {
-            case .compact: return 174
-            case .standard: return 182
-            case .wide: return 192
+            case .compact: return 224
+            case .standard: return 234
+            case .wide: return 244
             }
         }
         return prefs.widthPreset.height
@@ -83,6 +124,20 @@ final class BuddyState {
             }
         }
         updateSystemPill()
+        modelScanner.onDiscovery = { [weak self] in self?.configureLocalDefaults() }
+        configureLocalDefaults()
+        if ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] != "1" {
+            scanModels()
+            buddyRouter.start(state: self)
+            aiChat.onProviderFailure = { [weak self] provider in
+                if provider == .lapisCrew, self?.prefs.automaticBuddyRouting == true { self?.buddyRouter.noteCrewFailure() }
+            }
+            aiChat.beforeSend = { [weak self] in
+                guard let self else { return }
+                await self.buddyRouter.prepare(state: self)
+            }
+            Task { await accounts.refreshLapis(prefs: prefs, scanner: modelScanner) }
+        }
 
         clockTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateSystemPill() }
@@ -93,6 +148,10 @@ final class BuddyState {
     func stop() {
         clockTimer?.invalidate()
         clockTimer = nil
+        buddyRouter.stop()
+        aiChat.stop()
+        LocalModelRuntime.shared.shutdown()
+        accounts.cancelConnection()
         audio.stop()
         clipboard.stop()
         timer.pause()
@@ -180,7 +239,7 @@ final class BuddyState {
     }
 
     func scheduleCollapse(delay: TimeInterval = 0.16) {
-        guard !isPinned, !isDragTargeted else { return }
+        guard !isPinned, !isDragTargeted, !isTypingFieldActive else { return }
         guard collapseWork == nil else { return } // Don't reset an already-pending collapse!
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor in

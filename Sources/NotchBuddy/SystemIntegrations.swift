@@ -105,6 +105,8 @@ final class SystemHUDMonitor {
     var activeHUD: SystemHUDKind?
     var isInterceptingNativeHUD: Bool = false
     var hasAccessibilityPermission: Bool = false
+    var accessibilityStatus: String = ""
+    var runningAppPath: String { Bundle.main.bundleURL.path }
     var onHUDShown: (() -> Void)?
     var onVolumeChanged: (() -> Void)?
 
@@ -150,13 +152,7 @@ final class SystemHUDMonitor {
         axCheckTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                let trusted = AXIsProcessTrusted()
-                if self.hasAccessibilityPermission != trusted {
-                    self.hasAccessibilityPermission = trusted
-                }
-                if self.enabled && trusted && self.eventTap == nil {
-                    self.tryStartMediaKeyTap()
-                }
+                self.recheckAccessibility()
             }
         }
         if let axCheckTimer { RunLoop.main.add(axCheckTimer, forMode: .common) }
@@ -172,12 +168,40 @@ final class SystemHUDMonitor {
     }
 
     func requestAccessibilityForHUDSuppression() {
-        // Prompt macOS Accessibility permission dialog + open Privacy pane
-        let key = "AXTrustedCheckOptionPrompt" as CFString
-        let opts = [key: kCFBooleanTrue!] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(opts)
+        recheckAccessibility()
+        if !hasAccessibilityPermission {
+            let key = "AXTrustedCheckOptionPrompt" as CFString
+            let opts = [key: kCFBooleanTrue!] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(opts)
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    func revealRunningApp() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
+
+    func recheckAccessibility() {
+        hasAccessibilityPermission = AXIsProcessTrusted()
+        if !hasAccessibilityPermission {
+            if eventTap != nil { stopMediaKeyTap() }
+            activeHUD = nil
+            accessibilityStatus = "This running copy is not authorized. An enabled entry may belong to an older build."
+        } else {
+            if enabled && eventTap == nil { tryStartMediaKeyTap() }
+            accessibilityStatus = enabled && !isInterceptingNativeHUD
+                ? "Accessibility is granted to this copy, but media-key monitoring could not start. Restart NotchBuddy and recheck."
+                : "Accessibility is granted to this running copy."
+        }
+        // Diagnostics must read the GUI app's authorization, not its terminal parent's identity.
+        if !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            let report: [String: Any] = ["pid": Int(getpid()), "path": runningAppPath, "trusted": hasAccessibilityPermission, "mediaKeyTap": isInterceptingNativeHUD]
+            let defaults = UserDefaults.standard
+            if defaults.dictionary(forKey: "nb.liveAccessibilityStatus") as NSDictionary? != report as NSDictionary {
+                defaults.set(report, forKey: "nb.liveAccessibilityStatus")
+            }
         }
     }
 
@@ -301,7 +325,7 @@ final class SystemHUDMonitor {
     }
 
     private func poll() {
-        guard enabled else { return }
+        guard enabled, isInterceptingNativeHUD else { return }
 
         if let volRaw = CoreAudioHelper.outputVolume() {
             let vol = min(max(volRaw / 100.0, 0), 1)
@@ -323,6 +347,7 @@ final class SystemHUDMonitor {
     }
 
     func show(_ kind: SystemHUDKind) {
+        guard enabled, isInterceptingNativeHUD else { return }
         activeHUD = kind
         onHUDShown?()
         dismissWork?.cancel()

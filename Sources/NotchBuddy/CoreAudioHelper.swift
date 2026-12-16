@@ -9,6 +9,34 @@ struct AudioOutputDevice: Identifiable, Equatable, Sendable {
 }
 
 enum CoreAudioHelper {
+    /// Active output processes include browsers and apps without a Now Playing integration.
+    static func activeOutputProcesses() -> [(pid_t, String)] {
+        guard #available(macOS 14.2, *) else { return [] }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        return objects.compactMap { object in
+            var running: UInt32 = 0
+            var valueSize = UInt32(MemoryLayout<UInt32>.size)
+            var runningAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningOutput, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectGetPropertyData(object, &runningAddress, 0, nil, &valueSize, &running) == noErr, running != 0 else { return nil }
+            var pid: pid_t = 0
+            var pidAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyPID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            valueSize = UInt32(MemoryLayout<pid_t>.size)
+            guard AudioObjectGetPropertyData(object, &pidAddress, 0, nil, &valueSize, &pid) == noErr, pid != getpid() else { return nil }
+            var bundle: CFString? = nil
+            var bundleAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            valueSize = UInt32(MemoryLayout<CFString?>.size)
+            withUnsafeMutablePointer(to: &bundle) { pointer in
+                _ = AudioObjectGetPropertyData(object, &bundleAddress, 0, nil, &valueSize, UnsafeMutableRawPointer(pointer))
+            }
+            return (pid, bundle as String? ?? "")
+        }
+    }
+
     static func defaultOutputDeviceID() -> AudioDeviceID? {
         var deviceID = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
