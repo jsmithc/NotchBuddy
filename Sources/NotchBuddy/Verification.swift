@@ -1460,6 +1460,28 @@ import SwiftUI
             name: "v224-slash-completion-styles.png"
         )
 
+        // v2.3.2 Buddy chat spacing: pill row is separate from the scrolling conversation.
+        state.isExpanded = true
+        state.selectedTab = .buddy
+        state.aiChat.sessions = [ChatSession(title: "Weekend ideas"), ChatSession(title: "A different context")]
+        state.aiChat.activeSessionID = state.aiChat.sessions[0].id
+        state.aiChat.messages = [
+            ChatMessage(role: .user, text: "Let's plan something for Saturday.", attachmentName: nil, timestamp: Date()),
+            ChatMessage(role: .assistant, text: "How about a morning walk, then a relaxed afternoon at home?", attachmentName: nil, timestamp: Date())
+        ]
+        for preset in BuddyWidthPreset.allCases {
+            state.prefs.widthPreset = preset
+            snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-chat-\(preset.rawValue).png")
+        }
+        state.prefs.widthPreset = .standard
+        state.aiChat.messages = [
+            ChatMessage(role: .user, text: "My Coder chat keeps failing when I use a local model. Can you check what is wrong and fix it?", attachmentName: nil, timestamp: Date()),
+            ChatMessage(role: .assistant, text: "I found the crash in the streaming parser. An unclosed thinking block built an invalid string range. I fixed the range check and added a prefix test so partial streams are safe.", attachmentName: nil, timestamp: Date()),
+            ChatMessage(role: .user, text: "Great. Does the context size still change by mode?", attachmentName: nil, timestamp: Date()),
+            ChatMessage(role: .assistant, text: "Yes. Coder uses the full window, Concise uses half, and Chat uses a quarter. /effort low, med, and high override it for Local and Lapis models.", attachmentName: nil, timestamp: Date())
+        ]
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-chat-conversation.png")
+
         state.stop()
         print("Rendered UI verification snapshots to \(path)")
     }

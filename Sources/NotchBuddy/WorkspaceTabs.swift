@@ -1822,39 +1822,6 @@ struct BuddyChatTabView: View {
             } else {
                 chatPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topTrailing) {
-                        HStack(spacing: 1) {
-                            Button {
-                                state.aiChat.newChat()
-                                commandOptions = []
-                                commandSelectedIndex = nil
-                                state.chatFocusRequest += 1
-                                state.onRequestKeyFocus?()
-                            } label: {
-                                Image(systemName: "plus.bubble")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .frame(width: 22, height: 20)
-                            }
-                            .help("New chat")
-                            Button {
-                                state.openBuddyWindow()
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .frame(width: 22, height: 20)
-                            }
-                            .help("Open Buddy window")
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(.horizontal, 3)
-                        .padding(.vertical, 2)
-                        .padding(.top, 3)
-                        .padding(.trailing, 3)
-                        .background(Color.black.opacity(0.62), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.7))
-                        .shadow(color: Color.black.opacity(0.3), radius: 5, y: 2)
-                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2318,11 +2285,48 @@ struct BuddyChatTabView: View {
         .help("Chat mode")
     }
 
+    private var chatActionsPill: some View {
+        HStack(spacing: 2) {
+            Button {
+                state.aiChat.newChat()
+                commandOptions = []
+                commandSelectedIndex = nil
+                state.chatFocusRequest += 1
+                state.onRequestKeyFocus?()
+            } label: {
+                Image(systemName: "plus.bubble")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .frame(width: 22, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .help("New chat")
+            Button {
+                state.openBuddyWindow()
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 22, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .help("Open Buddy window")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white.opacity(0.92))
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .background(Color.black.opacity(0.62), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.7))
+        .shadow(color: Color.black.opacity(0.3), radius: 5, y: 2)
+    }
+
     private var chatPanel: some View {
         VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                chatActionsPill
+            }
             ScrollView(.vertical, showsIndicators: false) {
-                // Keep the first message clear of the floating New chat / Expand pill.
-                Color.clear.frame(height: 30)
+                VStack(spacing: 0) {
                 if state.aiChat.messages.isEmpty {
                     VStack(spacing: 4) {
                         Text("Hey! I'm \(displayName) — tap me to pet!")
@@ -2385,6 +2389,7 @@ struct BuddyChatTabView: View {
                 Color.clear
                     .frame(height: 1)
                     .background(ChatScrollBottomAnchor(trigger: chatScrollTrigger))
+                }
             }
             .defaultScrollAnchor(.bottom)
 
