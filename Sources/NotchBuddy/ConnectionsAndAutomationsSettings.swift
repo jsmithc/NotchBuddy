@@ -502,7 +502,7 @@ struct AutomationsSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            note("Scheduled automations run Buddy automatically at your chosen time (with 3-hour wake-from-sleep catch-up), deliver a Notch Pill alert, and save the full result in Buddy chat.")
+            note("Scheduled automations run Buddy automatically at your chosen time (with 3-hour wake-from-sleep catch-up), deliver a Notch Pill alert, and save the full result in the Buddy conversation.")
 
             ForEach(state.automations.automations) { item in
                 automationCard(item)

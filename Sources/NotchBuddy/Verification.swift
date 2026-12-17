@@ -1,11 +1,44 @@
 import AppKit
+import EventKit
 import Foundation
 import SwiftUI
+
+private struct AppleReminderSnapshot: Hashable, Sendable {
+    let id: String
+    let title: String
+    let completed: Bool
+    let list: String
+}
+
+private struct AppleEventSnapshot: Hashable, Sendable {
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+    let calendar: String
+}
 
 @MainActor enum Verification {
     static func runIfRequested() -> Bool {
         setbuf(stdout, nil)
         let args = CommandLine.arguments
+        if args.contains("--verify-apple-organizers") {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let requestAccess = ProcessInfo.processInfo.environment["NOTCHBUDDY_APPLE_REQUEST_ACCESS"] == "1"
+            if requestAccess { app.activate(ignoringOtherApps: true) }
+            var liveDone = false
+            var liveOK = false
+            Task { @MainActor in
+                liveOK = await verifyAppleOrganizersLive(requestAccess: requestAccess)
+                liveDone = true
+            }
+            let deadline = Date().addingTimeInterval(requestAccess ? 600 : 30)
+            while !liveDone && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            precondition(liveDone, "Apple organizer live checks timed out")
+            precondition(liveOK, "Apple organizer live checks failed")
+            return true
+        }
         if args.contains("--verify-refinements") {
             setenv("NOTCHBUDDY_VERIFY", "1", 1)
             let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
@@ -131,6 +164,38 @@ import SwiftUI
             precondition(AgentPersona.assistant.rawValue == "Assistant")
             precondition(AgentPersona.allCases.map(\.rawValue) == ["Assistant", "Coder", "Concise"])
             precondition((try? JSONDecoder().decode(AgentPersona.self, from: Data("\"Chat\"".utf8))) == .assistant)
+            // No visible stale Chat mode labels; old saved Chat selections and titles migrate to Assistant.
+            precondition(!AgentPersona.allCases.contains { $0.rawValue.localizedCaseInsensitiveContains("chat") })
+            precondition(HomeActionKind.resumeChat.rawValue == "Last Conversation")
+            precondition(HomeActionKind.fromStored("Last Chat") == .resumeChat)
+            precondition(ChatSession().title == "New conversation" && ChatSession.isDefaultTitle("New Chat") && ChatSession.isDefaultTitle("New conversation"))
+            precondition(!SlashCommands.all.contains { $0.summary.localizedCaseInsensitiveContains("chat") })
+            precondition(!CommandPaletteCatalog.all().contains { command in
+                command.title.localizedCaseInsensitiveContains("chat") || command.subtitle.localizedCaseInsensitiveContains("chat")
+            })
+            precondition(!BuddySkillLibrary.all.contains { skill in
+                (skill.name + skill.summary + skill.example).localizedCaseInsensitiveContains("chat")
+            })
+            precondition(!WhatsNew.highlights.contains { item in
+                item.title.localizedCaseInsensitiveContains("chat mode") || item.detail.localizedCaseInsensitiveContains("chat mode")
+            })
+            func organizerProps(_ name: String) -> Set<String> {
+                guard let tool = AgentTools.openAIToolsSchema(for: .assistant).first(where: { ($0["function"] as? [String: Any])?["name"] as? String == name }),
+                      let function = tool["function"] as? [String: Any],
+                      let parameters = function["parameters"] as? [String: Any],
+                      let properties = parameters["properties"] as? [String: Any] else { return [] }
+                return Set(properties.keys)
+            }
+            let reminderSchemaProps = organizerProps("manage_reminders")
+            let calendarSchemaProps = organizerProps("manage_calendar")
+            let sharedOrganizerFields: Set<String> = ["action", "id", "title", "new_title", "match", "query", "date", "time", "notes"]
+            precondition(sharedOrganizerFields.isSubset(of: reminderSchemaProps) && sharedOrganizerFields.isSubset(of: calendarSchemaProps))
+            precondition(["priority", "list", "clear_due", "completed"].allSatisfy(reminderSchemaProps.contains))
+            precondition(["end_date", "end_time", "duration_minutes", "all_day", "location", "calendar"].allSatisfy(calendarSchemaProps.contains))
+            for persona in AgentPersona.allCases {
+                let prompt = PromptBuilder.systemPrompt(persona: persona, tier: .large, isLocalOrCluster: false, currentDateString: "test")
+                precondition(!prompt.localizedCaseInsensitiveContains("chat mode"))
+            }
             let organizerTools: Set<String> = ["manage_reminders", "manage_calendar", "manage_app"]
             precondition(organizerTools.allSatisfy(chatNames.contains) && organizerTools.allSatisfy(coderNames.contains))
             for persona in AgentPersona.allCases {
@@ -1696,6 +1761,393 @@ import SwiftUI
 
         state.stop()
         print("Rendered UI verification snapshots to \(path)")
+    }
+
+    // MARK: - Live Apple Reminders / Calendar tool verification
+
+    private static func pumpRunLoop(_ seconds: TimeInterval) {
+        CFRunLoopRunInMode(.defaultMode, seconds, false)
+    }
+
+    private static func appleAuthLabel(_ status: EKAuthorizationStatus) -> String {
+        switch status {
+        case .notDetermined: return "notDetermined"
+        case .restricted: return "restricted"
+        case .denied: return "denied"
+        case .fullAccess: return "fullAccess"
+        case .authorized: return "authorized"
+        case .writeOnly: return "writeOnly"
+        @unknown default: return "unknown(\(status.rawValue))"
+        }
+    }
+
+    private static func appleAccessGranted(_ status: EKAuthorizationStatus) -> Bool {
+        status == .fullAccess || status == .authorized
+    }
+
+    private static func requestAppleRemindersAccess() async {
+        let store = EKEventStore()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            store.requestFullAccessToReminders { @Sendable granted, error in
+                print("Apple Reminders access request: granted=\(granted), error=\(error?.localizedDescription ?? "none")")
+                cont.resume()
+            }
+        }
+    }
+
+    private static func requestAppleCalendarAccess() async {
+        let store = EKEventStore()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            store.requestFullAccessToEvents { @Sendable granted, error in
+                print("Apple Calendar access request: granted=\(granted), error=\(error?.localizedDescription ?? "none")")
+                cont.resume()
+            }
+        }
+    }
+
+    private static func extractToolID(from output: String) -> String? {
+        guard let range = output.range(of: "id: ") else { return nil }
+        let rest = output[range.upperBound...]
+        let end = rest.firstIndex(where: { $0 == "," || $0 == "\n" || $0 == " " }) ?? rest.endIndex
+        let value = String(rest[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.calendar = .current
+        df.timeZone = .current
+        df.dateFormat = "yyyy-MM-dd"
+        return df.string(from: date)
+    }
+
+    nonisolated private static func mapAppleReminders(_ rems: [EKReminder]?) -> [AppleReminderSnapshot] {
+        (rems ?? []).map { rem in
+            AppleReminderSnapshot(
+                id: rem.calendarItemIdentifier,
+                title: rem.title ?? "",
+                completed: rem.isCompleted,
+                list: rem.calendar.title
+            )
+        }
+    }
+
+    nonisolated private static func matchingAppleReminderIDs(_ rems: [EKReminder]?, marker: String) -> [String] {
+        (rems ?? []).filter {
+            ($0.title ?? "").contains(marker) || ($0.notes ?? "").contains(marker)
+        }.map { $0.calendarItemIdentifier }
+    }
+
+    private static func fetchAllAppleReminders() async -> [AppleReminderSnapshot] {
+        let store = EKEventStore()
+        let pred = store.predicateForReminders(in: nil)
+        return await withCheckedContinuation { cont in
+            store.fetchReminders(matching: pred) { @Sendable rems in
+                cont.resume(returning: mapAppleReminders(rems))
+            }
+        }
+    }
+
+    private static func fetchAppleEvents(start: Date, end: Date) -> [AppleEventSnapshot] {
+        let store = EKEventStore()
+        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+        return events.map { ev in
+            AppleEventSnapshot(
+                id: ev.eventIdentifier ?? "",
+                title: ev.title ?? "",
+                start: ev.startDate ?? Date.distantPast,
+                end: ev.endDate ?? Date.distantPast,
+                calendar: ev.calendar?.title ?? ""
+            )
+        }
+    }
+
+    private static func removeAppleTestItems(containing marker: String) async -> Int {
+        let store = EKEventStore()
+        let pred = store.predicateForReminders(in: nil)
+        let matchedIDs: [String] = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: pred) { @Sendable rems in
+                cont.resume(returning: matchingAppleReminderIDs(rems, marker: marker))
+            }
+        }
+        var removed = 0
+        for id in matchedIDs {
+            if let rem = store.calendarItem(withIdentifier: id) as? EKReminder {
+                do { try store.remove(rem, commit: true); removed += 1 } catch { print("Could not clean leftover reminder: \(error.localizedDescription)") }
+            }
+        }
+        let now = Date()
+        let events = store.events(matching: store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86400), end: now.addingTimeInterval(35 * 86400), calendars: nil))
+            .filter { ($0.title ?? "").contains(marker) || ($0.notes ?? "").contains(marker) }
+        for ev in events {
+            do { try store.remove(ev, span: .thisEvent, commit: true); removed += 1 } catch { print("Could not clean leftover event: \(error.localizedDescription)") }
+        }
+        return removed
+    }
+
+    private static func verifyAppleOrganizersLive(requestAccess: Bool) async -> Bool {
+        let initialReminder = EKEventStore.authorizationStatus(for: .reminder)
+        let initialCalendar = EKEventStore.authorizationStatus(for: .event)
+        print("Apple authorization before: Reminders=\(appleAuthLabel(initialReminder)), Calendar=\(appleAuthLabel(initialCalendar))")
+        if requestAccess {
+            if !appleAccessGranted(initialReminder) && (initialReminder == .notDetermined || initialReminder == .writeOnly) {
+                print("Requesting Apple Reminders full access...")
+                await requestAppleRemindersAccess()
+                pumpRunLoop(0.5)
+            }
+            if !appleAccessGranted(initialCalendar) && (initialCalendar == .notDetermined || initialCalendar == .writeOnly) {
+                print("Requesting Apple Calendar full access...")
+                await requestAppleCalendarAccess()
+                pumpRunLoop(0.5)
+            }
+        }
+        let reminderStatus = EKEventStore.authorizationStatus(for: .reminder)
+        let calendarStatus = EKEventStore.authorizationStatus(for: .event)
+        print("Apple authorization after: Reminders=\(appleAuthLabel(reminderStatus)), Calendar=\(appleAuthLabel(calendarStatus))")
+        guard appleAccessGranted(reminderStatus), appleAccessGranted(calendarStatus) else {
+            print("BLOCKED: Apple access is not granted (Reminders=\(appleAuthLabel(reminderStatus)), Calendar=\(appleAuthLabel(calendarStatus))). Allow NotchBuddy in System Settings → Privacy & Security, or run with NOTCHBUDDY_APPLE_REQUEST_ACCESS=1.")
+            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("nb-apple-fallback-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            let builtinReminders = RemindersController(builtInFileURL: tempDir.appendingPathComponent("built-in-reminders.json"))
+            if appleAccessGranted(reminderStatus) {
+                print("Reminders fallback check skipped because Apple Reminders is authorized.")
+                builtinReminders.stop()
+            } else {
+                let create = await builtinReminders.handleTool(arguments: ["action": "create", "title": "NotchBuddy Verify fallback reminder"], now: Date())
+                let listed = await builtinReminders.handleTool(arguments: ["action": "list"], now: Date())
+                let deleted = await builtinReminders.handleTool(arguments: ["action": "delete", "match": "NotchBuddy Verify fallback reminder"], now: Date())
+                builtinReminders.stop()
+                let ok = builtinReminders.usingBuiltIn && create.event.succeeded && create.output.localizedCaseInsensitiveContains("built-in") && listed.output.localizedCaseInsensitiveContains("built-in") && listed.output.contains("NotchBuddy Verify fallback reminder") && deleted.event.succeeded
+                print(ok ? "PASS: Reminders fallback to built-in works while Apple access is unavailable." : "FAIL: Reminders fallback failed. usingBuiltIn=\(builtinReminders.usingBuiltIn) create=\(create.output) list=\(listed.output) delete=\(deleted.output) status=\(builtinReminders.statusMessage)")
+            }
+            let builtinCalendar = CalendarMeetingController(builtInFileURL: tempDir.appendingPathComponent("built-in-calendar.json"))
+            if appleAccessGranted(calendarStatus) {
+                print("Calendar fallback check skipped because Apple Calendar is authorized.")
+                builtinCalendar.stop()
+            } else {
+                let now = Date()
+                let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now)!
+                let create = builtinCalendar.handleTool(arguments: ["action": "create", "title": "NotchBuddy Verify fallback event", "date": dayString(tomorrow), "time": "10:00", "duration_minutes": "30"], now: now)
+                let listed = builtinCalendar.handleTool(arguments: ["action": "list"], now: now)
+                let deleted = builtinCalendar.handleTool(arguments: ["action": "delete", "match": "NotchBuddy Verify fallback event"], now: now)
+                builtinCalendar.stop()
+                let ok = builtinCalendar.usingBuiltIn && create.event.succeeded && create.output.localizedCaseInsensitiveContains("built-in") && listed.output.localizedCaseInsensitiveContains("built-in") && listed.output.contains("NotchBuddy Verify fallback event") && deleted.event.succeeded
+                print(ok ? "PASS: Calendar fallback to built-in works while Apple access is unavailable." : "FAIL: Calendar fallback failed. usingBuiltIn=\(builtinCalendar.usingBuiltIn) create=\(create.output) list=\(listed.output) delete=\(deleted.output) status=\(builtinCalendar.statusMessage)")
+            }
+            return false
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("nb-apple-live-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let reminders = RemindersController(builtInFileURL: tempDir.appendingPathComponent("built-in-reminders.json"))
+        defer { reminders.stop() }
+        let calendar = CalendarMeetingController(builtInFileURL: tempDir.appendingPathComponent("built-in-calendar.json"))
+        defer { calendar.stop() }
+        guard reminders.isAuthorized && !reminders.usingBuiltIn else {
+            print("FAIL: RemindersController did not use Apple Reminders: \(reminders.statusMessage)")
+            return false
+        }
+        guard calendar.isAuthorized && !calendar.usingBuiltIn else {
+            print("FAIL: CalendarMeetingController did not use Apple Calendar: \(calendar.statusMessage)")
+            return false
+        }
+        print("Store check: \(reminders.statusMessage)")
+        print("Store check: \(calendar.statusMessage)")
+
+        let marker = "NotchBuddy Verify \(String(UUID().uuidString.prefix(8)))"
+        let now = Date()
+        let cal = Calendar.current
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
+        let tomorrowText = dayString(tomorrow)
+        let eventWindowStart = now.addingTimeInterval(-7 * 86400)
+        let eventWindowEnd = now.addingTimeInterval(35 * 86400)
+
+        let remindersBefore = await fetchAllAppleReminders()
+        let eventsBefore = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+        print("Apple baseline: \(remindersBefore.count) reminder(s), \(eventsBefore.count) calendar event(s) in check window.")
+
+        var failure: String?
+        var reminderID: String?
+        var eventID: String?
+        let reminderTitle = "\(marker) Reminder"
+        let reminderTitleUpdated = "\(marker) Reminder Updated"
+        let eventTitle = "\(marker) Event"
+        let eventTitleUpdated = "\(marker) Event Updated"
+        let eventLocation = "\(marker) Location"
+        let eventLocationUpdated = "\(marker) Updated Location"
+        let eventNotes = "\(marker) temporary event — safe to delete"
+        let eventNotesUpdated = "\(marker) updated notes"
+
+        // Reminders: create, list, modify, complete/reopen, list, delete, list.
+        let remCreate = await reminders.handleTool(arguments: [
+            "action": "create", "title": reminderTitle, "date": tomorrowText, "time": "09:15",
+            "notes": "\(marker) temporary reminder — safe to delete", "priority": "high"
+        ], now: now)
+        print("Apple reminder create: \(remCreate.event.succeeded ? "OK" : "FAIL") — \(remCreate.output)")
+        if remCreate.event.succeeded && remCreate.output.contains("Apple Reminders") {
+            reminderID = extractToolID(from: remCreate.output)
+        } else {
+            failure = "Apple reminder create failed or did not use Apple Reminders: \(remCreate.output)"
+        }
+        if failure == nil {
+            let list = await reminders.handleTool(arguments: ["action": "list"], now: now)
+            print("Apple reminder list: \(list.event.succeeded ? "OK" : "FAIL") — \(list.output.prefix(600))")
+            if !(list.event.succeeded && list.output.contains("Apple Reminders") && list.output.contains(reminderTitle) && list.output.contains("9:15 AM") && list.output.contains("priority: high")) {
+                failure = "Apple reminder list did not show the created reminder with title, time, and priority: \(list.output)"
+            }
+        }
+        if failure == nil {
+            let update = await reminders.handleTool(arguments: [
+                "action": "update", "match": reminderTitle, "new_title": reminderTitleUpdated,
+                "date": tomorrowText, "time": "10:45", "notes": "\(marker) updated notes", "priority": "low"
+            ], now: now)
+            print("Apple reminder update: \(update.event.succeeded ? "OK" : "FAIL") — \(update.output)")
+            if !(update.event.succeeded && update.output.contains("Apple Reminders") && update.output.contains(reminderTitleUpdated) && update.output.contains("10:45 AM") && update.output.contains("priority: low")) {
+                failure = "Apple reminder update failed or did not apply fields: \(update.output)"
+            }
+        }
+        if failure == nil {
+            let list = await reminders.handleTool(arguments: ["action": "list"], now: now)
+            if !(list.event.succeeded && list.output.contains(reminderTitleUpdated) && list.output.contains("10:45 AM") && list.output.contains("priority: low")) {
+                failure = "Apple reminder list after update did not show the new title, time, and priority: \(list.output)"
+            } else {
+                print("Apple reminder list after update: OK")
+            }
+        }
+        if failure == nil {
+            let complete = await reminders.handleTool(arguments: ["action": "complete", "match": reminderTitleUpdated], now: now)
+            let list = await reminders.handleTool(arguments: ["action": "list"], now: now)
+            if !(complete.event.succeeded && complete.output.contains("Apple Reminders") && !list.output.contains(reminderTitleUpdated)) {
+                failure = "Apple reminder complete did not remove it from open list: \(complete.output)"
+            } else {
+                print("Apple reminder complete: OK")
+            }
+            let reopen = await reminders.handleTool(arguments: ["action": "uncomplete", "match": reminderTitleUpdated], now: now)
+            let list2 = await reminders.handleTool(arguments: ["action": "list"], now: now)
+            if failure == nil && !(reopen.event.succeeded && reopen.output.contains("Apple Reminders") && list2.output.contains(reminderTitleUpdated)) {
+                failure = "Apple reminder uncomplete did not restore it to open list: \(reopen.output)"
+            } else if failure == nil {
+                print("Apple reminder uncomplete: OK")
+            }
+        }
+        if failure == nil {
+            let delete = await reminders.handleTool(arguments: ["action": "delete", "id": reminderID ?? "", "match": reminderTitleUpdated], now: now)
+            print("Apple reminder delete: \(delete.event.succeeded ? "OK" : "FAIL") — \(delete.output)")
+            if !(delete.event.succeeded && delete.output.contains("Apple Reminders")) {
+                failure = "Apple reminder delete failed: \(delete.output)"
+            }
+        }
+        if failure == nil {
+            let list = await reminders.handleTool(arguments: ["action": "list"], now: now)
+            if list.output.contains(marker) {
+                failure = "Apple reminder was still present after delete: \(list.output)"
+            } else {
+                print("Apple reminder list after delete: OK (not present)")
+            }
+        }
+
+        // Calendar: create, list, modify, list, delete, list.
+        if failure == nil {
+            let create = calendar.handleTool(arguments: [
+                "action": "create", "title": eventTitle, "date": tomorrowText, "time": "11:00",
+                "duration_minutes": "30", "notes": eventNotes, "location": eventLocation
+            ], now: now)
+            print("Apple calendar create: \(create.event.succeeded ? "OK" : "FAIL") — \(create.output)")
+            if create.event.succeeded && create.output.contains("Apple Calendar") {
+                eventID = extractToolID(from: create.output)
+            } else {
+                failure = "Apple calendar create failed or did not use Apple Calendar: \(create.output)"
+            }
+        }
+        if failure == nil {
+            let list = calendar.handleTool(arguments: ["action": "list"], now: now)
+            print("Apple calendar list: \(list.event.succeeded ? "OK" : "FAIL") — \(list.output.prefix(600))")
+            if !(list.event.succeeded && list.output.contains("Apple Calendar") && list.output.contains(eventTitle) && list.output.contains(eventLocation) && list.output.contains(marker)) {
+                failure = "Apple calendar list did not show the created event with title, location, and notes: \(list.output)"
+            }
+        }
+        if failure == nil {
+            let update = calendar.handleTool(arguments: [
+                "action": "update", "match": eventTitle, "new_title": eventTitleUpdated,
+                "date": tomorrowText, "time": "12:15", "end_time": "13:00",
+                "location": eventLocationUpdated, "notes": eventNotesUpdated
+            ], now: now)
+            print("Apple calendar update: \(update.event.succeeded ? "OK" : "FAIL") — \(update.output)")
+            if !(update.event.succeeded && update.output.contains("Apple Calendar") && update.output.contains(eventTitleUpdated) && update.output.contains(eventLocationUpdated) && update.output.contains(eventNotesUpdated)) {
+                failure = "Apple calendar update failed or did not apply fields: \(update.output)"
+            }
+        }
+        if failure == nil {
+            let list = calendar.handleTool(arguments: ["action": "list"], now: now)
+            if !(list.event.succeeded && list.output.contains(eventTitleUpdated) && list.output.contains(eventLocationUpdated) && list.output.contains(eventNotesUpdated)) {
+                failure = "Apple calendar list after update did not show new title, location, and notes: \(list.output)"
+            } else {
+                print("Apple calendar list after update: OK")
+            }
+        }
+        if failure == nil, let eventID, !eventID.isEmpty {
+            let store = EKEventStore()
+            if let stored = store.event(withIdentifier: eventID) {
+                let startComps = cal.dateComponents([.hour, .minute], from: stored.startDate ?? .distantPast)
+                let endComps = cal.dateComponents([.hour, .minute], from: stored.endDate ?? .distantPast)
+                if !(startComps.hour == 12 && startComps.minute == 15 && endComps.hour == 13 && endComps.minute == 0 && stored.title == eventTitleUpdated && stored.location == eventLocationUpdated && stored.notes == eventNotesUpdated) {
+                    failure = "Stored Apple Calendar event fields did not match the update (start \(String(describing: startComps)), end \(String(describing: endComps)), title \(stored.title ?? "nil"), location \(stored.location ?? "nil"), notes \(stored.notes ?? "nil"))"
+                } else {
+                    print("Apple calendar stored fields after update: OK")
+                }
+            } else {
+                failure = "Created Apple Calendar event id could not be read back: \(eventID)"
+            }
+        } else if failure == nil {
+            failure = "Created Apple Calendar event id was missing: \(eventID ?? "nil")"
+        }
+        if failure == nil {
+            let delete = calendar.handleTool(arguments: ["action": "delete", "id": eventID ?? "", "match": eventTitleUpdated], now: now)
+            print("Apple calendar delete: \(delete.event.succeeded ? "OK" : "FAIL") — \(delete.output)")
+            if !(delete.event.succeeded && delete.output.contains("Apple Calendar")) {
+                failure = "Apple calendar delete failed: \(delete.output)"
+            }
+        }
+        if failure == nil {
+            let list = calendar.handleTool(arguments: ["action": "list"], now: now)
+            if list.output.contains(marker) {
+                failure = "Apple calendar event was still present after delete: \(list.output)"
+            } else {
+                print("Apple calendar list after delete: OK (not present)")
+            }
+        }
+
+        // Always remove any test item left by an earlier failure before comparing snapshots.
+        pumpRunLoop(0.3)
+        let leftovers = await removeAppleTestItems(containing: marker)
+        if leftovers > 0 { print("Safety cleanup removed \(leftovers) leftover test item(s).") }
+        pumpRunLoop(0.4)
+
+        let remindersAfter = await fetchAllAppleReminders()
+        let eventsAfter = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+        let remindersMatch = Set(remindersBefore) == Set(remindersAfter)
+        let eventsMatch = Set(eventsBefore) == Set(eventsAfter)
+        if !remindersMatch {
+            let added = Set(remindersAfter).subtracting(Set(remindersBefore))
+            let missing = Set(remindersBefore).subtracting(Set(remindersAfter))
+            print("Apple reminders changed: added=\(added.map(\.title)), missing=\(missing.map(\.title))")
+        }
+        if !eventsMatch {
+            let added = Set(eventsAfter).subtracting(Set(eventsBefore))
+            let missing = Set(eventsBefore).subtracting(Set(eventsAfter))
+            print("Apple calendar changed: added=\(added.map(\.title)), missing=\(missing.map(\.title))")
+        }
+        if failure == nil && !remindersMatch { failure = "Apple Reminders did not return to its baseline after delete." }
+        if failure == nil && !eventsMatch { failure = "Apple Calendar did not return to its baseline after delete." }
+        if let failure {
+            print("FAIL: \(failure)")
+            return false
+        }
+        print("PASS: Apple Reminders and Apple Calendar real tool path — created, listed, modified, listed, deleted \(marker); databases match baseline (\(remindersAfter.count) reminders, \(eventsAfter.count) events in window).")
+        return true
     }
 }
 

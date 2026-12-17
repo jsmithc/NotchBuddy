@@ -80,7 +80,7 @@ enum DiagnosticsReport {
             "Next meeting: \(meeting)",
             "Open reminders: \(state.reminders.incompleteCount)",
             "Saved memories: \(state.memory.facts.count)",
-            "Chat sessions: \(state.aiChat.sessions.count)",
+            "Conversation sessions: \(state.aiChat.sessions.count)",
             "Proactive alerts: meeting=\(state.prefs.proactiveMeetingAlert ? "on" : "off"), reminders=\(state.prefs.proactiveReminderAlert ? "on" : "off"), battery=\(state.prefs.proactiveBatteryAlert ? "on" : "off")",
             "",
             "Recent log",

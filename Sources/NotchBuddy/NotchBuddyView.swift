@@ -524,7 +524,7 @@ struct NotchBuddyView: View {
                                 BuddyWingProgressView(progress: progress, color: petColor)
                             }
                             .buttonStyle(.plain)
-                            .help("Open Buddy chat")
+                            .help("Open Buddy conversation")
                         } else if let meeting = wingMeeting {
                             Button { state.calendar.togglePreflightPill() } label: {
                                 HStack(spacing: 4) {

@@ -342,7 +342,7 @@ struct CustomizeTabView: View {
                 field("Model ID", text: Binding(get: { state.prefs.aiModel }, set: { state.prefs.aiModel = $0 }))
             }
             if state.prefs.aiProvider == .anthropic {
-                note("Use an Anthropic API key for chat inside Buddy. Organization OAuth needs a registered application and backend.")
+                note("Use an Anthropic API key for conversation inside Buddy. Organization OAuth needs a registered application and backend.")
             }
             if state.prefs.aiProvider == .webBrowser {
                 Button("Open \(state.prefs.webAgent.rawValue)") { NSWorkspace.shared.open(state.prefs.webAgent.signInURL) }
@@ -466,7 +466,7 @@ struct CustomizeTabView: View {
             Picker("Maximum context", selection: Binding(get: { state.prefs.localContext }, set: { state.prefs.localContext = $0 })) {
                 Text("32K").tag(32768); Text("64K").tag(65536)
             }.font(.system(size: 11))
-            note("Coder uses the full window, Assistant uses 1/4, and Concise uses 1/2. /effort low, med, or high overrides this per chat for Local and Lapis API models.")
+            note("Coder uses the full window, Assistant uses 1/4, and Concise uses 1/2. /effort low, med, or high overrides this per conversation for Local and Lapis API models.")
             Picker("Release local memory after", selection: Binding(get: { state.prefs.localIdleSeconds }, set: { state.prefs.localIdleSeconds = $0 })) {
                 Text("1 minute idle").tag(60.0); Text("5 minutes idle").tag(300.0); Text("15 minutes idle").tag(900.0)
             }.font(.system(size: 11))

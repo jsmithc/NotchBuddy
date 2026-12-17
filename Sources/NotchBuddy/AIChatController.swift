@@ -45,6 +45,10 @@ struct ChatMessage: Identifiable, Equatable, Codable {
 }
 
 struct ChatSession: Identifiable, Codable {
+    static let defaultTitle = "New conversation"
+    static func isDefaultTitle(_ title: String) -> Bool {
+        title == defaultTitle || title == "New Chat" || title == "New chat"
+    }
     let id: UUID
     var title: String
     var messages: [ChatMessage] = []
@@ -65,7 +69,7 @@ struct ChatSession: Identifiable, Codable {
         case id, title, messages, draft, pendingAttachment, persona, effort, createdAt, updatedAt
     }
 
-    init(id: UUID = UUID(), title: String = "New Chat", persona: AgentPersona = .assistant) {
+    init(id: UUID = UUID(), title: String = ChatSession.defaultTitle, persona: AgentPersona = .assistant) {
         self.id = id
         self.title = title
         self.persona = persona
@@ -306,7 +310,13 @@ final class AIChatController {
         self.sessions = [initial]
         self.activeSessionID = initial.id
         if let data = try? Data(contentsOf: archiveURL), var restored = try? JSONDecoder().decode([ChatSession].self, from: data), !restored.isEmpty {
-            for idx in restored.indices { restored[idx].isSending = false; restored[idx].activeToolStatus = nil; restored[idx].activeToolKind = nil; restored[idx].loadingStatus = nil }
+            for idx in restored.indices {
+                restored[idx].isSending = false
+                restored[idx].activeToolStatus = nil
+                restored[idx].activeToolKind = nil
+                restored[idx].loadingStatus = nil
+                if ChatSession.isDefaultTitle(restored[idx].title) { restored[idx].title = ChatSession.defaultTitle }
+            }
             self.sessions = restored
             self.activeSessionID = restored[0].id
         }
@@ -359,7 +369,7 @@ final class AIChatController {
         sessions[idx].loadingStatus = nil
         sessions[idx].isSending = false
         sessions[idx].isStreamingText = false
-        sessions[idx].title = "New Chat"
+        sessions[idx].title = ChatSession.defaultTitle
         sessions[idx].updatedAt = Date()
     }
 
@@ -413,7 +423,7 @@ final class AIChatController {
 
     private func appendLocalCommandExchange(sessionID: UUID, raw: String, reply: String, event: ToolEvent) {
         guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
-        if sessions[idx].messages.isEmpty || sessions[idx].title == "New Chat" {
+        if sessions[idx].messages.isEmpty || ChatSession.isDefaultTitle(sessions[idx].title) {
             sessions[idx].title = Self.makeTitle(from: raw, attachmentName: nil)
         }
         sessions[idx].pendingAttachment = nil
@@ -444,7 +454,7 @@ final class AIChatController {
             )
         case "effort":
             guard let effortIdx = sessions.firstIndex(where: { $0.id == sessionID }) else {
-                return ToolExecutionResult(output: "This chat is no longer available.", event: ToolEvent(toolName: "run_chat_command", summary: "Missing chat", succeeded: false))
+                return ToolExecutionResult(output: "This conversation is no longer available.", event: ToolEvent(toolName: "run_chat_command", summary: "Missing conversation", succeeded: false))
             }
             if trimmedArgs.isEmpty {
                 let current = sessions[effortIdx]
@@ -581,24 +591,24 @@ final class AIChatController {
             appendLocalCommandExchange(
                 sessionID: newID,
                 raw: "/new",
-                reply: "Started a new chat. The previous conversation is saved in your chat list.",
-                event: ToolEvent(toolName: "run_chat_command", summary: "Started a new chat", succeeded: true)
+                reply: "Started a new conversation. The previous conversation is saved in your conversation list.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Started a new conversation", succeeded: true)
             )
             return ToolExecutionResult(
-                output: "Started a new chat.",
-                event: ToolEvent(toolName: "run_chat_command", summary: "Started a new chat", succeeded: true)
+                output: "Started a new conversation.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Started a new conversation", succeeded: true)
             )
         case "clear":
             if let idx = sessions.firstIndex(where: { $0.id == sessionID }) {
                 let keep = keepPlaceholderID.flatMap { id in sessions[idx].messages.first(where: { $0.id == id }) }
                 sessions[idx].messages.removeAll()
                 if let keep { sessions[idx].messages.append(keep) }
-                sessions[idx].title = "New Chat"
+                sessions[idx].title = ChatSession.defaultTitle
                 sessions[idx].updatedAt = Date()
             }
             return ToolExecutionResult(
-                output: "Cleared this chat's messages.",
-                event: ToolEvent(toolName: "run_chat_command", summary: "Cleared chat", succeeded: true)
+                output: "Cleared this conversation's messages.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Cleared conversation", succeeded: true)
             )
         default:
             return await executeSlashCommand(name: parsed.command.name, args: parsed.args, prefs: prefs, sessionID: sessionID)
@@ -680,7 +690,7 @@ final class AIChatController {
     private static func makeTitle(from prompt: String, attachmentName: String?) -> String {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return attachmentName ?? "New Chat"
+            return attachmentName ?? ChatSession.defaultTitle
         }
         let singleLine = trimmed.replacingOccurrences(of: "\n", with: " ")
         if singleLine.count <= 30 { return singleLine }
@@ -699,7 +709,7 @@ final class AIChatController {
         sessions[sessionIdx].draft = ""
 
         let userDisplay = prompt.isEmpty ? "Analyze attached \(attachment?.name ?? "file")" : prompt
-        if sessions[sessionIdx].messages.isEmpty || sessions[sessionIdx].title == "New Chat" {
+        if sessions[sessionIdx].messages.isEmpty || ChatSession.isDefaultTitle(sessions[sessionIdx].title) {
             sessions[sessionIdx].title = Self.makeTitle(from: userDisplay, attachmentName: attachment?.name)
         }
         sessions[sessionIdx].messages.append(ChatMessage(role: .user, text: userDisplay, attachmentName: attachment?.name, timestamp: Date()))

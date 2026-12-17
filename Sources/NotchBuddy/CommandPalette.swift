@@ -27,12 +27,12 @@ enum CommandPaletteCatalog {
         for tab in BuddyTab.mainTabs {
             let subtitle: String
             switch tab {
-            case .home: subtitle = "Quick actions and quick chat"
+            case .home: subtitle = "Quick actions and quick conversation"
             case .calendar: subtitle = "Events and reminders"
             case .audio: subtitle = "Now playing and audio controls"
             case .clipboard: subtitle = "Clipboard history"
             case .files: subtitle = "Drop folders, cache, and smart actions"
-            case .buddy: subtitle = "Full Buddy chat"
+            case .buddy: subtitle = "Full Buddy conversation"
             case .tools: subtitle = "Scratchpad, timer, and mirror"
             default: subtitle = "Open page"
             }
@@ -103,7 +103,7 @@ enum CommandPaletteCatalog {
         ))
         items.append(PaletteCommand(
             id: "action-new-chat",
-            title: "New Buddy chat",
+            title: "New Buddy conversation",
             subtitle: "Start a fresh conversation",
             icon: "plus.bubble",
             keywords: "new chat buddy conversation",
@@ -112,7 +112,7 @@ enum CommandPaletteCatalog {
         items.append(PaletteCommand(
             id: "action-buddy-window",
             title: "Open Buddy window",
-            subtitle: "Full chat window",
+            subtitle: "Full Buddy window",
             icon: "macwindow",
             keywords: "buddy window chat open",
             action: .openBuddyWindow

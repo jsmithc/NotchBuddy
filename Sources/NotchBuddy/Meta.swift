@@ -21,8 +21,8 @@ enum BuddySkillLibrary {
         BuddySkill(id: "memory", name: "Long-term memory", summary: "Save, list, and forget facts you want Buddy to keep.", example: "\"/remember I prefer short answers\"", icon: "brain"),
         BuddySkill(id: "automations", name: "Scheduled automations", summary: "Create, edit, pause, or delete recurring briefings and prompts.", example: "\"Every weekday at 8:00 send me a morning brief\"", icon: "clock.badge.checkmark"),
         BuddySkill(id: "style", name: "Buddy style design", summary: "Design and equip a new animated companion style.", example: "\"Be a neon cyber fox\"", icon: "paintbrush"),
-        BuddySkill(id: "commands", name: "Slash commands", summary: "Run built-in chat actions with / commands from chat or tools.", example: "\"/help\"", icon: "terminal"),
-        BuddySkill(id: "clipboard", name: "Clipboard", summary: "Read the copied text and reuse it in chat.", example: "\"/clipboard\" or \"summarize what I copied\"", icon: "doc.on.clipboard")
+        BuddySkill(id: "commands", name: "Slash commands", summary: "Run built-in slash commands from Buddy or tools.", example: "\"/help\"", icon: "terminal"),
+        BuddySkill(id: "clipboard", name: "Clipboard", summary: "Read the copied text and reuse it in a message.", example: "\"/clipboard\" or \"summarize what I copied\"", icon: "doc.on.clipboard")
     ]
 
     static func helpText() -> String {
@@ -34,14 +34,15 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.3"
+    static let version = "2.3.4"
     static let highlights: [(title: String, detail: String)] = [
-        ("Assistant mode", "Chat mode is now Assistant mode. The name shows what Buddy can do: talk, use tools, and finish everyday tasks."),
+        ("Assistant everywhere", "The mode picker, sidebar, settings, tool descriptions, and empty states now say Assistant. Old saved default-mode selections open as Assistant."),
+        ("Assistant mode", "The default mode is now named Assistant. The name shows what Buddy can do: talk, use tools, and finish everyday tasks."),
         ("Reminders with Apple or built-in storage", "Buddy can list, add, change, complete, reopen, and delete reminders. It uses Apple Reminders when connected and built-in reminders when not."),
         ("Calendar with Apple or built-in storage", "Buddy can list, add, move, rename, and delete events with the same date, time, notes, and location fields."),
         ("Open and close apps", "Buddy can open, close, or list Mac apps. Ask for a close with force if an app is stuck."),
-        ("Clear Buddy chat layout", "The New chat and Expand pill sits above the conversation. Messages never scroll under it."),
-        ("Slash commands everywhere", "Type / in home quick chat or full Buddy chat. Tab completes the first option, arrows choose, Enter sends what you typed."),
+        ("Clear Buddy layout", "The New conversation and Expand pill sits above the conversation. Messages never scroll under it."),
+        ("Slash commands everywhere", "Type / in the Home quick conversation or full Buddy conversation. Tab completes the first option, arrows choose, Enter sends what you typed."),
         ("Buddy memory and automations", "Ask Buddy to remember facts or run recurring briefings. Manage them in Customize."),
         ("General settings & updates", "Customize → General has version, update status, automatic checks, install, and release notes.")
     ]

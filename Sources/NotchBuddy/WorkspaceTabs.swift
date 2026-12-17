@@ -168,7 +168,7 @@ struct HomeTabView: View {
         case .github:
             return ("GitHub", "chevron.left.forwardslash.chevron.right", .purple, activeLiveWidget == .github)
         case .resumeChat:
-            return ("Last Chat", "bubble.left.fill", accent, false)
+            return ("Last Conversation", "bubble.left.fill", accent, false)
         case .help:
             return ("Help", "questionmark.circle.fill", .blue, false)
         }
@@ -405,7 +405,7 @@ struct HomeTabView: View {
                     }
                 }
             } else {
-                Text(compact ? "Quick chat with \(state.prefs.buddyName)" : "A fresh conversation, whenever you need one.")
+                Text(compact ? "Quick conversation with \(state.prefs.buddyName)" : "A fresh conversation, whenever you need one.")
                     .font(.system(size: compact ? 10.5 : 11))
                     .foregroundStyle(.white.opacity(0.48))
                     .lineLimit(2)
@@ -506,11 +506,11 @@ struct HomeTabView: View {
                 size: compact ? 22 : 28,
                 interactive: false
             )
-            Text(compact ? state.prefs.buddyName : "Chat with \(state.prefs.buddyName) (\(model))")
+            Text(compact ? state.prefs.buddyName : "\(state.prefs.buddyName) (\(model))")
                 .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help("Chat with \(state.prefs.buddyName) (\(model))")
+                .help("\(state.prefs.buddyName) (\(model))")
             Spacer(minLength: 0)
             if let id = quickSessionID {
                 Button { state.aiChat.selectChat(id); state.openBuddyWindow() } label: {
@@ -526,7 +526,7 @@ struct HomeTabView: View {
                 Image(systemName: session == nil ? "plus.bubble" : "xmark")
                     .font(.system(size: compact ? 10.5 : 11.5))
             }
-            .help(session == nil ? "New quick chat" : "Close quick chat")
+            .help(session == nil ? "New quick conversation" : "Close quick conversation")
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white.opacity(0.9))
@@ -1776,7 +1776,7 @@ struct BuddyChatTabView: View {
                             .background(showPetStudio ? petColor.opacity(0.35) : Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help(showPetStudio ? "Back to chat" : "Customize Buddy style")
+                    .help(showPetStudio ? "Back to conversation" : "Customize Buddy style")
                     Spacer(minLength: 0)
                 }
 
@@ -2091,7 +2091,7 @@ struct BuddyChatTabView: View {
                         }
                     }
                 } else {
-                    Text("Tip: Tell \(displayName) in chat to design a custom look (e.g. \"Be a neon cyber fox!\")")
+                    Text("Tip: Tell \(displayName) in a message to design a custom look (e.g. \"Be a neon cyber fox!\")")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.white.opacity(0.5))
                 }
@@ -2234,12 +2234,12 @@ struct BuddyChatTabView: View {
                 }
             }
             Divider()
-            Button("Delete this chat", role: .destructive) { state.aiChat.deleteActiveChat() }
+            Button("Delete this conversation", role: .destructive) { state.aiChat.deleteActiveChat() }
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "bubble.left.and.bubble.right")
                     .font(.system(size: 9, weight: .semibold))
-                Text(state.aiChat.activeSession?.title ?? "New chat")
+                Text(state.aiChat.activeSession?.title ?? "New conversation")
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
@@ -2253,7 +2253,7 @@ struct BuddyChatTabView: View {
         }
         .menuStyle(.borderlessButton)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help("Switch or delete chat sessions")
+        .help("Switch or delete conversations")
     }
 
     private var personaPickerMenu: some View {
@@ -2299,7 +2299,7 @@ struct BuddyChatTabView: View {
                     .frame(width: 22, height: 20)
                     .contentShape(Rectangle())
             }
-            .help("New chat")
+            .help("New conversation")
             Button {
                 state.openBuddyWindow()
             } label: {
@@ -2481,7 +2481,7 @@ struct BuddyChatTabView: View {
                         .background(state.voice.phase == .listening ? Color.red.opacity(0.85) : Color.white.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help(state.voice.phase == .listening ? "Stop listening & send" : "Voice chat (or hold MacBook Mic key F5)")
+                .help(state.voice.phase == .listening ? "Stop listening & send" : "Voice input (or hold MacBook Mic key F5)")
 
                 CommandInputField(
                     text: Binding(

@@ -31,9 +31,9 @@ final class LocalModelRuntime {
         }
         guard activeRequests == 0 else {
             if activeModelPath == path, activeContext != requestedContext {
-                throw Self.failure("Another local chat is using \(AgentContextBudget.label(tokens: activeContext)) context. Wait for it to finish before changing context size.")
+                throw Self.failure("Another local conversation is using \(AgentContextBudget.label(tokens: activeContext)) context. Wait for it to finish before changing context size.")
             }
-            throw Self.failure("Wait for the other local chat to finish before switching models.")
+            throw Self.failure("Wait for the other local conversation to finish before switching models.")
         }
         unload()
         let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path))

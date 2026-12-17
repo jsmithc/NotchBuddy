@@ -60,10 +60,14 @@ enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
     case reminders = "Reminders"
     case gmail = "Gmail"
     case github = "GitHub"
-    case resumeChat = "Last Chat"
+    case resumeChat = "Last Conversation"
     case help = "Help"
 
     var id: String { rawValue }
+
+    static func fromStored(_ raw: String) -> HomeActionKind? {
+        HomeActionKind(rawValue: raw == "Last Chat" ? "Last Conversation" : raw)
+    }
 
     var icon: String {
         switch self {
@@ -566,7 +570,7 @@ final class BuddyPreferences {
         self.followActiveScreen = d.object(forKey: "nb.followActiveScreen") as? Bool ?? false
         self.hideInFullscreen = d.object(forKey: "nb.hideInFullscreen") as? Bool ?? true
         if let savedActions = d.stringArray(forKey: "nb.homeActions") {
-            let parsed = savedActions.compactMap(HomeActionKind.init(rawValue:))
+            let parsed = savedActions.compactMap(HomeActionKind.fromStored)
             self.homeActions = parsed.count == 4 ? parsed : HomeActionKind.defaultFour
         } else {
             self.homeActions = HomeActionKind.defaultFour

@@ -220,7 +220,7 @@ struct HomeLiveWidgetDetailCard: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
             }
-            .help("Back to Buddy quick chat")
+            .help("Back to Buddy quick conversation")
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white.opacity(0.82))

@@ -744,7 +744,7 @@ enum AgentTools {
         - enable/disable/delete: action="enable" or "disable" or "delete", title or id
         """)
         sections.append("""
-        Chat slash-command skill (`run_chat_command`, call with the same tool-call format; argument command="..."): run the same actions as the user's / commands — /help, /new, /clear, /effort <low|med|high>, /time, /clipboard, /search <query>, /fetch <url>, /screen, /calc <expr>, /timer <minutes>, /mute, /unmute, /automations, /meeting, /remind <text>, /snap <left|right|max>, /remember <fact>, /memory, /skills.
+        Slash-command skill (`run_chat_command`, call with the same tool-call format; argument command="..."): run the same actions as the user's / commands — /help, /new, /clear, /effort <low|med|high>, /time, /clipboard, /search <query>, /fetch <url>, /screen, /calc <expr>, /timer <minutes>, /mute, /unmute, /automations, /meeting, /remind <text>, /snap <left|right|max>, /remember <fact>, /memory, /skills.
         """)
         sections.append("""
         Long-term memory tools (call with the same tool-call format): `remember_fact` (argument fact) when the user asks you to remember something; `list_memories` (no arguments) when they ask what you remember; `forget_fact` (argument query) when they ask you to forget something. Saved memories are shown in your system context.

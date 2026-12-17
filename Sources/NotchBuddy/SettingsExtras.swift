@@ -11,7 +11,7 @@ struct MemorySettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("Facts Buddy keeps in mind between chats. Stored only on this Mac. You can edit or delete any item.")
+            Text("Facts Buddy keeps in mind between conversations. Stored only on this Mac. You can edit or delete any item.")
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.5))
                 .fixedSize(horizontal: false, vertical: true)
@@ -28,7 +28,7 @@ struct MemorySettingsView: View {
                 Text(status).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.55))
             }
             if state.memory.facts.isEmpty {
-                Text("No saved memories yet. You can also say \"remember ...\" or use /remember <fact> in chat.")
+                Text("No saved memories yet. You can also say \"remember ...\" or use /remember <fact> in a message.")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.5))
                     .fixedSize(horizontal: false, vertical: true)
@@ -129,7 +129,7 @@ struct PermissionsSettingsView: View {
             permissionRow(
                 icon: "mic.fill",
                 title: "Microphone",
-                detail: "Needed for voice chat with Buddy.",
+                detail: "Needed for voice input with Buddy.",
                 ok: state.voice.micAuthorized,
                 primaryTitle: "Enable Mic & Speech",
                 primary: { state.voice.requestVoicePermissions() },
@@ -250,7 +250,7 @@ struct HelpSettingsView: View {
                     }
                 }
             }
-            note("In quick chat, type / for inline suggestions. In full Buddy chat, type / for the popup list. Tab completes the first option, Left/Right choose, Enter sends what you typed.")
+            note("In the quick conversation, type / for inline suggestions. In the full Buddy conversation, type / for the popup list. Tab completes the first option, Left/Right choose, Enter sends what you typed.")
 
             Divider().overlay(.white.opacity(0.1))
             subheading("Keyboard shortcuts")
@@ -259,7 +259,7 @@ struct HelpSettingsView: View {
                 shortcutRow("⌥ ⇧ V", "Open Clipboard history")
                 shortcutRow("⌥ ⇧ B", "Selection quick actions")
                 shortcutRow("⌥ ⇧ P", "Command palette")
-                shortcutRow("Hold F5", "Push-to-talk voice chat")
+                shortcutRow("Hold F5", "Push-to-talk voice input")
             }
 
             Divider().overlay(.white.opacity(0.1))
@@ -281,7 +281,7 @@ struct HelpSettingsView: View {
 
             Divider().overlay(.white.opacity(0.1))
             subheading("Report a problem")
-            note("Diagnostics include version, permission states, and the recent log. They never include API keys or chat text.")
+            note("Diagnostics include version, permission states, and the recent log. They never include API keys or conversation text.")
             HStack(spacing: 6) {
                 Button("Copy diagnostics") {
                     DiagnosticsReport.copy(DiagnosticsReport.build(state: state))
