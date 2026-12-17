@@ -19,6 +19,20 @@ import SwiftUI
             }
             state.showMirror = true
             precondition(state.currentExpandedHeight == 234)
+            // Idle return to Home: resume the last tab only within the 30-second window.
+            precondition(state.resumeTabWindow == 30)
+            let collapseTime = Date()
+            precondition(BuddyState.canResumeTab(lastCollapsedAt: nil, now: collapseTime, window: state.resumeTabWindow) == false)
+            precondition(BuddyState.canResumeTab(lastCollapsedAt: collapseTime, now: collapseTime.addingTimeInterval(29.9), window: state.resumeTabWindow))
+            precondition(!BuddyState.canResumeTab(lastCollapsedAt: collapseTime, now: collapseTime.addingTimeInterval(30.1), window: state.resumeTabWindow))
+            state.isExpanded = true
+            state.selectedTab = .buddy
+            state.toggleExpanded()
+            precondition(!state.isExpanded)
+            state.expand()
+            precondition(state.isExpanded && state.selectedTab == .buddy)
+            state.isExpanded = false
+            state.selectedTab = .home
             state.stop()
             let args = ["name": "Mint Sprout", "body_shape": "round", "top_feature": "sprout", "eye_style": "kawaii", "icon_shape": "squircle", "icon_feature": "sprout", "icon_face": "dots"]
             let style = CustomBuddyStyle.from(arguments: args)
@@ -70,6 +84,25 @@ import SwiftUI
             precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: .low) == 8192)
             precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: .med) == 16384)
             precondition(AgentEffort.parse("low") == .low && AgentEffort.parse("medium") == .med && AgentEffort.parse("full") == .high)
+            precondition(AgentContextBudget.summary(maximum: 32768, persona: .assistant, override: nil) == "Low · 8K of 32K")
+            precondition(AgentContextBudget.summary(maximum: 32768, persona: .concise, override: nil) == "Med · 16K of 32K")
+            precondition(AgentContextBudget.summary(maximum: 32768, persona: .coder, override: nil) == "High · 32K of 32K")
+
+            // Local-stream crash hardening: every partial prefix must parse without crashing.
+            let lt = "\u{003C}"
+            let streamSample = "Plan " + lt + "think" + ">reason " + lt + "tool_call" + ">{\"name\":\"read_file\",\"arguments\":{\"path\":\"a\"}}" + lt + "/tool_call" + lt + "/think" + "> Done " + lt + "think" + ">late"
+            for n in 0...streamSample.count {
+                let prefix = String(streamSample.prefix(n))
+                _ = AgentTools.visibleStreamingText(from: prefix)
+                _ = AgentTools.stripToolCallMarkup(from: prefix)
+                _ = AgentTools.parseTextToolCalls(from: prefix)
+            }
+            let mdSample = "# Title\n\n- item\n  continued\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```swift\nprint(1)\n```\n> quote\n"
+            for n in 0...mdSample.count {
+                _ = ChatMarkdownParser.parse(String(mdSample.prefix(n)))
+            }
+            precondition(AgentTools.parseTodos(#"[{"content":"Inspect","status":"completed"}]"#).count == 1)
+            precondition(AgentTools.parseTodos("[ ] one\n[~] two\n[x] three").map(\.status) == ["pending", "in_progress", "completed"])
 
             // Streaming-only talking mood check
             let moodChat = AIChatController()
@@ -92,7 +125,7 @@ import SwiftUI
             // Coder harness + screen tool verification
             let coderNames = Set(AgentTools.openAIToolsSchema(for: .coder).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
             let chatNames = Set(AgentTools.openAIToolsSchema(for: .assistant).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
-            precondition(["list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "capture_screen", "manage_automations"].allSatisfy(coderNames.contains))
+            precondition(["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write", "capture_screen", "manage_automations"].allSatisfy(coderNames.contains))
             precondition(chatNames.contains("capture_screen") && chatNames.contains("manage_automations") && !chatNames.contains("run_shell"))
             let parsedAutomationCall = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_automations","arguments":{"action":"create","title":"Daily News","prompt":"Summarize tech news","time":"07:30"}}</tool_call>"#)
             precondition(parsedAutomationCall.count == 1 && parsedAutomationCall[0].name == "manage_automations" && parsedAutomationCall[0].arguments["time"] == "07:30")
@@ -186,8 +219,17 @@ import SwiftUI
                 precondition(effortMedOutcome == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.effort == .med)
                 let effortAutoOutcome = await slashChat.runSlashCommand("/effort auto", using: slashPrefs)
                 precondition(effortAutoOutcome == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.effort == nil)
-                let shellResult = await CoderAndScreenTools.runShell(command: "echo shell-ok; pwd", cwd: nil, timeoutSeconds: 8)
-                precondition(shellResult.event.succeeded && shellResult.output.contains("Exit code: 0") && shellResult.output.contains("shell-ok") && shellResult.output.contains(FileManager.default.homeDirectoryForCurrentUser.path))
+                let shellResult = await CoderAndScreenTools.runShell(command: "echo shell-ok; pwd; printf 'a\\nb\\n' | wc -l | tr -d ' '", cwd: nil, timeoutSeconds: 8)
+                let shellOutput = shellResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                precondition(shellResult.event.succeeded && shellOutput.contains("Exit code: 0") && shellOutput.contains("shell-ok") && shellOutput.contains(FileManager.default.homeDirectoryForCurrentUser.path) && shellOutput.hasSuffix("2"))
+                let badShell = await CoderAndScreenTools.runShell(command: "pwd", cwd: "/definitely/not-a-notchbuddy-folder", timeoutSeconds: 5)
+                precondition(!badShell.event.succeeded && badShell.output.contains("working directory not found"))
+                let todoResult = await AgentTools.execute(ParsedToolCall(id: "todo_1", name: "todo_write", arguments: ["todos": "[{\"content\":\"Inspect\",\"status\":\"completed\"},{\"content\":\"Fix\",\"status\":\"in_progress\"}]"]), persona: .coder)
+                precondition(todoResult.event.succeeded && todoResult.output.contains("[x] 1. Inspect") && todoResult.output.contains("[~] 2. Fix"))
+                let blockedTodo = await AgentTools.execute(ParsedToolCall(id: "todo_2", name: "todo_write", arguments: ["todos": "one"]), persona: .assistant)
+                precondition(!blockedTodo.event.succeeded)
+                let badEffort = await slashChat.runSlashCommand("/effort turbo", using: slashPrefs)
+                precondition(badEffort == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.messages.last?.text.contains("Usage:") == true)
                 let skillsOutcome = await slashChat.runSlashCommand("/skills", using: slashPrefs)
                 let activeAfterSkills = slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })
                 precondition(skillsOutcome == .handled && activeAfterSkills?.messages.last?.text.contains("Buddy skills") == true)
@@ -239,6 +281,8 @@ import SwiftUI
             precondition(fired == 2)
 
             precondition(CommandPaletteCatalog.filter("").count >= 20)
+            precondition(SettingsSection.general.rawValue == "General" && SettingsSection.general.icon == "gearshape")
+            precondition(CommandPaletteCatalog.filter("update").contains { $0.action == .settings(.general) })
             precondition(CommandPaletteCatalog.filter("memory").contains { $0.action == .settings(.memory) })
             precondition(CommandPaletteCatalog.filter("snap").contains { $0.action == .insertChatCommand("/snap ") })
             precondition(CommandPaletteCatalog.filter("clipboard").contains { $0.action == .insertChatCommand("/clipboard") })
@@ -407,16 +451,19 @@ import SwiftUI
         }
         if let idx = args.firstIndex(of: "--verify-local"), args.count > idx + 2 {
             var done = false
+            let requestedContext = (args.count > idx + 3 ? Int(args[idx + 3]) : nil) ?? 32768
             Task {
                 do {
                     let start = Date()
-                    let endpoint = try await LocalModelRuntime.shared.prepare(path: args[idx + 1], serverPath: args[idx + 2], context: 32768)
+                    let endpoint = try await LocalModelRuntime.shared.prepare(path: args[idx + 1], serverPath: args[idx + 2], context: requestedContext)
                     print("Cold load: \(Date().timeIntervalSince(start))s")
                     let propsURL = URL(string: endpoint.replacingOccurrences(of: "/v1/chat/completions", with: "/props"))!
                     let (propsData, _) = try await URLSession.shared.data(from: propsURL)
                     let props = try JSONSerialization.jsonObject(with: propsData) as? [String: Any]
                     let defaults = props?["default_generation_settings"] as? [String: Any]
-                    print("Server context: \(defaults?["n_ctx"] ?? props?["n_ctx"] ?? "not exposed")")
+                    let reportedContext = (defaults?["n_ctx"] as? Int) ?? (props?["n_ctx"] as? Int)
+                    print("Server context: \(reportedContext.map(String.init) ?? "not exposed") (requested \(requestedContext))")
+                    precondition(reportedContext == requestedContext, "Local server context did not match requested \(requestedContext)")
                     for round in 1...2 {
                         var request = URLRequest(url: URL(string: endpoint)!)
                         request.httpMethod = "POST"; request.timeoutInterval = 180
@@ -431,14 +478,14 @@ import SwiftUI
                         if round == 1 {
                             LocalModelRuntime.shared.finish(idleSeconds: 300)
                             let resume = Date()
-                            _ = try await LocalModelRuntime.shared.prepare(path: args[idx + 1], serverPath: args[idx + 2], context: 32768)
+                            _ = try await LocalModelRuntime.shared.prepare(path: args[idx + 1], serverPath: args[idx + 2], context: requestedContext)
                             print("Warm resume: \(Date().timeIntervalSince(resume))s")
                         }
                     }
                     LocalModelRuntime.shared.finish(idleSeconds: 300)
                     LocalModelRuntime.shared.unload()
                     precondition(LocalModelRuntime.shared.activeModelPath.isEmpty)
-                    print("PASS: model start, 32K context configuration, generation, resume, unload")
+                    print("PASS: model start, \(requestedContext) context configuration, generation, resume, unload")
                 } catch { print("FAIL: \(error.localizedDescription)") }
                 done = true
             }
@@ -711,7 +758,42 @@ import SwiftUI
         for (raw, expected) in streamingCases {
             precondition(AgentTools.visibleStreamingText(from: raw) == expected, "Streaming visible text failed for \(raw)")
         }
-        print("PASS: exact/Auto Crew request contracts, valid streams, truncated tool text, DONE without finish, pending/errors and durable recovery references")
+        // Every partial prefix of a mixed thinking/tool stream must parse safely.
+        for n in 0...streamingCases[6].0.count {
+            _ = AgentTools.visibleStreamingText(from: String(streamingCases[6].0.prefix(n)))
+        }
+
+        // Context window: Local/Lapis bodies carry num_ctx; cloud OpenAI does not.
+        let ctxConfig = URLSessionConfiguration.ephemeral
+        ctxConfig.protocolClasses = [ContextWindowFixture.self]
+        let ctxSession = URLSession(configuration: ctxConfig)
+        defer { ctxSession.invalidateAndCancel() }
+        let ctxCases: [(String, Int, Bool)] = [
+            ("https://custom-lapis.example.test/v1/local/chat/completions?expect=8192", 8192, true),
+            ("https://lapis.im/v1/local/chat/completions?expect=16384&stream=think", 16384, true),
+            ("http://127.0.0.1:8080/v1/chat/completions?expect=32768", 32768, true),
+            ("https://api.openai.example.test/v1/chat/completions?expect=none", 8192, false)
+        ]
+        for (urlString, tokens, applyContext) in ctxCases {
+            let recorder = StreamChunkRecorder()
+            let result: AIChatController.OpenAITurnResult
+            do {
+                result = try await AIChatController.streamOpenAITurn(
+                    url: URL(string: urlString)!, model: "test", apiKey: "",
+                    messages: [["role": "user", "content": "Hello"]], includeTools: false,
+                    temperature: 0, maxTokens: 64, contextTokens: tokens, applyContextWindow: applyContext,
+                    session: ctxSession, journal: journal,
+                    onThinking: {}, onVisibleText: { await recorder.append($0) })
+            } catch {
+                preconditionFailure("Context window fixture failed: \(error)")
+            }
+            precondition(result.rawContent.hasPrefix("Hello") || result.rawContent == "OK")
+            if urlString.contains("stream=think") {
+                let visibleChunks = await recorder.all()
+                precondition(visibleChunks.allSatisfy { !$0.contains("think") && !$0.contains("\u{003C}") })
+            }
+        }
+        print("PASS: exact/Auto Crew request contracts, valid streams, truncated tool text, DONE without finish, pending/errors, durable recovery references, context window fields and mixed-tag stream safety")
     }
 
     static func verifyRouting() async {
@@ -1403,6 +1485,57 @@ private actor RoutingAvailabilityGate {
 
 @MainActor private final class RoutingTestCredentials {
     var key = "owner-key"
+}
+
+private actor StreamChunkRecorder {
+    private var chunks: [String] = []
+    func append(_ chunk: String) { chunks.append(chunk) }
+    func all() -> [String] { chunks }
+}
+
+private final class ContextWindowFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let expect = items.first(where: { $0.name == "expect" })?.value ?? "none"
+        let streamThink = items.first(where: { $0.name == "stream" })?.value == "think"
+        var data = request.httpBody
+        if data == nil, let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            var collected = Data()
+            while stream.hasBytesAvailable {
+                let count = stream.read(&bytes, maxLength: bytes.count)
+                if count <= 0 { break }
+                collected.append(contentsOf: bytes.prefix(count))
+            }
+            data = collected
+        }
+        let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if expect == "none" {
+            precondition(body["num_ctx"] == nil, "Cloud request must not carry num_ctx")
+        } else if let expected = Int(expect) {
+            precondition((body["num_ctx"] as? Int) == expected, "Request num_ctx was \(String(describing: body["num_ctx"])) instead of \(expected)")
+        }
+        var headers = ["Content-Type": "text/event-stream"]
+        if let id = request.value(forHTTPHeaderField: "Idempotency-Key") {
+            precondition(!id.isEmpty)
+        }
+        headers["X-Crew-Request-ID"] = "ctx-test"
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        let lt = "\u{003C}"
+        let payload: String
+        if streamThink {
+            payload = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello " + lt + "think>late\"}}]}\n\n" + "data: {\"choices\":[{\"delta\":{\"content\":\" still thinking\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        } else {
+            payload = "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }
 
 private final class CrewTransportFixture: URLProtocol, @unchecked Sendable {

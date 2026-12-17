@@ -1141,6 +1141,7 @@ final class AIChatController {
                 temperature: persona.isCoderFamily ? 0.15 : (tier == .small ? 0.2 : 0.5),
                 maxTokens: maxTokens,
                 contextTokens: contextTokens,
+                applyContextWindow: provider == .local || provider == .lapis,
                 onThinking: {
                     await onToolStatus("Thinking…")
                 },
@@ -1314,6 +1315,7 @@ final class AIChatController {
         temperature: Double,
         maxTokens: Int,
         contextTokens: Int? = nil,
+        applyContextWindow: Bool = false,
         session: URLSession = .shared,
         journal: CrewRequestJournal = .shared,
         onThinking: @escaping @Sendable () async -> Void,
@@ -1351,10 +1353,10 @@ final class AIChatController {
             body["tool_choice"] = "auto"
         }
         let isLocalHost = url.host == "localhost" || url.host == "127.0.0.1"
-        let isHostedLapis = url.host == "lapis.im" && url.path.hasPrefix("/v1/local/")
-        if let contextTokens, !isOllama, isLocalHost || isHostedLapis {
-            // llama.cpp/Lapis accept num_ctx for OpenAI-compatible requests. Managed
-            // llama.cpp also receives the same window at process launch.
+        if let contextTokens, !isOllama, applyContextWindow || isLocalHost {
+            // Local and Lapis API requests carry the mode/effort context window.
+            // Managed llama.cpp also receives the same window at process launch.
+            // Cloud OpenAI requests never receive the non-standard num_ctx field.
             body["num_ctx"] = max(AgentContextBudget.minimumTokens, contextTokens)
         }
         if !isOllama, isLocalHost {

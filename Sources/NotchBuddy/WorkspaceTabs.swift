@@ -1804,7 +1804,7 @@ struct BuddyChatTabView: View {
                 Spacer(minLength: 0)
             }
             .padding(8)
-            .frame(width: state.prefs.widthPreset == .compact ? 122 : 136)
+            .frame(width: state.prefs.widthPreset == .compact ? 130 : 146)
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
@@ -1828,6 +1828,8 @@ struct BuddyChatTabView: View {
                                 state.aiChat.newChat()
                                 commandOptions = []
                                 commandSelectedIndex = nil
+                                state.chatFocusRequest += 1
+                                state.onRequestKeyFocus?()
                             } label: {
                                 Image(systemName: "plus.bubble")
                                     .font(.system(size: 10.5, weight: .semibold))
@@ -1847,6 +1849,8 @@ struct BuddyChatTabView: View {
                         .foregroundStyle(.white.opacity(0.9))
                         .padding(.horizontal, 3)
                         .padding(.vertical, 2)
+                        .padding(.top, 3)
+                        .padding(.trailing, 3)
                         .background(Color.black.opacity(0.62), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.7))
                         .shadow(color: Color.black.opacity(0.3), radius: 5, y: 2)
@@ -2317,6 +2321,8 @@ struct BuddyChatTabView: View {
     private var chatPanel: some View {
         VStack(spacing: 6) {
             ScrollView(.vertical, showsIndicators: false) {
+                // Keep the first message clear of the floating New chat / Expand pill.
+                Color.clear.frame(height: 30)
                 if state.aiChat.messages.isEmpty {
                     VStack(spacing: 4) {
                         Text("Hey! I'm \(displayName) — tap me to pet!")

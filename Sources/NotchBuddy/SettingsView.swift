@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", memory = "Memory", home = "Home", calendar = "Calendar", audio = "Audio", clipboard = "Clipboard", files = "Files", more = "More", tabs = "Tabs", wings = "Wings", other = "Other", permissions = "Permissions", help = "Help & What's New"
+    case general = "General", accounts = "Accounts", connections = "Connections", automations = "Automations", appearance = "Appearance", buddy = "Buddy", memory = "Memory", home = "Home", calendar = "Calendar", audio = "Audio", clipboard = "Clipboard", files = "Files", more = "More", tabs = "Tabs", wings = "Wings", other = "Other", permissions = "Permissions", help = "Help & What's New"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .general: return "gearshape"
         case .accounts: return "person.crop.circle"
         case .connections: return "link.circle"
         case .automations: return "clock.badge.checkmark"
@@ -244,6 +245,7 @@ struct CustomizeTabView: View {
 
     @ViewBuilder private var settingsContent: some View {
         switch state.settingsSection {
+        case .general: general
         case .accounts: accounts
         case .connections: ConnectionsSettingsView(state: state)
         case .automations: AutomationsSettingsView(state: state)
@@ -796,6 +798,79 @@ struct CustomizeTabView: View {
             note("Left wing shows animated Buddy while actively working, plus mic mute and steaming Keep Awake side by side. Right wing shows live Buddy progress.")
         }
     }
+    private var updateStatusText: String {
+        switch state.updater.status {
+        case .idle: return "Not checked yet."
+        case .checking: return "Checking for updates…"
+        case .upToDate: return "You are on the latest version."
+        case .available(let release): return "Version \(release.version) is available."
+        case .downloading: return "Downloading update…"
+        case .installing: return "Installing update. NotchBuddy will relaunch."
+        case .failed(let message): return "Update check failed: \(message)"
+        }
+    }
+    private var updateStatusColor: Color {
+        switch state.updater.status {
+        case .upToDate, .available: return .green
+        case .failed: return .orange
+        case .checking, .downloading, .installing: return accent
+        case .idle: return .white.opacity(0.55)
+        }
+    }
+    private var general: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            subheading("Updates")
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("NotchBuddy \(state.updater.currentVersion)").font(.system(size: 12, weight: .semibold))
+                    Text(updateStatusText).font(.system(size: 10.5)).foregroundStyle(updateStatusColor).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if let release = state.updater.availableRelease {
+                    Button("Install v\(release.version)") { state.updater.installAvailableUpdate() }
+                } else {
+                    Button("Check for updates") { state.updater.checkForUpdates() }
+                        .disabled(state.updater.status == .checking || state.updater.status == .downloading || state.updater.status == .installing)
+                }
+            }
+            .controlSize(.small)
+            if state.updater.status == .downloading || state.updater.status == .installing {
+                ProgressView().progressViewStyle(.linear).tint(accent)
+            }
+            if let release = state.updater.availableRelease {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("What's new in v\(release.version)").font(.system(size: 11, weight: .semibold))
+                    if release.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        note("Open the release page for details.")
+                    } else {
+                        Text(release.notes)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(10)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button("Open release page") { NSWorkspace.shared.open(release.releaseURL) }.controlSize(.small)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            }
+            toggle("Check for updates automatically", Binding(get: { state.updater.autoCheck }, set: { state.updater.autoCheck = $0 }))
+            note("NotchBuddy checks GitHub Releases on launch and every 6 hours. Install downloads the update, replaces the app, and relaunches.")
+            HStack(spacing: 6) {
+                Button("Open releases") { NSWorkspace.shared.open(UpdateManager.releasesPageURL) }
+                Button("Copy version") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(state.updater.currentVersion, forType: .string)
+                }
+            }.controlSize(.small)
+            Divider().overlay(.white.opacity(0.1))
+            subheading("About")
+            note("Installed at \(Bundle.main.bundleURL.path)")
+            note("Updates come from github.com/\(UpdateManager.githubOwner)/\(UpdateManager.githubRepo).")
+        }
+    }
     private var other: some View {
         VStack(alignment: .leading, spacing: 11) {
             subheading("Proactive helpers (opt-in)")
@@ -817,15 +892,6 @@ struct CustomizeTabView: View {
                     let cmd = #"open "notchbuddy://notify?title=Build+Passed&subtitle=0+errors&icon=checkmark.circle.fill&tint=green""#
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(cmd, forType: .string)
-                }
-            }.controlSize(.small)
-            HStack {
-                note("NotchBuddy \(state.updater.currentVersion)")
-                Spacer()
-                if let release = state.updater.availableRelease {
-                    Button("Install v\(release.version)") { state.updater.installAvailableUpdate() }
-                } else {
-                    Button("Check for updates") { state.updater.checkForUpdates() }
                 }
             }.controlSize(.small)
         }

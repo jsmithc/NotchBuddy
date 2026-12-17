@@ -119,7 +119,14 @@ final class BuddyState {
     private var clockTimer: Timer?
     private var collapseWork: DispatchWorkItem?
     private var lastCollapsedAt: Date?
-    private let resumeTabWindow: TimeInterval = 30.0
+    let resumeTabWindow: TimeInterval = 30.0
+
+    /// True when reopening within the idle window should resume the last tab
+    /// instead of returning to Home. The default window is 30 seconds.
+    static func canResumeTab(lastCollapsedAt: Date?, now: Date = Date(), window: TimeInterval = 30.0) -> Bool {
+        guard let lastCollapsedAt else { return false }
+        return now.timeIntervalSince(lastCollapsedAt) <= window
+    }
     private let formatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "h:mm a"
@@ -574,7 +581,7 @@ final class BuddyState {
         if let tab {
             selectedTab = tab
         } else if !isExpanded {
-            let withinResumeWindow = lastCollapsedAt.map { Date().timeIntervalSince($0) <= resumeTabWindow } ?? false
+            let withinResumeWindow = Self.canResumeTab(lastCollapsedAt: lastCollapsedAt, now: Date(), window: resumeTabWindow)
             let canResumeCurrent = withinResumeWindow && (selectedTab == .settings || prefs.visibleMainTabs.contains(selectedTab))
             if !canResumeCurrent {
                 selectedTab = prefs.visibleMainTabs.contains(.home) ? .home : (prefs.visibleMainTabs.first ?? .home)

@@ -426,7 +426,15 @@ enum CoderAndScreenTools {
             )
         }
 
-        let dirPath = cwd.map(resolvePath) ?? FileManager.default.homeDirectoryForCurrentUser.path
+        var dirPath = FileManager.default.homeDirectoryForCurrentUser.path
+        if let cwd { dirPath = resolvePath(cwd) }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dirPath, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return ToolExecutionResult(
+                output: "Error: working directory not found at '\(dirPath)'.",
+                event: ToolEvent(toolName: "run_shell", summary: "Missing working directory", succeeded: false)
+            )
+        }
         let exec = await Task.detached(priority: .userInitiated) { () -> (status: Int32, output: String, timedOut: Bool) in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/bin/zsh")

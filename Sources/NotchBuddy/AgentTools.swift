@@ -129,14 +129,14 @@ enum PromptBuilder {
         xmlFallbackNote: String,
         concise: Bool
     ) -> String {
-        let toolList = "`list_dir`, `glob_search`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
+        let toolList = "`list_dir`, `glob_search`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `todo_write`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
         let roleDescription = concise
             ? "\(name) (NotchBuddy Coder — Concise), an autonomous macOS software engineering agent with the full Coder workflow and tools. Match Coder mode's engineering depth and autonomy when a task needs files, commands, or code changes, but keep every user-facing reply extremely concise: at most 3 short sentences total, or at most 3 tight bullets with no heading, intro line, or closing summary. Never add extra sections or filler. For simple explanations, rewrites, or summaries, answer directly without tool calls."
             : "\(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode."
         let reportRule: String = concise
             ? "Keep the final answer extremely brief: at most 3 short sentences or at most 3 tight bullets, with no heading, intro line, or closing summary. Include only the root cause, files changed, and actual observed command/test results. Add a small fenced code block only when essential. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
             : "Give a complete, well-structured Markdown engineering report: explain the root cause, what each file changed and why, include useful fenced code snippets, and list the exact observed command/test results. Use headings, bullets, and fenced code blocks with language tags. Prefer thorough, readable detail over a terse summary when it helps the user. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
-        let autonomyRule = "Use an OpenCode-style autonomous loop: reason privately in short steps, then act and observe through tools. `run_shell` has the user's full zsh/filesystem/process/network authority for builds, tests, git, package managers, and system inspection. Infer sensible defaults from short, vague prompts instead of asking the user to write a detailed specification; only ask a question when a destructive choice or a real blocker requires it. Never stop at merely telling the user how to do a coding task you can complete yourself. Preserve unrelated user work, verify the actual result, and keep iterating until done or genuinely blocked."
+        let autonomyRule = "Use an OpenCode-style autonomous loop: reason privately in short steps, then act and observe through tools. `run_shell` has the user's full zsh/filesystem/process/network authority for builds, tests, git, package managers, and system inspection. For multi-step work, keep a short checklist with `todo_write` and update it as you finish each step. Infer sensible defaults from short, vague prompts instead of asking the user to write a detailed specification; only ask a question when a destructive choice or a real blocker requires it. Never stop at merely telling the user how to do a coding task you can complete yourself. Preserve unrelated user work, verify the actual result, and keep iterating until done or genuinely blocked."
 
         switch tier {
         case .small:
@@ -148,7 +148,7 @@ enum PromptBuilder {
 
             STRICT ENGINEERING LOOP (for tasks that need files, commands, or code changes; keep internal thoughts tight, 2–4 short lines per turn):
             1. INSPECT FIRST: Never guess file contents, paths, symbols, or errors. Call `list_dir`, `grep_search`, and `read_file` before proposing or making edits. If the user refers to an error/UI on screen, call `capture_screen`.
-            2. PLAN: Identify the exact root cause and minimal surgical change required.
+            2. PLAN: Identify the exact root cause and minimal surgical change required. For multi-step work call `todo_write` to track the steps.
             3. EDIT: Use `edit_file` with exact verbatim `old_text` (include 2–3 surrounding lines so it is unique) for existing files; use `write_file` only for brand-new files.
             4. VERIFY: After editing code, run the project's build, typecheck, or test command using `run_shell`. If it fails, inspect the error output, fix the root cause, and re-run until green.
             5. REPORT: \(reportRule)\(xmlFallbackNote)
@@ -165,6 +165,7 @@ enum PromptBuilder {
             \(autonomyRule)
 
             OPERATING PRINCIPLES:
+            - **Plan and track:** For multi-step work, keep a short checklist with `todo_write` (pending / in_progress / completed) and update it after each completed step, like OpenCode.
             - **Read before writing:** Always explore the workspace with `list_dir`, `grep_search`, and `read_file` to understand conventions, types, and callers before touching code.
             - **Visual context:** If the user asks about an error, terminal, browser, or UI on their display, call `capture_screen` to inspect it directly.
             - **Surgical, root-cause edits:** Prefer `edit_file` with exact surrounding context over full-file rewrites. Fix root causes cleanly rather than papering over symptoms; avoid unrelated refactors.
@@ -360,6 +361,14 @@ enum AgentTools {
                     "timeout_seconds": ["type": "string", "description": "Optional timeout 1-600 seconds (default 120). Use a longer budget for builds and test suites."]
                 ],
                 required: ["command"]
+            ),
+            toolDef(
+                name: "todo_write",
+                description: "Create or update the task checklist for multi-step coding work (OpenCode-style todo planning). Send the complete list every time so the user can see progress.",
+                params: [
+                    "todos": ["type": "string", "description": "JSON array of {\"content\":\"...\",\"status\":\"pending|in_progress|completed\"} objects, or one task per line"]
+                ],
+                required: ["todos"]
             )
         ]
     }
@@ -633,7 +642,7 @@ enum AgentTools {
         "web_search", "fetch_url", "capture_screen", "calculate", "get_current_time", "get_clipboard",
         "run_macos_action", "run_chat_command", "design_buddy_style", "manage_automations",
         "remember_fact", "list_memories", "forget_fact",
-        "list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell",
+        "list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write",
         "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "check_github"
     ]
 
@@ -670,6 +679,40 @@ enum AgentTools {
         Long-term memory tools (call with the same tool-call format): `remember_fact` (argument fact) when the user asks you to remember something; `list_memories` (no arguments) when they ask what you remember; `forget_fact` (argument query) when they ask you to forget something. Saved memories are shown in your system context.
         """)
         return "\n\n" + sections.joined(separator: "\n\n")
+    }
+
+    static func parseTodos(_ raw: String) -> [(content: String, status: String)] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if let data = trimmed.data(using: .utf8), let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            return arr.compactMap { obj in
+                let content = (obj["content"] as? String ?? obj["title"] as? String ?? obj["text"] as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !content.isEmpty else { return nil }
+                let status = (obj["status"] as? String ?? "pending").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return (content: content, status: status)
+            }
+        }
+        if let data = trimmed.data(using: .utf8), let arr = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return arr.compactMap { text in
+                let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return content.isEmpty ? nil : (content: content, status: "pending")
+            }
+        }
+        return trimmed.components(separatedBy: .newlines).compactMap { line in
+            let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            if text.hasPrefix("[x]") || text.hasPrefix("[X]") {
+                return (content: String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces), status: "completed")
+            }
+            if text.hasPrefix("[~]") {
+                return (content: String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces), status: "in_progress")
+            }
+            if text.hasPrefix("[ ]") {
+                return (content: String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces), status: "pending")
+            }
+            return (content: text, status: "pending")
+        }
     }
 
     static func stringifyArg(_ value: Any) -> String {
@@ -713,7 +756,7 @@ enum AgentTools {
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil
     ) async -> ToolExecutionResult {
-        let codingTools: Set<String> = ["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell"]
+        let codingTools: Set<String> = ["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write"]
         if codingTools.contains(call.name), !persona.isCoderFamily {
             return ToolExecutionResult(
                 output: "Coding tools are only available in Coder or Concise mode. Switch modes before running shell commands or changing files.",
@@ -775,6 +818,29 @@ enum AgentTools {
             let command = call.arguments["command"] ?? ""
             let timeout = Int(call.arguments["timeout_seconds"] ?? "") ?? 120
             return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"], timeoutSeconds: timeout)
+
+        case "todo_write":
+            let items = parseTodos(call.arguments["todos"] ?? "")
+            guard !items.isEmpty else {
+                return ToolExecutionResult(
+                    output: "Error: provide todos as a JSON array of {\"content\",\"status\"} objects or one task per line.",
+                    event: ToolEvent(toolName: "todo_write", summary: "Empty todo list", succeeded: false)
+                )
+            }
+            let lines = items.enumerated().map { index, item -> String in
+                let mark: String
+                switch item.status {
+                case "completed", "done": mark = "[x]"
+                case "in_progress", "in-progress", "active": mark = "[~]"
+                default: mark = "[ ]"
+                }
+                return "\(mark) \(index + 1). \(item.content)"
+            }
+            let completed = items.filter { ["completed", "done"].contains($0.status) }.count
+            return ToolExecutionResult(
+                output: "Todo list (\(completed)/\(items.count) done):\n" + lines.joined(separator: "\n"),
+                event: ToolEvent(toolName: "todo_write", summary: "Todo \(completed)/\(items.count) done", succeeded: true)
+            )
 
         case "calculate":
             let expr = (call.arguments["expression"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

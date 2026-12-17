@@ -634,6 +634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func checkUpdates() {
+        state.settingsSection = .general
         state.expand(tab: .settings)
         state.updater.checkForUpdates()
     }

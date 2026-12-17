@@ -659,6 +659,7 @@ struct NotchBuddyView: View {
                 HStack(spacing: 5) {
                     if let release = state.updater.availableRelease {
                         Button {
+                            state.settingsSection = .general
                             state.selectedTab = .settings
                         } label: {
                             Label(release.version, systemImage: "arrow.down.circle.fill")

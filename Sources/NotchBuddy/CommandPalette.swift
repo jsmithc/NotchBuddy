@@ -61,7 +61,7 @@ enum CommandPaletteCatalog {
                 title: "Settings: \(section.rawValue)",
                 subtitle: "Jump to the \(section.rawValue) settings page",
                 icon: section.icon,
-                keywords: "settings \(section.rawValue)",
+                keywords: section == .general ? "settings general updates update version about" : "settings \(section.rawValue)",
                 action: .settings(section)
             ))
         }

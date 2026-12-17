@@ -34,8 +34,10 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.2.4"
+    static let version = "2.3.1"
     static let highlights: [(title: String, detail: String)] = [
+        ("General settings & updates", "New Customize → General page with version, update status, automatic checks, install, and release notes. The update badge now opens this page."),
+        ("Clear Buddy chat layout", "The floating New chat and Expand pill now keeps clear of the first message."),
         ("Slash commands everywhere", "Type / in home quick chat or full Buddy chat. Home shows inline suggestions. Full chat shows a popup. Tab completes the first option, arrows choose, Enter sends what you typed."),
         ("Buddy can use chat commands", "The run_chat_command tool lets Buddy do the same actions as / commands."),
         ("Buddy memory", "Ask Buddy to remember a fact. View or delete facts in Customize → Memory."),
