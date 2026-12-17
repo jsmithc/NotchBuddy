@@ -137,7 +137,8 @@ enum PromptBuilder {
         let reportRule: String = concise
             ? "Keep the final answer extremely brief: at most 3 short sentences or at most 3 tight bullets, with no heading, intro line, or closing summary. Include only the root cause, files changed, and actual observed command/test results. Add a small fenced code block only when essential. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
             : "Give a complete, well-structured Markdown engineering report: explain the root cause, what each file changed and why, include useful fenced code snippets, and list the exact observed command/test results. Use headings, bullets, and fenced code blocks with language tags. Prefer thorough, readable detail over a terse summary when it helps the user. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
-        let autonomyRule = "Use an OpenCode-style autonomous loop: reason privately in short steps, then act and observe through tools. `run_shell` has the user's full zsh/filesystem/process/network authority for builds, tests, git, package managers, and system inspection. For multi-step work, keep a short checklist with `todo_write` and update it as you finish each step. Infer sensible defaults from short, vague prompts instead of asking the user to write a detailed specification; only ask a question when a destructive choice or a real blocker requires it. Never stop at merely telling the user how to do a coding task you can complete yourself. Preserve unrelated user work, verify the actual result, and keep iterating until done or genuinely blocked."
+        let safetyRule = "Shell safety: `run_shell` pauses for the user's confirmation before destructive actions such as deleting a project folder, recursive deletes outside build/cache folders, force-resetting or force-cleaning Git, force-pushing, using sudo, or changing system files under /System, /Library, /etc, /usr, or /Applications. Normal builds, tests, git checks, and edits run directly. If a confirmation is canceled, do not retry the same command; use a safe alternative or ask the user."
+        let autonomyRule = "Use an OpenCode-style autonomous loop: reason privately in short steps, then act and observe through tools. `run_shell` has the user's full zsh/filesystem/process/network authority for builds, tests, git, package managers, and system inspection. For multi-step work, keep a short checklist with `todo_write` and update it as you finish each step. Infer sensible defaults from short, vague prompts instead of asking the user to write a detailed specification; only ask a question when a destructive choice or a real blocker requires it. Never stop at merely telling the user how to do a coding task you can complete yourself. Preserve unrelated user work, verify the actual result, and keep iterating until done or genuinely blocked. \(safetyRule)"
 
         switch tier {
         case .small:
@@ -362,7 +363,7 @@ enum AgentTools {
             ),
             toolDef(
                 name: "run_shell",
-                description: "Run any zsh command with the user's full shell, filesystem, process, and network authority: builds, tests, git, package managers, scripts, and system inspection. Return exit code + stdout/stderr.",
+                description: "Run any zsh command with the user's full shell, filesystem, process, and network authority: builds, tests, git, package managers, scripts, and system inspection. Return exit code + stdout/stderr. Destructive actions (recursive deletes outside build/cache folders, deleting the project folder, git reset --hard, git clean -fd, force pushes, sudo, or system file changes) pause for the user's confirmation. Normal builds and tests run directly.",
                 params: [
                     "command": ["type": "string", "description": "Shell command to execute"],
                     "cwd": ["type": "string", "description": "Optional working directory (absolute or '~'); defaults to the home directory"],
@@ -830,7 +831,8 @@ enum AgentTools {
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil,
-        workingDirectory: String? = nil
+        workingDirectory: String? = nil,
+        onShellConfirmation: (@Sendable (ShellSafetyPrompt) async -> Bool)? = nil
     ) async -> ToolExecutionResult {
         let codingTools: Set<String> = ["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write"]
         if codingTools.contains(call.name), !persona.isCoderFamily {
@@ -893,7 +895,7 @@ enum AgentTools {
         case "run_shell":
             let command = call.arguments["command"] ?? ""
             let timeout = Int(call.arguments["timeout_seconds"] ?? "") ?? 120
-            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"], timeoutSeconds: timeout, baseDirectory: workingDirectory)
+            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"], timeoutSeconds: timeout, baseDirectory: workingDirectory, confirm: onShellConfirmation)
 
         case "todo_write":
             let items = parseTodos(call.arguments["todos"] ?? "")

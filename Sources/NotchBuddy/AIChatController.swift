@@ -78,6 +78,12 @@ struct ChatSession: Identifiable, Codable {
     }
 }
 
+struct PendingShellConfirmation: Identifiable {
+    let id = UUID()
+    let sessionID: UUID
+    let prompt: ShellSafetyPrompt
+}
+
 @MainActor
 @Observable
 final class AIChatController {
@@ -86,6 +92,8 @@ final class AIChatController {
     var recentHappyBurst: Bool = false
     var recentCompletionLabel: String? = nil
     var recentCompletionSucceeded: Bool = true
+    var pendingShellConfirmation: PendingShellConfirmation?
+    @ObservationIgnored private var shellConfirmationContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var completionClearTask: Task<Void, Never>?
@@ -208,11 +216,30 @@ final class AIChatController {
     }
     func cancel(sessionID: UUID? = nil) {
         let id = sessionID ?? activeSessionID
+        if pendingShellConfirmation?.sessionID == id { resolveShellConfirmation(false) }
         tasks[id]?.cancel()
     }
     func stop() {
+        if pendingShellConfirmation != nil { resolveShellConfirmation(false) }
         for task in tasks.values { task.cancel() }
         save()
+    }
+
+    /// Shows an in-chat confirmation card for a destructive shell command from Coder.
+    func requestShellConfirmation(_ prompt: ShellSafetyPrompt, sessionID: UUID) async -> Bool {
+        if Task.isCancelled { return false }
+        if pendingShellConfirmation != nil { resolveShellConfirmation(false) }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            pendingShellConfirmation = PendingShellConfirmation(sessionID: sessionID, prompt: prompt)
+            shellConfirmationContinuation = continuation
+        }
+    }
+
+    func resolveShellConfirmation(_ allow: Bool) {
+        pendingShellConfirmation = nil
+        let continuation = shellConfirmationContinuation
+        shellConfirmationContinuation = nil
+        continuation?.resume(returning: allow)
     }
 
     private var activeIndex: Int {
@@ -369,6 +396,7 @@ final class AIChatController {
     }
 
     func clear(sessionID: UUID) {
+        if pendingShellConfirmation?.sessionID == sessionID { resolveShellConfirmation(false) }
         tasks[sessionID]?.cancel()
         tasks[sessionID] = nil
         guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
@@ -776,6 +804,9 @@ final class AIChatController {
         let timerCallback = onStartTimerMinutes
         let styleCallback = onApplyCustomStyle
         let connectedToolCallback = onConnectedToolCall
+        let shellConfirmationCallback: @Sendable (ShellSafetyPrompt) async -> Bool = { prompt in
+            await self.requestShellConfirmation(prompt, sessionID: targetSessionID)
+        }
         let extraSchemas = connectedToolSchemasProvider?() ?? []
         let extraSchemasData = extraSchemas.isEmpty ? nil : (try? JSONSerialization.data(withJSONObject: extraSchemas))
         let systemPromptSuffix = systemPromptSuffixProvider?() ?? ""
@@ -826,6 +857,7 @@ final class AIChatController {
                     contextTokens: context,
                     systemSuffix: systemPromptSuffix,
                     workingDirectory: workingDirectory,
+                    onShellConfirmation: shellConfirmationCallback,
                     onMacAction: { action in
                         await MainActor.run {
                             if action.lowercased().hasPrefix("start_timer:") {
@@ -1002,6 +1034,7 @@ final class AIChatController {
         contextTokens: Int? = nil,
         systemSuffix: String = "",
         workingDirectory: String? = nil,
+        onShellConfirmation: (@Sendable (ShellSafetyPrompt) async -> Bool)? = nil,
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         extraOpenAIToolsData: Data? = nil,
@@ -1045,6 +1078,7 @@ final class AIChatController {
                 contextTokens: contextTokens,
                 systemSuffix: systemSuffix,
                 workingDirectory: workingDirectory,
+                onShellConfirmation: onShellConfirmation,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
@@ -1065,6 +1099,7 @@ final class AIChatController {
                 history: history,
                 latestAttachment: latestAttachment,
                 workingDirectory: workingDirectory,
+                onShellConfirmation: onShellConfirmation,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
@@ -1085,6 +1120,7 @@ final class AIChatController {
                 history: history,
                 latestAttachment: latestAttachment,
                 workingDirectory: workingDirectory,
+                onShellConfirmation: onShellConfirmation,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
@@ -1367,6 +1403,7 @@ final class AIChatController {
         contextTokens: Int? = nil,
         systemSuffix: String = "",
         workingDirectory: String? = nil,
+        onShellConfirmation: (@Sendable (ShellSafetyPrompt) async -> Bool)? = nil,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
@@ -1509,7 +1546,7 @@ final class AIChatController {
                     let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
+                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                     await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                     observationBlocks.append("Tool `\(tc.name)` result:\n\(exec.output)")
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
@@ -1556,7 +1593,7 @@ final class AIChatController {
                     let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
+                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                     await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                     apiMessages.append([
@@ -1920,6 +1957,7 @@ final class AIChatController {
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         workingDirectory: String? = nil,
+        onShellConfirmation: (@Sendable (ShellSafetyPrompt) async -> Bool)? = nil,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
@@ -2039,7 +2077,7 @@ final class AIChatController {
                 let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
+                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                 await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                 if let img = exec.attachedImageJPEG {
                     toolResults.append([
@@ -2075,6 +2113,7 @@ final class AIChatController {
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
         workingDirectory: String? = nil,
+        onShellConfirmation: (@Sendable (ShellSafetyPrompt) async -> Bool)? = nil,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
@@ -2191,7 +2230,7 @@ final class AIChatController {
                 let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
+                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                 await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                 responseParts.append([
                     "functionResponse": [

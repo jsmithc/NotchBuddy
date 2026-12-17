@@ -10,6 +10,38 @@ private struct AppleReminderSnapshot: Hashable, Sendable {
     let list: String
 }
 
+private final class ShellSafetyProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [ShellSafetyPrompt] = []
+    private var allowNext = false
+
+    func setAllow(_ allow: Bool) {
+        lock.withLock { allowNext = allow }
+    }
+
+    private func record(_ prompt: ShellSafetyPrompt) -> Bool {
+        lock.withLock {
+            stored.append(prompt)
+            return allowNext
+        }
+    }
+
+    func confirm(_ prompt: ShellSafetyPrompt) async -> Bool {
+        record(prompt)
+    }
+
+    var prompts: [ShellSafetyPrompt] {
+        lock.withLock { stored }
+    }
+
+    func reset() {
+        lock.withLock {
+            stored.removeAll()
+            allowNext = false
+        }
+    }
+}
+
 private struct AppleEventSnapshot: Hashable, Sendable {
     let id: String
     let title: String
@@ -471,6 +503,142 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             while !projectDone && Date() < projectDeadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
             precondition(projectDone, "Project folder checks timed out")
             print("PASS: per-chat project folder — relative file tools and shell start in the chosen folder; ~, explicit cwd, and legacy session decoding still work")
+
+            // Coder shell safety: destructive commands pause for confirmation; normal builds/tests run directly.
+            var safetyDone = false
+            Task { @MainActor in
+                let safetyRoot = FileManager.default.temporaryDirectory.appendingPathComponent("nb-shell-safety-\(UUID().uuidString.prefix(8))")
+                let safetyProject = safetyRoot.appendingPathComponent("project")
+                try FileManager.default.createDirectory(at: safetyProject.appendingPathComponent(".build"), withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: safetyRoot) }
+                let probe = ShellSafetyProbe()
+
+                let deniedProject = await CoderAndScreenTools.runShell(command: "rm -rf .", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(!deniedProject.event.succeeded && deniedProject.output.contains("Canceled by user"))
+                precondition(probe.prompts.count == 1 && probe.prompts[0].reason.contains("project folder"))
+                precondition(FileManager.default.fileExists(atPath: safetyProject.path))
+
+                let noCallback = await CoderAndScreenTools.runShell(command: "rm -rf .", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path)
+                precondition(!noCallback.event.succeeded && noCallback.output.contains("Confirmation required"))
+                precondition(FileManager.default.fileExists(atPath: safetyProject.path))
+
+                let importantDir = safetyProject.appendingPathComponent("important")
+                try FileManager.default.createDirectory(at: importantDir, withIntermediateDirectories: true)
+                probe.reset()
+                probe.setAllow(true)
+                let allowedDelete = await CoderAndScreenTools.runShell(command: "rm -rf important", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(allowedDelete.event.succeeded && probe.prompts.count == 1 && probe.prompts[0].reason.contains("recursively deletes"))
+                precondition(!FileManager.default.fileExists(atPath: importantDir.path))
+
+                probe.reset()
+                probe.setAllow(false)
+                let buildCleanup = await CoderAndScreenTools.runShell(command: "rm -rf .build", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(buildCleanup.event.succeeded && probe.prompts.isEmpty)
+                precondition(!FileManager.default.fileExists(atPath: safetyProject.appendingPathComponent(".build").path))
+
+                let tempChild = FileManager.default.temporaryDirectory.appendingPathComponent("nb-safety-temp-\(UUID().uuidString.prefix(8))")
+                try FileManager.default.createDirectory(at: tempChild, withIntermediateDirectories: true)
+                probe.reset()
+                let tempCleanup = await CoderAndScreenTools.runShell(command: "rm -rf \(tempChild.path)", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(tempCleanup.event.succeeded && probe.prompts.isEmpty)
+                precondition(!FileManager.default.fileExists(atPath: tempChild.path))
+
+                let agentDir = safetyProject.appendingPathComponent("agent-dir")
+                try FileManager.default.createDirectory(at: agentDir, withIntermediateDirectories: true)
+                let deniedTool = await AgentTools.execute(ParsedToolCall(id: "safe_deny", name: "run_shell", arguments: ["command": "rm -rf agent-dir"]), persona: .coder, workingDirectory: safetyProject.path)
+                precondition(!deniedTool.event.succeeded && deniedTool.output.contains("Confirmation required"))
+                precondition(FileManager.default.fileExists(atPath: agentDir.path))
+                probe.reset()
+                probe.setAllow(true)
+                let allowedTool = await AgentTools.execute(ParsedToolCall(id: "safe_allow", name: "run_shell", arguments: ["command": "rm -rf agent-dir"]), persona: .coder, workingDirectory: safetyProject.path, onShellConfirmation: { await probe.confirm($0) })
+                precondition(allowedTool.event.succeeded && probe.prompts.count == 1)
+                precondition(!FileManager.default.fileExists(atPath: agentDir.path))
+
+                probe.reset()
+                probe.setAllow(false)
+                let systemDenied = await CoderAndScreenTools.runShell(command: "echo nope > /etc/notchbuddy-safety-test", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(!systemDenied.event.succeeded && probe.prompts.count == 1 && probe.prompts[0].reason.contains("system file"))
+                precondition(!FileManager.default.fileExists(atPath: "/etc/notchbuddy-safety-test"))
+
+                probe.reset()
+                let sudoDenied = await CoderAndScreenTools.runShell(command: "sudo -n true", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(!sudoDenied.event.succeeded && probe.prompts.first?.reason.contains("sudo") == true)
+
+                probe.reset()
+                let rootDenied = await CoderAndScreenTools.runShell(command: "rm -rf /", cwd: safetyProject.path, timeoutSeconds: 5, baseDirectory: safetyProject.path, confirm: { await probe.confirm($0) })
+                precondition(!rootDenied.event.succeeded && rootDenied.output.contains("Refused") && probe.prompts.isEmpty)
+
+                let root = safetyProject.path
+                let home = FileManager.default.homeDirectoryForCurrentUser.path
+                let destructive: [(String, String)] = [
+                    ("rm -rf .", "project folder"),
+                    ("rm -rf \(root)", "project folder"),
+                    ("rm -rf src/important", "recursively deletes"),
+                    ("git reset --hard HEAD~1", "git reset --hard"),
+                    ("git clean -fd", "git clean"),
+                    ("git checkout -- .", "git checkout"),
+                    ("git restore .", "git restore"),
+                    ("git push --force origin main", "git push --force"),
+                    ("git branch -D old-branch", "git branch -D"),
+                    ("git stash drop", "git stash"),
+                    ("echo hi > /etc/hosts", "system"),
+                    ("mv /etc/hosts backup", "moves system file"),
+                    ("dd if=/dev/zero of=/dev/disk9", "system"),
+                    ("cd /etc && touch hosts", "system"),
+                    ("sudo echo hi", "sudo"),
+                    ("sh -c 'git reset --hard'", "git reset --hard"),
+                    ("cd ~ && rm -rf Documents", "recursively deletes"),
+                    ("find . -delete", "project folder"),
+                    ("mv . /tmp/moved", "moves the project folder"),
+                    ("echo $(rm -rf .)", "project folder")
+                ]
+                for (cmd, needle) in destructive {
+                    let reason = ShellSafetyPolicy.destructiveReason(command: cmd, cwd: root, projectRoot: root, home: home)
+                    precondition(reason?.lowercased().contains(needle.lowercased()) == true, "Expected destructive reason for \(cmd), got \(reason ?? "nil")")
+                }
+                let safeCommands: [String] = [
+                    "swift build", "swift test", "xcodebuild -scheme App build test", "./build_app.sh",
+                    "npm test", "pytest -q", "go test ./...", "cargo test",
+                    "git status", "git diff", "git add .", "git commit -m \"update\"", "git restore --staged file.txt",
+                    "git checkout main", "git switch -c feature", "git branch -d old-branch", "git reset --soft HEAD~1",
+                    "cp /etc/hosts ./hosts-copy", "git clean -nfd", "git push origin main",
+                    "rm -rf .build", "rm -rf node_modules", "rm -rf dist", "rm -rf /tmp/notchbuddy-clean", "rm -f scratch.txt",
+                    "mkdir -p build && echo ok > build/out.txt", "sed -i '' 's/a/b/' Sources/App.swift",
+                    "find .build -name '*.o' -delete"
+                ]
+                for cmd in safeCommands {
+                    let reason = ShellSafetyPolicy.destructiveReason(command: cmd, cwd: root, projectRoot: root, home: home)
+                    precondition(reason == nil, "Normal command should not need confirmation: \(cmd) -> \(reason ?? "nil")")
+                }
+
+                let confirmationChat = AIChatController()
+                let confirmationSession = confirmationChat.activeSessionID
+                var resolvedAllow: Bool?
+                let pendingTask = Task { @MainActor in
+                    resolvedAllow = await confirmationChat.requestShellConfirmation(ShellSafetyPrompt(command: "rm -rf tmp", reason: "test reason", directory: root), sessionID: confirmationSession)
+                }
+                for _ in 0..<100 where confirmationChat.pendingShellConfirmation == nil { await Task.yield() }
+                precondition(confirmationChat.pendingShellConfirmation?.sessionID == confirmationSession)
+                precondition(confirmationChat.pendingShellConfirmation?.prompt.reason == "test reason")
+                confirmationChat.resolveShellConfirmation(true)
+                await pendingTask.value
+                precondition(resolvedAllow == true && confirmationChat.pendingShellConfirmation == nil)
+
+                var resolvedCancel: Bool?
+                let cancelTask = Task { @MainActor in
+                    resolvedCancel = await confirmationChat.requestShellConfirmation(ShellSafetyPrompt(command: "rm -rf tmp", reason: "cancel reason", directory: root), sessionID: confirmationSession)
+                }
+                for _ in 0..<100 where confirmationChat.pendingShellConfirmation == nil { await Task.yield() }
+                confirmationChat.cancel(sessionID: confirmationSession)
+                await cancelTask.value
+                precondition(resolvedCancel == false && confirmationChat.pendingShellConfirmation == nil)
+
+                safetyDone = true
+            }
+            let safetyDeadline = Date().addingTimeInterval(30)
+            while !safetyDone && Date() < safetyDeadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(safetyDone, "Shell safety checks timed out")
+            print("PASS: Coder shell safety — destructive project delete, Git reset/clean/force push, system writes, sudo and shell substitution require confirmation; cancel/allow/rollback paths work; builds, tests, and build-cache cleanup run without prompts")
 
             // v2.3.3 organizer and app tools: built-in fallback stores, persistence, updates, deletion,
             // same date/time fields for reminders and calendar, app safety, and assistant-mode routing.
@@ -2390,6 +2558,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             state.aiChat.send(prompt: prompt, using: prefs, in: sessionID)
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
+                if let pending = state.aiChat.pendingShellConfirmation, pending.sessionID == sessionID {
+                    print("[\(label)] CONFIRM declined: \(pending.prompt.reason) — \(pending.prompt.command)")
+                    state.aiChat.resolveShellConfirmation(false)
+                }
                 if let session = state.aiChat.session(withID: sessionID), !session.isSending { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -2507,6 +2679,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             state.aiChat.send(prompt: prompt, using: prefs, in: sessionID)
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
+                if let pending = state.aiChat.pendingShellConfirmation, pending.sessionID == sessionID {
+                    print("[\(label)] CONFIRM declined: \(pending.prompt.reason) — \(pending.prompt.command)")
+                    state.aiChat.resolveShellConfirmation(false)
+                }
                 if let session = state.aiChat.session(withID: sessionID), !session.isSending { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }

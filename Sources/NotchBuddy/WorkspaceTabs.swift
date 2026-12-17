@@ -418,6 +418,13 @@ struct HomeTabView: View {
             }
 
             if let status = session?.loadingStatus { ModelLoadingBar(status: status, color: accent) }
+            if let pending = state.aiChat.pendingShellConfirmation, pending.sessionID == quickSessionID {
+                ChatShellConfirmationView(
+                    prompt: pending.prompt,
+                    onAllow: { state.aiChat.resolveShellConfirmation(true) },
+                    onCancel: { state.aiChat.resolveShellConfirmation(false) }
+                )
+            }
 
             quickChatInputRow(compact: compact, isSending: session?.isSending == true)
         }
@@ -2526,6 +2533,13 @@ struct BuddyChatTabView: View {
             }
 
             if let status = state.aiChat.loadingStatus { ModelLoadingBar(status: status, color: petColor) }
+            if let pending = state.aiChat.pendingShellConfirmation, pending.sessionID == state.aiChat.activeSessionID {
+                ChatShellConfirmationView(
+                    prompt: pending.prompt,
+                    onAllow: { state.aiChat.resolveShellConfirmation(true) },
+                    onCancel: { state.aiChat.resolveShellConfirmation(false) }
+                )
+            }
             HStack(spacing: 6) {
                 Button {
                     state.aiChat.attachFromCacheOrClipboard(cache: state.fileCache, clipboard: state.clipboard)
