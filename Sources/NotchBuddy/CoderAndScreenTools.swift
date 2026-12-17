@@ -201,7 +201,7 @@ enum ShellSafetyPolicy {
                 let target = tokens[gt + 1]
                 if target != "&" && !target.hasPrefix("&") {
                     let p = resolve(target, cwd: activeCwd, home: normalizedHome, stripGlob: true)
-                    if isProtectedSystemPath(p) {
+                    if isProtectedSystemPath(p) && !isSafeWriteSink(p) {
                         add("writes to system file or folder \(p)")
                     }
                 }
@@ -346,7 +346,7 @@ enum ShellSafetyPolicy {
                     for raw in paths {
                         let candidate = raw.contains("=") ? String(raw.split(separator: "=", maxSplits: 1).last ?? "") : raw
                         let p = resolve(candidate, cwd: activeCwd, home: normalizedHome, stripGlob: true)
-                        if isProtectedSystemPath(p) {
+                        if isProtectedSystemPath(p) && !isSafeWriteSink(p) {
                             add("changes system file or folder \(p)")
                         }
                     }
@@ -558,6 +558,12 @@ enum ShellSafetyPolicy {
         if p == "/" { return true }
         if isTempPath(p) { return false }
         return protectedRoots.contains { p == $0 || p.hasPrefix($0 + "/") }
+    }
+
+    /// Output sinks such as `2>/dev/null` are normal in build and test commands.
+    private static func isSafeWriteSink(_ path: String) -> Bool {
+        let p = normalizePath(path)
+        return p == "/dev/null" || p == "/dev/stdout" || p == "/dev/stderr" || p == "/dev/tty" || p.hasPrefix("/dev/fd/")
     }
 
     private static func isRootOrHome(_ path: String, home: String) -> Bool {

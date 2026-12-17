@@ -94,6 +94,8 @@ final class AIChatController {
     var recentCompletionSucceeded: Bool = true
     var pendingShellConfirmation: PendingShellConfirmation?
     @ObservationIgnored private var shellConfirmationContinuation: CheckedContinuation<Bool, Never>?
+    /// Commands the user canceled during the current turn. A model retry is declined without another card until the next user message.
+    @ObservationIgnored private var declinedShellCommands: [UUID: Set<String>] = [:]
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var completionClearTask: Task<Void, Never>?
@@ -225,9 +227,14 @@ final class AIChatController {
         save()
     }
 
+    private func shellCommandKey(_ command: String) -> String {
+        command.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
     /// Shows an in-chat confirmation card for a destructive shell command from Coder.
     func requestShellConfirmation(_ prompt: ShellSafetyPrompt, sessionID: UUID) async -> Bool {
         if Task.isCancelled { return false }
+        if declinedShellCommands[sessionID]?.contains(shellCommandKey(prompt.command)) == true { return false }
         if pendingShellConfirmation != nil { resolveShellConfirmation(false) }
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             pendingShellConfirmation = PendingShellConfirmation(sessionID: sessionID, prompt: prompt)
@@ -236,6 +243,10 @@ final class AIChatController {
     }
 
     func resolveShellConfirmation(_ allow: Bool) {
+        let pending = pendingShellConfirmation
+        if !allow, let pending {
+            declinedShellCommands[pending.sessionID, default: []].insert(shellCommandKey(pending.prompt.command))
+        }
         pendingShellConfirmation = nil
         let continuation = shellConfirmationContinuation
         shellConfirmationContinuation = nil
@@ -747,6 +758,7 @@ final class AIChatController {
         let attachment = sessions[sessionIdx].pendingAttachment
         guard (!prompt.isEmpty || attachment != nil), !sessions[sessionIdx].isSending else { return }
 
+        declinedShellCommands[targetSessionID] = []
         sessions[sessionIdx].pendingAttachment = nil
         sessions[sessionIdx].draft = ""
 
@@ -1443,6 +1455,7 @@ final class AIChatController {
         var toolCallRetries = 0
         let maxToolCallRetries = 2
         var executedAnyTool = false
+        var shellCanceled = false
 
         for round in 0..<maxRounds {
             let finalStep = round == maxRounds - 1
@@ -1455,7 +1468,7 @@ final class AIChatController {
                 model: model,
                 apiKey: apiKey,
                 messages: apiMessages,
-                includeTools: useNativeTools && !finalStep,
+                includeTools: useNativeTools && !finalStep && !shellCanceled,
                 toolsSchema: toolsSchema,
                 temperature: toolCallRetries > 0 ? 0 : (persona.isCoderFamily ? 0.15 : (tier == .small ? 0.2 : 0.5)),
                 maxTokens: maxTokens,
@@ -1494,6 +1507,15 @@ final class AIChatController {
                 continue
             }
 
+            // Once the user cancels a destructive command, the one follow-up turn is a tool-free
+            // acknowledgement so the model cannot immediately re-open the same confirmation card.
+            if shellCanceled {
+                let clean = AgentTools.stripToolCallMarkup(from: result.rawContent)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty { await onTextUpdate(clean) }
+                return
+            }
+
             // Collect native tool calls OR fallback text-tag tool calls
             var toolCalls = result.nativeToolCalls
             let usedTextFallback: Bool
@@ -1509,7 +1531,7 @@ final class AIChatController {
                 usedTextFallback = false
             }
 
-            let missingToolAction = !executedAnyTool && toolCalls.isEmpty && !finalStep && Self.shouldRetryWithoutToolCall(history: history, persona: persona, response: result.rawContent)
+            let missingToolAction = !executedAnyTool && toolCalls.isEmpty && !finalStep && !shellCanceled && Self.shouldRetryWithoutToolCall(history: history, persona: persona, response: result.rawContent)
             if missingToolAction && useNativeTools && toolCallRetries < maxToolCallRetries {
                 toolCallRetries += 1
                 await onResetAnswerText()
@@ -1541,6 +1563,10 @@ final class AIChatController {
                 var observationBlocks: [String] = []
                 var capturedImages: [Data] = []
                 for tc in toolCalls.prefix(maxCallsPerRound) {
+                    if shellCanceled {
+                        observationBlocks.append("Tool `\(tc.name)` skipped: the user canceled the previous destructive command. Do not retry it.")
+                        continue
+                    }
                     await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
                     let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
@@ -1548,6 +1574,10 @@ final class AIChatController {
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                     await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
+                    if tc.name == "run_shell" && exec.output.hasPrefix("Canceled by user:") {
+                        shellCanceled = true
+                        await onTextUpdate("Canceled. I did not run that command and will not retry it unless you ask again.")
+                    }
                     observationBlocks.append("Tool `\(tc.name)` result:\n\(exec.output)")
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                 }
@@ -1588,6 +1618,15 @@ final class AIChatController {
 
                 var capturedImages: [Data] = []
                 for tc in toolCalls.prefix(maxCallsPerRound) {
+                    if shellCanceled {
+                        apiMessages.append([
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "name": tc.name,
+                            "content": "Skipped: the user canceled the previous destructive command. Do not retry it."
+                        ])
+                        continue
+                    }
                     await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
                     let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
@@ -1595,6 +1634,10 @@ final class AIChatController {
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                     await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
+                    if tc.name == "run_shell" && exec.output.hasPrefix("Canceled by user:") {
+                        shellCanceled = true
+                        await onTextUpdate("Canceled. I did not run that command and will not retry it unless you ask again.")
+                    }
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                     apiMessages.append([
                         "role": "tool",
@@ -1612,6 +1655,12 @@ final class AIChatController {
                         ]
                     ])
                 }
+            }
+            if shellCanceled {
+                apiMessages.append([
+                    "role": "user",
+                    "content": "The user canceled the destructive shell command. Do not retry it and do not call any tools. Briefly acknowledge the cancellation and ask how the user wants to proceed."
+                ])
             }
             await onToolStatus(nil)
             await onToolKind?(nil)
@@ -2002,6 +2051,7 @@ final class AIChatController {
 
         let maxRounds = persona.isCoderFamily ? 12 : 5
         let maxTokens = Self.maxOutputTokens(for: persona, tier: ModelSizeTier.classify(modelName: model, provider: .anthropic))
+        var shellCanceled = false
         for _ in 0..<maxRounds {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -2072,6 +2122,14 @@ final class AIChatController {
 
             var toolResults: [[String: Any]] = []
             for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
+                if shellCanceled {
+                    toolResults.append([
+                        "type": "tool_result",
+                        "tool_use_id": tc.id,
+                        "content": "Skipped: the user canceled the previous destructive command. Do not retry it."
+                    ])
+                    continue
+                }
                 await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
                 let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
@@ -2079,6 +2137,10 @@ final class AIChatController {
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                 await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
+                if tc.name == "run_shell" && exec.output.hasPrefix("Canceled by user:") {
+                    shellCanceled = true
+                    await onTextUpdate("Canceled. I did not run that command and will not retry it unless you ask again.")
+                }
                 if let img = exec.attachedImageJPEG {
                     toolResults.append([
                         "type": "tool_result",
@@ -2097,6 +2159,7 @@ final class AIChatController {
                 }
             }
             apiMessages.append(["role": "user", "content": toolResults])
+            if shellCanceled { return }
             await onToolStatus(nil)
             await onToolKind?(nil)
         }
@@ -2155,6 +2218,7 @@ final class AIChatController {
         }
 
         let maxRounds = persona.isCoderFamily ? 12 : 5
+        var shellCanceled = false
         for _ in 0..<maxRounds {
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -2223,15 +2287,28 @@ final class AIChatController {
             await onResetAnswerText()
             contents.append(["role": "model", "parts": parts])
 
-            var responseParts: [[String: Any]] = []
+                        var responseParts: [[String: Any]] = []
             for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
+                if shellCanceled {
+                    responseParts.append([
+                        "functionResponse": [
+                            "name": tc.name,
+                            "response": ["result": "Skipped: the user canceled the previous destructive command. Do not retry it."]
+                        ]
+                    ])
+                    continue
+                }
                 await onToolStatus(statusLabel(for: tc))
-                    await onToolKind?(toolKindLabel(for: tc.name))
+                await onToolKind?(toolKindLabel(for: tc.name))
                 let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory, onShellConfirmation: onShellConfirmation)
                 await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
+                if tc.name == "run_shell" && exec.output.hasPrefix("Canceled by user:") {
+                    shellCanceled = true
+                    await onTextUpdate("Canceled. I did not run that command and will not retry it unless you ask again.")
+                }
                 responseParts.append([
                     "functionResponse": [
                         "name": tc.name,
@@ -2245,6 +2322,7 @@ final class AIChatController {
                 }
             }
             contents.append(["role": "user", "parts": responseParts])
+            if shellCanceled { return }
             await onToolStatus(nil)
             await onToolKind?(nil)
         }

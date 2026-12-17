@@ -582,6 +582,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                     ("git branch -D old-branch", "git branch -D"),
                     ("git stash drop", "git stash"),
                     ("echo hi > /etc/hosts", "system"),
+                    ("echo hi > /dev/sda", "system"),
                     ("mv /etc/hosts backup", "moves system file"),
                     ("dd if=/dev/zero of=/dev/disk9", "system"),
                     ("cd /etc && touch hosts", "system"),
@@ -604,6 +605,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                     "cp /etc/hosts ./hosts-copy", "git clean -nfd", "git push origin main",
                     "rm -rf .build", "rm -rf node_modules", "rm -rf dist", "rm -rf /tmp/notchbuddy-clean", "rm -f scratch.txt",
                     "mkdir -p build && echo ok > build/out.txt", "sed -i '' 's/a/b/' Sources/App.swift",
+                    "python3 add.py 2>/dev/null", "swift test > /dev/null 2>&1", "pytest -q 2>/dev/stderr",
                     "find .build -name '*.o' -delete"
                 ]
                 for cmd in safeCommands {
@@ -632,6 +634,13 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 confirmationChat.cancel(sessionID: confirmationSession)
                 await cancelTask.value
                 precondition(resolvedCancel == false && confirmationChat.pendingShellConfirmation == nil)
+                // A model retry of the same command in the same turn must be declined without a second card.
+                let retryCanceled = await confirmationChat.requestShellConfirmation(
+                    ShellSafetyPrompt(command: "rm -rf tmp", reason: "cancel reason", directory: root),
+                    sessionID: confirmationSession
+                )
+                precondition(retryCanceled == false && confirmationChat.pendingShellConfirmation == nil,
+                             "Canceled destructive command must stay declined for the rest of the turn")
 
                 safetyDone = true
             }
