@@ -426,7 +426,7 @@ enum AgentTools {
     private static var manageRemindersToolDef: [String: Any] {
         toolDef(
             name: "manage_reminders",
-            description: "List, add, change, reschedule, rename, complete, reopen, or delete reminders. Uses Apple Reminders when connected; uses built-in reminders when Apple Reminders is not connected. Dates accept YYYY-MM-DD, today, tomorrow, or a weekday; times accept 24-hour HH:MM or 12-hour like 9:30 AM.",
+            description: "List, add, change, reschedule, rename, complete, reopen, or delete reminders. Uses Apple Reminders when connected; uses built-in reminders when Apple Reminders is not connected. Create, update, and delete read the reminder back from storage and return a verified receipt; a silent storage failure returns an error. Dates accept YYYY-MM-DD, today, tomorrow, or a weekday; times accept 24-hour HH:MM or 12-hour like 9:30 AM.",
             params: [
                 "action": ["type": "string", "description": "list (or query with match/query to filter), create, update, complete, uncomplete, or delete"],
                 "id": ["type": "string", "description": "Reminder id from action=list"],
@@ -449,7 +449,7 @@ enum AgentTools {
     private static var manageCalendarToolDef: [String: Any] {
         toolDef(
             name: "manage_calendar",
-            description: "List, add, change, move, rename, or delete calendar events. Uses Apple Calendar when connected; uses the built-in calendar when Apple Calendar is not connected. Uses the same action, title, id, match, date, time, notes, and location fields.",
+            description: "List, add, change, move, rename, or delete calendar events. Uses Apple Calendar when connected; uses the built-in calendar when Apple Calendar is not connected. Create, update, and delete read the event back from storage and return a verified receipt; a silent storage failure returns an error. Uses the same action, title, id, match, date, time, notes, and location fields.",
             params: [
                 "action": ["type": "string", "description": "list (or query with match/query to filter), create, update, or delete"],
                 "id": ["type": "string", "description": "Event id from action=list"],

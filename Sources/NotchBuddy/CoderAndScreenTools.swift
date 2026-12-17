@@ -16,6 +16,60 @@ struct ToolExecutionResult: Sendable {
 }
 
 /// OpenCode / Claude Code-class local coding tools & macOS screen viewing with Vision + OCR fallback.
+private final class ShellTermination: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Int32, Never>?
+    private var finished = false
+    private var status: Int32 = -1
+    private var timedOutFlag = false
+
+    var timedOut: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return timedOutFlag
+    }
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
+    func attach(_ cont: CheckedContinuation<Int32, Never>) {
+        lock.lock()
+        if finished {
+            let value = status
+            lock.unlock()
+            cont.resume(returning: value)
+        } else {
+            continuation = cont
+            lock.unlock()
+        }
+    }
+
+    func finish(_ value: Int32) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            return
+        }
+        finished = true
+        status = value
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: value)
+    }
+
+    func markTimedOut() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished else { return false }
+        timedOutFlag = true
+        return true
+    }
+}
+
 enum CoderAndScreenTools {
 
     // MARK: - Screen Viewing (`capture_screen`)
@@ -458,27 +512,38 @@ enum CoderAndScreenTools {
             let pipe = Pipe()
             proc.standardOutput = pipe
             proc.standardError = pipe
-            do {
-                try proc.run()
-            } catch {
-                return (-1, "Failed to launch shell: \(error.localizedDescription)", false)
-            }
-            let deadline = Date().addingTimeInterval(TimeInterval(timeoutBudget))
-            var timedOut = false
-            while proc.isRunning {
-                if Date() >= deadline {
-                    timedOut = true
-                    proc.terminate()
-                    try? await Task.sleep(for: .milliseconds(250))
-                    if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
-                    break
+            let termination = ShellTermination()
+            let exitTask = Task { () -> Int32 in
+                await withCheckedContinuation { cont in
+                    termination.attach(cont)
+                    proc.terminationHandler = { process in
+                        termination.finish(process.terminationStatus)
+                    }
+                    do {
+                        try proc.run()
+                    } catch {
+                        termination.finish(-1)
+                    }
                 }
-                try? await Task.sleep(for: .milliseconds(50))
             }
-            proc.waitUntilExit()
+            let timeoutTask = Task {
+                do {
+                    try await Task.sleep(for: .seconds(timeoutBudget))
+                } catch {
+                    return
+                }
+                guard termination.markTimedOut() else { return }
+                proc.terminate()
+                try? await Task.sleep(for: .milliseconds(250))
+                if !termination.isFinished {
+                    kill(proc.processIdentifier, SIGKILL)
+                }
+            }
+            let status = await exitTask.value
+            timeoutTask.cancel()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             let text = String(data: data, encoding: .utf8) ?? ""
-            return (proc.terminationStatus, text, timedOut)
+            return (status, text, termination.timedOut)
         }.value
 
         let clipped = String(exec.output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16000))

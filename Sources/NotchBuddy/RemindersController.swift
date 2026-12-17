@@ -39,6 +39,16 @@ struct ReminderItem: Identifiable, Equatable, Sendable {
     }
 }
 
+private struct AppleReminderReadBack: Sendable {
+    let id: String
+    let title: String
+    let notes: String
+    let dueDate: Date?
+    let priority: Int
+    let isCompleted: Bool
+    let listName: String
+}
+
 /// Local macOS EventKit Reminders controller with a persistent built-in fallback.
 /// Apple Reminders are used when connected; built-in reminders are used otherwise.
 /// Never prompts for permission at launch.
@@ -313,13 +323,110 @@ final class RemindersController {
         builtInReminders = decoded
     }
 
-    private func saveBuiltInReminders() {
-        guard persistBuiltIn else { return }
+    @discardableResult
+    private func saveBuiltInReminders() -> Bool {
+        guard persistBuiltIn else { return true }
         let dir = builtInFileURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        if let data = try? JSONEncoder().encode(builtInReminders) {
-            try? data.write(to: builtInFileURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let data = try JSONEncoder().encode(builtInReminders)
+            try data.write(to: builtInFileURL, options: .atomic)
+            return true
+        } catch {
+            return false
         }
+    }
+
+    private func readStoredBuiltInReminders() -> [BuiltInReminder]? {
+        guard persistBuiltIn else { return builtInReminders }
+        guard let data = try? Data(contentsOf: builtInFileURL),
+              let decoded = try? JSONDecoder().decode([BuiltInReminder].self, from: data) else { return nil }
+        return decoded
+    }
+
+    private func reminderReceipt(
+        id: String, title: String, notes: String, dueDate: Date?, priority: Int,
+        listName: String, isCompleted: Bool, source: String
+    ) -> String {
+        let dueText = dueDate.map { OrganizerDateParser.format($0) } ?? "no due date"
+        var parts = [
+            "id: \(id)",
+            "list: \(listName.isEmpty ? "Reminders" : listName)",
+            "due: \(dueText)",
+            "priority: \(OrganizerArgs.priorityLabel(priority))",
+            "completed: \(isCompleted ? "yes" : "no")"
+        ]
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNotes.isEmpty { parts.append("notes: \(cleanNotes)") }
+        return "Verified receipt (read back from \(source)): '\(title)' — " + parts.joined(separator: ", ") + "."
+    }
+
+    private func reminderFieldIssues(
+        actualTitle: String, actualNotes: String, actualDueDate: Date?, actualPriority: Int,
+        actualListName: String, actualCompleted: Bool, expectedTitle: String? = nil,
+        expectedNotes: String? = nil, expectedDue: (date: Date, hasTime: Bool)? = nil,
+        expectNoDue: Bool = false, expectedPriority: Int? = nil,
+        expectedListName: String? = nil, expectedCompleted: Bool? = nil
+    ) -> [String] {
+        var issues: [String] = []
+        if let expectedTitle, actualTitle != expectedTitle {
+            issues.append("title is '\(actualTitle)', expected '\(expectedTitle)'")
+        }
+        if let expectedNotes, actualNotes.trimmingCharacters(in: .whitespacesAndNewlines) != expectedNotes.trimmingCharacters(in: .whitespacesAndNewlines) {
+            issues.append("notes did not match")
+        }
+        if expectNoDue {
+            if actualDueDate != nil { issues.append("due date was set when none was requested") }
+        } else if let expectedDue {
+            if let actualDueDate {
+                let cal = Calendar.current
+                let comps: Set<Calendar.Component> = expectedDue.hasTime ? [.year, .month, .day, .hour, .minute] : [.year, .month, .day]
+                if cal.dateComponents(comps, from: actualDueDate) != cal.dateComponents(comps, from: expectedDue.date) {
+                    issues.append("due date did not match")
+                }
+            } else {
+                issues.append("due date was missing")
+            }
+        }
+        if let expectedPriority, actualPriority != expectedPriority {
+            issues.append("priority is \(actualPriority), expected \(expectedPriority)")
+        }
+        if let expectedListName, actualListName.caseInsensitiveCompare(expectedListName) != .orderedSame {
+            issues.append("list is '\(actualListName)', expected '\(expectedListName)'")
+        }
+        if let expectedCompleted, actualCompleted != expectedCompleted {
+            issues.append("completed is \(actualCompleted ? "yes" : "no")")
+        }
+        return issues
+    }
+
+    nonisolated private static func readBacks(from rems: [EKReminder]?) -> [AppleReminderReadBack]? {
+        guard let rems else { return nil }
+        return rems.map { rem in
+            let due = rem.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+            return AppleReminderReadBack(
+                id: rem.calendarItemIdentifier,
+                title: rem.title ?? "",
+                notes: rem.notes ?? "",
+                dueDate: due,
+                priority: rem.priority,
+                isCompleted: rem.isCompleted,
+                listName: rem.calendar?.title ?? "Reminders"
+            )
+        }
+    }
+
+    private func readBackAppleReminder(id: String) async -> (available: Bool, reminder: AppleReminderReadBack?) {
+        guard !id.isEmpty else { return (true, nil) }
+        store.reset()
+        let pred = store.predicateForReminders(in: nil)
+        let all: [AppleReminderReadBack]? = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: pred) { @Sendable rems in
+                cont.resume(returning: Self.readBacks(from: rems))
+            }
+        }
+        guard let all else { return (false, nil) }
+        return (true, all.first { $0.id == id })
     }
 
     private func syncBuiltInDisplay() {
@@ -491,14 +598,35 @@ final class RemindersController {
                 }
                 do {
                     try store.save(rem, commit: true)
+                    let reminderID = rem.calendarItemIdentifier
+                    let readBack = await readBackAppleReminder(id: reminderID)
+                    guard readBack.available else { return failure("Could not read Apple Reminders storage to verify the new reminder.") }
+                    guard let stored = readBack.reminder else {
+                        return failure("Apple Reminders did not return the new reminder '\(title)' after save. The save may have failed silently.")
+                    }
+                    let issues = reminderFieldIssues(
+                        actualTitle: stored.title, actualNotes: stored.notes, actualDueDate: stored.dueDate,
+                        actualPriority: stored.priority, actualListName: stored.listName, actualCompleted: stored.isCompleted,
+                        expectedTitle: title, expectedNotes: notes,
+                        expectedDue: parsedDue.map { ($0.date, $0.hasTime) }, expectNoDue: parsedDue == nil,
+                        expectedPriority: priority, expectedListName: cal.title, expectedCompleted: false
+                    )
+                    guard issues.isEmpty else {
+                        return failure("Apple Reminders read-back did not match the new reminder: \(issues.joined(separator: "; ")).")
+                    }
                     _ = await fetchOpenReminders()
-                    let dueText = dueDate.map { OrganizerDateParser.format($0) } ?? "no due date"
-                    return success("Added reminder '\(title)' to Apple Reminders (\(cal.title)) — id: \(rem.calendarItemIdentifier), due: \(dueText), priority: \(OrganizerArgs.priorityLabel(priority)).", "Added reminder \"\(title)\"")
+                    let receipt = reminderReceipt(
+                        id: stored.id, title: stored.title, notes: stored.notes, dueDate: stored.dueDate,
+                        priority: stored.priority, listName: stored.listName, isCompleted: stored.isCompleted,
+                        source: "Apple Reminders"
+                    )
+                    return success("Added reminder '\(title)' to Apple Reminders (\(cal.title)).\n\(receipt)", "Added reminder \"\(title)\" — verified")
                 } catch {
                     return failure("Could not save to Apple Reminders: \(error.localizedDescription)")
                 }
             }
 
+            let previousBuiltIn = builtInReminders
             let item = BuiltInReminder(
                 title: title,
                 notes: notes,
@@ -508,10 +636,40 @@ final class RemindersController {
                 createdAt: now
             )
             builtInReminders.append(item)
-            saveBuiltInReminders()
+            guard saveBuiltInReminders() else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Could not write the new reminder to built-in reminders storage.")
+            }
+            guard let storedList = readStoredBuiltInReminders() else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Could not read built-in reminders storage to verify the new reminder.")
+            }
+            guard let stored = storedList.first(where: { $0.id == item.id }) else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("The new reminder '\(title)' was not found in built-in reminders storage after save.")
+            }
+            let issues = reminderFieldIssues(
+                actualTitle: stored.title, actualNotes: stored.notes, actualDueDate: stored.dueDate,
+                actualPriority: stored.priority, actualListName: stored.listName, actualCompleted: stored.isCompleted,
+                expectedTitle: title, expectedNotes: notes,
+                expectedDue: parsedDue.map { ($0.date, $0.hasTime) }, expectNoDue: parsedDue == nil,
+                expectedPriority: priority, expectedListName: requestedList ?? "Reminders", expectedCompleted: false
+            )
+            guard issues.isEmpty else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Built-in reminders storage read-back did not match the new reminder: \(issues.joined(separator: "; ")).")
+            }
             syncBuiltInDisplay()
-            let dueText = dueDate.map { OrganizerDateParser.format($0) } ?? "no due date"
-            return success("Added reminder '\(title)' to built-in reminders — id: \(item.id), due: \(dueText), priority: \(OrganizerArgs.priorityLabel(priority)).", "Added built-in reminder \"\(title)\"")
+            let receipt = reminderReceipt(
+                id: stored.id, title: stored.title, notes: stored.notes, dueDate: stored.dueDate,
+                priority: stored.priority, listName: stored.listName, isCompleted: stored.isCompleted,
+                source: "built-in reminders storage"
+            )
+            return success("Added reminder '\(title)' to built-in reminders.\n\(receipt)", "Added built-in reminder \"\(title)\" — verified")
 
         case "update", "edit", "change", "reschedule", "rename", "set_due", "move":
             guard !targetQuery.isEmpty else { return failure("Give a reminder id, title, match, or query to update.") }
@@ -563,12 +721,31 @@ final class RemindersController {
                         rem.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day], from: parsedDue.date)
                     }
                 }
+                let reminderID = rem.calendarItemIdentifier
                 do {
                     try store.save(rem, commit: true)
+                    let readBack = await readBackAppleReminder(id: reminderID)
+                    guard readBack.available else { return failure("Could not read Apple Reminders storage to verify the update.") }
+                    guard let stored = readBack.reminder else {
+                        return failure("Apple Reminders did not return the updated reminder '\(titleCandidate ?? targetQuery)' after save. The update may have failed silently.")
+                    }
+                    let issues = reminderFieldIssues(
+                        actualTitle: stored.title, actualNotes: stored.notes, actualDueDate: stored.dueDate,
+                        actualPriority: stored.priority, actualListName: stored.listName, actualCompleted: stored.isCompleted,
+                        expectedTitle: titleCandidate, expectedNotes: notes,
+                        expectedDue: parsedDue.map { ($0.date, $0.hasTime) }, expectNoDue: clearDue,
+                        expectedPriority: priority, expectedListName: requestedList, expectedCompleted: completed
+                    )
+                    guard issues.isEmpty else {
+                        return failure("Apple Reminders read-back did not match the update: \(issues.joined(separator: "; ")).")
+                    }
                     _ = await fetchOpenReminders()
-                    let finalTitle = rem.title ?? titleCandidate ?? targetQuery
-                    let dueText = rem.dueDateComponents.flatMap { Calendar.current.date(from: $0) }.map { OrganizerDateParser.format($0) } ?? "no due date"
-                    return success("Updated reminder '\(finalTitle)' in Apple Reminders — id: \(rem.calendarItemIdentifier), due: \(dueText), priority: \(OrganizerArgs.priorityLabel(rem.priority)), completed: \(rem.isCompleted ? "yes" : "no").", "Updated reminder \"\(finalTitle)\"")
+                    let receipt = reminderReceipt(
+                        id: stored.id, title: stored.title, notes: stored.notes, dueDate: stored.dueDate,
+                        priority: stored.priority, listName: stored.listName, isCompleted: stored.isCompleted,
+                        source: "Apple Reminders"
+                    )
+                    return success("Updated reminder '\(stored.title)' in Apple Reminders.\n\(receipt)", "Updated reminder \"\(stored.title)\" — verified")
                 } catch {
                     return failure("Could not update Apple Reminders: \(error.localizedDescription)")
                 }
@@ -580,6 +757,8 @@ final class RemindersController {
             }) else {
                 return failure("No built-in reminder matches '\(targetQuery)'. Use action=list to see open reminders and ids.")
             }
+            let previousBuiltIn = builtInReminders
+            let updatedID = builtInReminders[idx].id
             if let titleCandidate { builtInReminders[idx].title = titleCandidate }
             if let notes { builtInReminders[idx].notes = notes }
             if let priority { builtInReminders[idx].priority = priority }
@@ -590,11 +769,40 @@ final class RemindersController {
             } else if let parsedDue {
                 builtInReminders[idx].dueDate = parsedDue.date
             }
-            let updated = builtInReminders[idx]
-            saveBuiltInReminders()
+            guard saveBuiltInReminders() else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Could not write the reminder update to built-in reminders storage.")
+            }
+            guard let storedList = readStoredBuiltInReminders() else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Could not read built-in reminders storage to verify the update.")
+            }
+            guard let updated = storedList.first(where: { $0.id == updatedID }) else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("The updated reminder was not found in built-in reminders storage after save.")
+            }
+            let issues = reminderFieldIssues(
+                actualTitle: updated.title, actualNotes: updated.notes, actualDueDate: updated.dueDate,
+                actualPriority: updated.priority, actualListName: updated.listName, actualCompleted: updated.isCompleted,
+                expectedTitle: titleCandidate, expectedNotes: notes,
+                expectedDue: parsedDue.map { ($0.date, $0.hasTime) }, expectNoDue: clearDue,
+                expectedPriority: priority, expectedListName: requestedList, expectedCompleted: completed
+            )
+            guard issues.isEmpty else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Built-in reminders storage read-back did not match the update: \(issues.joined(separator: "; ")).")
+            }
             syncBuiltInDisplay()
-            let dueText = updated.dueDate.map { OrganizerDateParser.format($0) } ?? "no due date"
-            return success("Updated built-in reminder '\(updated.title)' — id: \(updated.id), due: \(dueText), priority: \(OrganizerArgs.priorityLabel(updated.priority)), completed: \(updated.isCompleted ? "yes" : "no").", "Updated reminder \"\(updated.title)\"")
+            let receipt = reminderReceipt(
+                id: updated.id, title: updated.title, notes: updated.notes, dueDate: updated.dueDate,
+                priority: updated.priority, listName: updated.listName, isCompleted: updated.isCompleted,
+                source: "built-in reminders storage"
+            )
+            return success("Updated built-in reminder '\(updated.title)'.\n\(receipt)", "Updated reminder \"\(updated.title)\" — verified")
 
         case "complete", "done", "check", "finish":
             guard !targetQuery.isEmpty else { return failure("Give a reminder id, title, match, or query to complete.") }
@@ -653,10 +861,17 @@ final class RemindersController {
                     return failure("No Apple Reminder matches '\(targetQuery)'.")
                 }
                 let title = rem.title ?? targetQuery
+                let reminderID = rem.calendarItemIdentifier
                 do {
                     try store.remove(rem, commit: true)
+                    let readBack = await readBackAppleReminder(id: reminderID)
+                    guard readBack.available else { return failure("Could not read Apple Reminders storage to verify the delete.") }
+                    if readBack.reminder != nil {
+                        return failure("Apple Reminders still contains reminder '\(title)' after delete. The delete did not take effect.")
+                    }
                     _ = await fetchOpenReminders()
-                    return success("Deleted reminder '\(title)' from Apple Reminders.", "Deleted reminder \"\(title)\"")
+                    let receipt = "Verified receipt (read back from Apple Reminders): confirmed missing — id: \(reminderID), title: '\(title)'."
+                    return success("Deleted reminder '\(title)' from Apple Reminders.\n\(receipt)", "Deleted reminder \"\(title)\" — verified")
                 } catch {
                     return failure("Could not delete Apple Reminder: \(error.localizedDescription)")
                 }
@@ -665,10 +880,26 @@ final class RemindersController {
                 let q = targetQuery.lowercased()
                 return item.id.lowercased() == q || item.title.lowercased() == q || item.title.lowercased().contains(q)
             }) else { return failure("No built-in reminder matches '\(targetQuery)'.") }
-            let title = builtInReminders.remove(at: idx).title
-            saveBuiltInReminders()
+            let previousBuiltIn = builtInReminders
+            let deleted = builtInReminders.remove(at: idx)
+            guard saveBuiltInReminders() else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Could not write the reminder delete to built-in reminders storage.")
+            }
+            guard let storedList = readStoredBuiltInReminders() else {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Could not read built-in reminders storage to verify the delete.")
+            }
+            if storedList.contains(where: { $0.id == deleted.id }) {
+                builtInReminders = previousBuiltIn
+                syncBuiltInDisplay()
+                return failure("Built-in reminders storage still contains '\(deleted.title)' after delete. The delete did not take effect.")
+            }
             syncBuiltInDisplay()
-            return success("Deleted built-in reminder '\(title)'.", "Deleted reminder \"\(title)\"")
+            let receipt = "Verified receipt (read back from built-in reminders storage): confirmed missing — id: \(deleted.id), title: '\(deleted.title)'."
+            return success("Deleted built-in reminder '\(deleted.title)'.\n\(receipt)", "Deleted reminder \"\(deleted.title)\" — verified")
 
         default:
             return failure("Unknown action '\(action)'. Use list, create, update, complete, uncomplete, or delete.")

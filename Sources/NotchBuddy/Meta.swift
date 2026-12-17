@@ -34,8 +34,9 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.7"
+    static let version = "2.3.8"
     static let highlights: [(title: String, detail: String)] = [
+        ("Verified receipts for reminders and calendar", "After a reminder or calendar create, rename, or delete, Buddy reads the item back from Apple or built-in storage and shows a verified receipt. Silent save or delete failures now return an error and roll back built-in changes."),
         ("Project folder for Coder chats", "Each Coder chat can pick its own project folder. File tools and shell commands start there instead of the home folder. Casual prompts work without repeating the path."),
         ("Mode-aware context effort", "Assistant uses 8K, 16K, or 32K context for low, med, and high effort. Concise uses 32K, 64K, or 100K. Coder uses 32K, 100K, or 200K. Local and Lapis models use this scale, capped by the model's real context limit and local RAM."),
         ("Reliable multi-step tools", "Buddy chat now replays real assistant tool calls and results in history, keeps the latest trace inside local context, and retries a tool request that returns no call instead of claiming it was done."),

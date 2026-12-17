@@ -494,7 +494,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                     "action": "create", "title": "Water plants", "date": "tomorrow", "time": "9:30 AM",
                     "notes": "Balcony and desk", "priority": "high", "list": "Home"
                 ], now: fixedNow)
-                precondition(remCreate.event.succeeded && remCreate.event.toolName == "manage_reminders" && remCreate.output.contains("built-in"))
+                precondition(remCreate.event.succeeded && remCreate.event.toolName == "manage_reminders" && remCreate.output.contains("built-in") && remCreate.output.contains("Verified receipt"))
                 precondition(reminders.incompleteCount == 1 && reminders.reminders[0].title == "Water plants" && reminders.reminders[0].dueDate != nil && reminders.reminders[0].priority == 1)
                 let remList = await reminders.handleTool(arguments: ["action": "list"], now: fixedNow)
                 precondition(remList.event.succeeded && remList.output.contains("Water plants") && remList.output.contains("9:30 AM"))
@@ -502,7 +502,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                     "action": "update", "match": "Water plants", "new_title": "Water all plants", "date": "2026-12-20", "time": "18:00",
                     "notes": "All rooms", "priority": "low", "list": "Home"
                 ], now: fixedNow)
-                precondition(remUpdate.event.succeeded && reminders.reminders[0].title == "Water all plants")
+                precondition(remUpdate.event.succeeded && remUpdate.output.contains("Verified receipt") && reminders.reminders[0].title == "Water all plants")
                 precondition(reminders.reminders[0].priority == 9 && reminders.reminders[0].listName == "Home")
                 precondition(Calendar.current.component(.hour, from: reminders.reminders[0].dueDate!) == 18)
                 let remComplete = await reminders.handleTool(arguments: ["action": "complete", "match": "Water all plants"], now: fixedNow)
@@ -514,7 +514,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 let remSecond = await reminders.handleTool(arguments: ["action": "create", "title": "Call dentist", "date": "2026-12-19", "time": "10:00", "priority": "medium"], now: fixedNow)
                 precondition(remSecond.event.succeeded && reminders.incompleteCount == 2)
                 let remDelete = await reminders.handleTool(arguments: ["action": "delete", "match": "Call dentist"], now: fixedNow)
-                precondition(remDelete.event.succeeded && reminders.incompleteCount == 1)
+                precondition(remDelete.event.succeeded && remDelete.output.contains("Verified receipt") && reminders.incompleteCount == 1)
                 let remMissing = await reminders.handleTool(arguments: ["action": "update", "match": "Does not exist", "title": "X"], now: fixedNow)
                 precondition(!remMissing.event.succeeded)
                 let remBadDate = await reminders.handleTool(arguments: ["action": "create", "title": "Bad date", "date": "someday maybe"], now: fixedNow)
@@ -527,14 +527,14 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                     "action": "create", "title": "Dentist", "date": "2026-12-18", "time": "14:00", "duration_minutes": "45",
                     "location": "Downtown", "notes": "Bring insurance"
                 ], now: fixedNow)
-                precondition(calCreate.event.succeeded && calCreate.event.toolName == "manage_calendar" && calCreate.output.contains("built-in") && calCreate.output.contains("2:45 PM"))
+                precondition(calCreate.event.succeeded && calCreate.event.toolName == "manage_calendar" && calCreate.output.contains("built-in") && calCreate.output.contains("2:45 PM") && calCreate.output.contains("Verified receipt"))
                 let calList = calendar.handleTool(arguments: ["action": "list"], now: fixedNow)
                 precondition(calList.event.succeeded && calList.output.contains("Dentist") && calList.output.contains("Downtown") && calList.output.contains("2:00 PM") && calList.output.contains("2:45 PM"))
                 let calUpdate = calendar.handleTool(arguments: [
                     "action": "update", "match": "Dentist", "new_title": "Dentist visit", "date": "2026-12-19", "time": "15:30",
                     "end_time": "16:15", "location": "Downtown Clinic", "notes": "Bring card"
                 ], now: fixedNow)
-                precondition(calUpdate.event.succeeded)
+                precondition(calUpdate.event.succeeded && calUpdate.output.contains("Verified receipt"))
                 let calReloaded = CalendarMeetingController(useBuiltInOnly: true, builtInFileURL: calendarFile)
                 let calListAfter = calReloaded.handleTool(arguments: ["action": "list"], now: fixedNow)
                 precondition(calListAfter.output.contains("Dentist visit") && calListAfter.output.contains("3:30 PM") && calListAfter.output.contains("4:15 PM"))
@@ -550,13 +550,48 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 let calEndField = calendar.handleTool(arguments: ["action": "create", "title": "Call", "date": "2026-12-21", "time": "10:00", "end": "11:00"], now: fixedNow)
                 precondition(calEndField.event.succeeded && calEndField.output.contains("11:00 AM"))
                 let calDelete = calendar.handleTool(arguments: ["action": "delete", "match": "Dentist visit"], now: fixedNow)
-                precondition(calDelete.event.succeeded)
+                precondition(calDelete.event.succeeded && calDelete.output.contains("Verified receipt"))
                 let calDeleteCall = calendar.handleTool(arguments: ["action": "delete", "match": "Call"], now: fixedNow)
-                precondition(calDeleteCall.event.succeeded)
+                precondition(calDeleteCall.event.succeeded && calDeleteCall.output.contains("Verified receipt"))
                 let calAfterDelete = calendar.handleTool(arguments: ["action": "list"], now: fixedNow)
                 precondition(!calAfterDelete.output.contains("Dentist visit") && !calAfterDelete.output.contains("Call") && calAfterDelete.output.contains("Holiday"))
                 let calMissing = calendar.handleTool(arguments: ["action": "update", "match": "No such event", "title": "X"], now: fixedNow)
                 precondition(!calMissing.event.succeeded)
+
+                // Silent storage failures: a write/read-back failure must fail the call and roll back memory.
+                let failRemDir = organizerDir.appendingPathComponent("reminder-storage-is-a-directory")
+                try FileManager.default.createDirectory(at: failRemDir, withIntermediateDirectories: true)
+                let failingReminders = RemindersController(useBuiltInOnly: true, builtInFileURL: failRemDir)
+                let remSilentCreate = await failingReminders.handleTool(arguments: ["action": "create", "title": "Silent failure"], now: fixedNow)
+                precondition(!remSilentCreate.event.succeeded && failingReminders.incompleteCount == 0)
+                let failCalDir = organizerDir.appendingPathComponent("calendar-storage-is-a-directory")
+                try FileManager.default.createDirectory(at: failCalDir, withIntermediateDirectories: true)
+                let failingCalendar = CalendarMeetingController(useBuiltInOnly: true, builtInFileURL: failCalDir)
+                let calSilentCreate = failingCalendar.handleTool(arguments: ["action": "create", "title": "Silent failure", "date": "2026-12-18", "time": "10:00"], now: fixedNow)
+                precondition(!calSilentCreate.event.succeeded)
+                precondition(!failingCalendar.handleTool(arguments: ["action": "list"], now: fixedNow).output.contains("Silent failure"))
+
+                let lockedRemFile = organizerDir.appendingPathComponent("locked-reminders.json")
+                let lockedReminders = RemindersController(useBuiltInOnly: true, builtInFileURL: lockedRemFile)
+                let lockedRemSeed = await lockedReminders.handleTool(arguments: ["action": "create", "title": "Sticky note"], now: fixedNow)
+                precondition(lockedRemSeed.event.succeeded)
+                try FileManager.default.removeItem(at: lockedRemFile)
+                try FileManager.default.createDirectory(at: lockedRemFile, withIntermediateDirectories: true)
+                let remLockedRename = await lockedReminders.handleTool(arguments: ["action": "update", "match": "Sticky note", "new_title": "Renamed note"], now: fixedNow)
+                precondition(!remLockedRename.event.succeeded && lockedReminders.reminders.first?.title == "Sticky note")
+                let remLockedDelete = await lockedReminders.handleTool(arguments: ["action": "delete", "match": "Sticky note"], now: fixedNow)
+                precondition(!remLockedDelete.event.succeeded && lockedReminders.reminders.count == 1 && lockedReminders.reminders.first?.title == "Sticky note")
+
+                let lockedCalFile = organizerDir.appendingPathComponent("locked-calendar.json")
+                let lockedCalendar = CalendarMeetingController(useBuiltInOnly: true, builtInFileURL: lockedCalFile)
+                let lockedCalSeed = lockedCalendar.handleTool(arguments: ["action": "create", "title": "Sticky event", "date": "2026-12-18", "time": "10:00"], now: fixedNow)
+                precondition(lockedCalSeed.event.succeeded)
+                try FileManager.default.removeItem(at: lockedCalFile)
+                try FileManager.default.createDirectory(at: lockedCalFile, withIntermediateDirectories: true)
+                let calLockedRename = lockedCalendar.handleTool(arguments: ["action": "update", "match": "Sticky event", "new_title": "Renamed event"], now: fixedNow)
+                precondition(!calLockedRename.event.succeeded && lockedCalendar.handleTool(arguments: ["action": "list"], now: fixedNow).output.contains("Sticky event"))
+                let calLockedDelete = lockedCalendar.handleTool(arguments: ["action": "delete", "match": "Sticky event"], now: fixedNow)
+                precondition(!calLockedDelete.event.succeeded && lockedCalendar.handleTool(arguments: ["action": "list"], now: fixedNow).output.contains("Sticky event"))
 
                 // App tool: list, safe errors, self-close refusal, name resolution. No app is launched or closed.
                 let appList = await AgentTools.execute(ParsedToolCall(id: "app_1", name: "manage_app", arguments: ["action": "list"]), persona: .assistant)
@@ -608,10 +643,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 precondition(routedCalendar.output == "routed:manage_calendar")
                 organizerDone = true
             }
-            let organizerDeadline = Date().addingTimeInterval(15)
+            let organizerDeadline = Date().addingTimeInterval(30)
             while !organizerDone && Date() < organizerDeadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
             precondition(organizerDone, "Organizer/app tool checks timed out")
-            print("PASS: Assistant rename and organizer/app tools — built-in reminders + calendar fallback CRUD/persistence, shared date/time fields, app open/close guards, assistant routing")
+            print("PASS: Assistant rename and organizer/app tools — built-in reminders + calendar fallback CRUD/persistence, verified read-back receipts, silent failure rollback, shared date/time fields, app open/close guards, assistant routing")
 
             // Memory, proactive helpers, command palette, spoken text, and new help content
             let memSuite = "nb.verify.memory.\(UUID().uuidString)"
@@ -2132,10 +2167,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             "notes": "\(marker) temporary reminder — safe to delete", "priority": "high"
         ], now: now)
         print("Apple reminder create: \(remCreate.event.succeeded ? "OK" : "FAIL") — \(remCreate.output)")
-        if remCreate.event.succeeded && remCreate.output.contains("Apple Reminders") {
+        if remCreate.event.succeeded && remCreate.output.contains("Apple Reminders") && remCreate.output.contains("Verified receipt") {
             reminderID = extractToolID(from: remCreate.output)
         } else {
-            failure = "Apple reminder create failed or did not use Apple Reminders: \(remCreate.output)"
+            failure = "Apple reminder create failed, lacked a verified receipt, or did not use Apple Reminders: \(remCreate.output)"
         }
         if failure == nil {
             let list = await reminders.handleTool(arguments: ["action": "list"], now: now)
@@ -2150,8 +2185,8 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 "date": tomorrowText, "time": "10:45", "notes": "\(marker) updated notes", "priority": "low"
             ], now: now)
             print("Apple reminder update: \(update.event.succeeded ? "OK" : "FAIL") — \(update.output)")
-            if !(update.event.succeeded && update.output.contains("Apple Reminders") && update.output.contains(reminderTitleUpdated) && update.output.contains("10:45 AM") && update.output.contains("priority: low")) {
-                failure = "Apple reminder update failed or did not apply fields: \(update.output)"
+            if !(update.event.succeeded && update.output.contains("Apple Reminders") && update.output.contains("Verified receipt") && update.output.contains(reminderTitleUpdated) && update.output.contains("10:45 AM") && update.output.contains("priority: low")) {
+                failure = "Apple reminder update failed, lacked a verified receipt, or did not apply fields: \(update.output)"
             }
         }
         if failure == nil {
@@ -2181,8 +2216,8 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         if failure == nil {
             let delete = await reminders.handleTool(arguments: ["action": "delete", "id": reminderID ?? "", "match": reminderTitleUpdated], now: now)
             print("Apple reminder delete: \(delete.event.succeeded ? "OK" : "FAIL") — \(delete.output)")
-            if !(delete.event.succeeded && delete.output.contains("Apple Reminders")) {
-                failure = "Apple reminder delete failed: \(delete.output)"
+            if !(delete.event.succeeded && delete.output.contains("Apple Reminders") && delete.output.contains("Verified receipt")) {
+                failure = "Apple reminder delete failed or lacked a verified receipt: \(delete.output)"
             }
         }
         if failure == nil {
@@ -2201,10 +2236,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 "duration_minutes": "30", "notes": eventNotes, "location": eventLocation
             ], now: now)
             print("Apple calendar create: \(create.event.succeeded ? "OK" : "FAIL") — \(create.output)")
-            if create.event.succeeded && create.output.contains("Apple Calendar") {
+            if create.event.succeeded && create.output.contains("Apple Calendar") && create.output.contains("Verified receipt") {
                 eventID = extractToolID(from: create.output)
             } else {
-                failure = "Apple calendar create failed or did not use Apple Calendar: \(create.output)"
+                failure = "Apple calendar create failed, lacked a verified receipt, or did not use Apple Calendar: \(create.output)"
             }
         }
         if failure == nil {
@@ -2221,8 +2256,8 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 "location": eventLocationUpdated, "notes": eventNotesUpdated
             ], now: now)
             print("Apple calendar update: \(update.event.succeeded ? "OK" : "FAIL") — \(update.output)")
-            if !(update.event.succeeded && update.output.contains("Apple Calendar") && update.output.contains(eventTitleUpdated) && update.output.contains(eventLocationUpdated) && update.output.contains(eventNotesUpdated)) {
-                failure = "Apple calendar update failed or did not apply fields: \(update.output)"
+            if !(update.event.succeeded && update.output.contains("Apple Calendar") && update.output.contains("Verified receipt") && update.output.contains(eventTitleUpdated) && update.output.contains(eventLocationUpdated) && update.output.contains(eventNotesUpdated)) {
+                failure = "Apple calendar update failed, lacked a verified receipt, or did not apply fields: \(update.output)"
             }
         }
         if failure == nil {
@@ -2252,8 +2287,8 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         if failure == nil {
             let delete = calendar.handleTool(arguments: ["action": "delete", "id": eventID ?? "", "match": eventTitleUpdated], now: now)
             print("Apple calendar delete: \(delete.event.succeeded ? "OK" : "FAIL") — \(delete.output)")
-            if !(delete.event.succeeded && delete.output.contains("Apple Calendar")) {
-                failure = "Apple calendar delete failed: \(delete.output)"
+            if !(delete.event.succeeded && delete.output.contains("Apple Calendar") && delete.output.contains("Verified receipt")) {
+                failure = "Apple calendar delete failed or lacked a verified receipt: \(delete.output)"
             }
         }
         if failure == nil {

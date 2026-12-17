@@ -320,13 +320,77 @@ final class CalendarMeetingController {
         builtInEvents = decoded
     }
 
-    private func saveBuiltInEvents() {
-        guard persistBuiltIn else { return }
+    @discardableResult
+    private func saveBuiltInEvents() -> Bool {
+        guard persistBuiltIn else { return true }
         let dir = builtInFileURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        if let data = try? JSONEncoder().encode(builtInEvents) {
-            try? data.write(to: builtInFileURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let data = try JSONEncoder().encode(builtInEvents)
+            try data.write(to: builtInFileURL, options: .atomic)
+            return true
+        } catch {
+            return false
         }
+    }
+
+    private func readStoredBuiltInEvents() -> [BuiltInCalendarEvent]? {
+        guard persistBuiltIn else { return builtInEvents }
+        guard let data = try? Data(contentsOf: builtInFileURL),
+              let decoded = try? JSONDecoder().decode([BuiltInCalendarEvent].self, from: data) else { return nil }
+        return decoded
+    }
+
+    private func calendarReceipt(
+        id: String, title: String, start: Date, end: Date, isAllDay: Bool,
+        location: String, notes: String, source: String
+    ) -> String {
+        let range = OrganizerDateParser.formatRange(start: start, end: end, isAllDay: isAllDay)
+        var parts = ["id: \(id)", range, "location: \(location.isEmpty ? "none" : location)"]
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNotes.isEmpty { parts.append("notes: \(cleanNotes)") }
+        return "Verified receipt (read back from \(source)): '\(title)' — " + parts.joined(separator: ", ") + "."
+    }
+
+    private func calendarFieldIssues(
+        actualTitle: String, actualStart: Date, actualEnd: Date, actualAllDay: Bool,
+        actualLocation: String, actualNotes: String, actualCalendarName: String? = nil,
+        expectedTitle: String? = nil, expectedStart: Date? = nil, expectedEnd: Date? = nil,
+        expectedAllDay: Bool? = nil, expectedLocation: String? = nil, expectedNotes: String? = nil,
+        expectedCalendarName: String? = nil
+    ) -> [String] {
+        var issues: [String] = []
+        if let expectedTitle, actualTitle != expectedTitle {
+            issues.append("title is '\(actualTitle)', expected '\(expectedTitle)'")
+        }
+        if let expectedStart, abs(actualStart.timeIntervalSince(expectedStart)) > 2 {
+            issues.append("start time did not match")
+        }
+        if let expectedEnd, abs(actualEnd.timeIntervalSince(expectedEnd)) > 2 {
+            issues.append("end time did not match")
+        }
+        if let expectedAllDay, actualAllDay != expectedAllDay {
+            issues.append("all-day is \(actualAllDay ? "yes" : "no")")
+        }
+        if let expectedLocation, actualLocation.trimmingCharacters(in: .whitespacesAndNewlines) != expectedLocation.trimmingCharacters(in: .whitespacesAndNewlines) {
+            issues.append("location did not match")
+        }
+        if let expectedNotes, actualNotes.trimmingCharacters(in: .whitespacesAndNewlines) != expectedNotes.trimmingCharacters(in: .whitespacesAndNewlines) {
+            issues.append("notes did not match")
+        }
+        if let expectedCalendarName, (actualCalendarName ?? "").caseInsensitiveCompare(expectedCalendarName) != .orderedSame {
+            issues.append("calendar is '\(actualCalendarName ?? "none")', expected '\(expectedCalendarName)'")
+        }
+        return issues
+    }
+
+    private func readBackAppleEvent(id: String, start: Date, end: Date) -> EKEvent? {
+        guard !id.isEmpty else { return nil }
+        store.reset()
+        let windowStart = start.addingTimeInterval(-2 * 86400)
+        let windowEnd = max(start, end).addingTimeInterval(2 * 86400)
+        let events = store.events(matching: store.predicateForEvents(withStart: windowStart, end: windowEnd, calendars: nil))
+        return events.first { $0.eventIdentifier == id }
     }
 
     // MARK: - Buddy harness tool: manage_calendar
@@ -524,16 +588,36 @@ final class CalendarMeetingController {
                 ev.calendar = targetCalendar
                 do {
                     try store.save(ev, span: .thisEvent, commit: true)
-                    refresh()
                     let identifier = ev.eventIdentifier ?? ""
-                    let range = OrganizerDateParser.formatRange(start: startDate, end: endDate, isAllDay: isAllDay)
-                    let tail = notes.isEmpty ? "" : ", notes: \(notes)"
-                    return success("Added event '\(title)' to Apple Calendar (\(targetCalendar.title)) — id: \(identifier), \(range), location: \(location.isEmpty ? "none" : location)\(tail).", "Added event \"\(title)\"")
+                    guard let stored = readBackAppleEvent(id: identifier, start: startDate, end: endDate) else {
+                        return failure("Apple Calendar did not return the new event '\(title)' after save. The save may have failed silently.")
+                    }
+                    let issues = calendarFieldIssues(
+                        actualTitle: stored.title ?? "", actualStart: stored.startDate ?? .distantPast,
+                        actualEnd: stored.endDate ?? .distantPast, actualAllDay: stored.isAllDay,
+                        actualLocation: stored.location ?? "", actualNotes: stored.notes ?? "",
+                        actualCalendarName: stored.calendar?.title,
+                        expectedTitle: title, expectedStart: startDate, expectedEnd: endDate,
+                        expectedAllDay: isAllDay, expectedLocation: location, expectedNotes: notes,
+                        expectedCalendarName: targetCalendar.title
+                    )
+                    guard issues.isEmpty else {
+                        return failure("Apple Calendar read-back did not match the new event: \(issues.joined(separator: "; ")).")
+                    }
+                    refresh()
+                    let receipt = calendarReceipt(
+                        id: stored.eventIdentifier ?? identifier, title: stored.title ?? "",
+                        start: stored.startDate ?? startDate, end: stored.endDate ?? endDate,
+                        isAllDay: stored.isAllDay, location: stored.location ?? "", notes: stored.notes ?? "",
+                        source: "Apple Calendar"
+                    )
+                    return success("Added event '\(title)' to Apple Calendar (\(targetCalendar.title)).\n\(receipt)", "Added event \"\(title)\" — verified")
                 } catch {
                     return failure("Could not save to Apple Calendar: \(error.localizedDescription)")
                 }
             }
 
+            let previousBuiltIn = builtInEvents
             let event = BuiltInCalendarEvent(
                 title: title,
                 startDate: startDate,
@@ -544,12 +628,39 @@ final class CalendarMeetingController {
                 createdAt: now
             )
             builtInEvents.append(event)
-            saveBuiltInEvents()
+            guard saveBuiltInEvents() else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Could not write the new event to built-in calendar storage.")
+            }
+            guard let storedList = readStoredBuiltInEvents() else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Could not read built-in calendar storage to verify the new event.")
+            }
+            guard let stored = storedList.first(where: { $0.id == event.id }) else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("The new event '\(title)' was not found in built-in calendar storage after save.")
+            }
+            let issues = calendarFieldIssues(
+                actualTitle: stored.title, actualStart: stored.startDate, actualEnd: stored.endDate,
+                actualAllDay: stored.isAllDay, actualLocation: stored.location, actualNotes: stored.notes,
+                expectedTitle: title, expectedStart: startDate, expectedEnd: endDate,
+                expectedAllDay: isAllDay, expectedLocation: location, expectedNotes: notes
+            )
+            guard issues.isEmpty else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Built-in calendar storage read-back did not match the new event: \(issues.joined(separator: "; ")).")
+            }
             refresh()
-            let range = OrganizerDateParser.formatRange(start: startDate, end: endDate, isAllDay: isAllDay)
-            let tail = notes.isEmpty ? "" : ", notes: \(notes)"
-            let calNote = requestedCalendar.map { ", calendar: \($0)" } ?? ""
-            return success("Added event '\(title)' to the built-in calendar — id: \(event.id), \(range), location: \(location.isEmpty ? "none" : location)\(calNote)\(tail).", "Added built-in event \"\(title)\"")
+            let receipt = calendarReceipt(
+                id: stored.id, title: stored.title, start: stored.startDate, end: stored.endDate,
+                isAllDay: stored.isAllDay, location: stored.location, notes: stored.notes,
+                source: "built-in calendar storage"
+            )
+            return success("Added event '\(title)' to the built-in calendar.\n\(receipt)", "Added built-in event \"\(title)\" — verified")
 
         case "update", "edit", "change", "move", "reschedule", "rename":
             guard !targetQuery.isEmpty else { return failure("Give an event id, title, match, or query to update.") }
@@ -640,12 +751,37 @@ final class CalendarMeetingController {
                 if newEnd <= newStart { newEnd = newStart.addingTimeInterval(max(60, oldDuration)) }
                 ev.startDate = newStart
                 ev.endDate = newEnd
+                let identifier = ev.eventIdentifier ?? ""
+                let finalTitle = ev.title ?? titleCandidate ?? targetQuery
+                let finalAllDay = ev.isAllDay
+                let finalLocation = ev.location ?? ""
+                let finalNotes = ev.notes ?? ""
+                let finalCalendarName = ev.calendar?.title
                 do {
                     try store.save(ev, span: .thisEvent, commit: true)
+                    guard let stored = readBackAppleEvent(id: identifier, start: newStart, end: newEnd) else {
+                        return failure("Apple Calendar did not return the updated event '\(finalTitle)' after save. The update may have failed silently.")
+                    }
+                    let issues = calendarFieldIssues(
+                        actualTitle: stored.title ?? "", actualStart: stored.startDate ?? .distantPast,
+                        actualEnd: stored.endDate ?? .distantPast, actualAllDay: stored.isAllDay,
+                        actualLocation: stored.location ?? "", actualNotes: stored.notes ?? "",
+                        actualCalendarName: stored.calendar?.title,
+                        expectedTitle: finalTitle, expectedStart: newStart, expectedEnd: newEnd,
+                        expectedAllDay: finalAllDay, expectedLocation: finalLocation, expectedNotes: finalNotes,
+                        expectedCalendarName: finalCalendarName
+                    )
+                    guard issues.isEmpty else {
+                        return failure("Apple Calendar read-back did not match the update: \(issues.joined(separator: "; ")).")
+                    }
                     refresh()
-                    let finalTitle = ev.title ?? titleCandidate ?? targetQuery
-                    let range = OrganizerDateParser.formatRange(start: newStart, end: newEnd, isAllDay: ev.isAllDay)
-                    return success("Updated event '\(finalTitle)' in Apple Calendar (id: \(ev.eventIdentifier ?? "")) — \(range), location: \(ev.location ?? "none")\(ev.notes?.isEmpty == false ? ", notes: \(ev.notes!)" : "").", "Updated event \"\(finalTitle)\"")
+                    let receipt = calendarReceipt(
+                        id: stored.eventIdentifier ?? identifier, title: stored.title ?? finalTitle,
+                        start: stored.startDate ?? newStart, end: stored.endDate ?? newEnd,
+                        isAllDay: stored.isAllDay, location: stored.location ?? "", notes: stored.notes ?? "",
+                        source: "Apple Calendar"
+                    )
+                    return success("Updated event '\(stored.title ?? finalTitle)' in Apple Calendar (id: \(stored.eventIdentifier ?? identifier)).\n\(receipt)", "Updated event \"\(stored.title ?? finalTitle)\" — verified")
                 } catch {
                     return failure("Could not update Apple Calendar event: \(error.localizedDescription)")
                 }
@@ -703,11 +839,42 @@ final class CalendarMeetingController {
                 }
             }
             if ev.endDate <= ev.startDate { ev.endDate = ev.startDate.addingTimeInterval(max(3600, oldDuration)) }
+            let previousBuiltIn = builtInEvents
+            let updatedID = ev.id
             builtInEvents[idx] = ev
-            saveBuiltInEvents()
+            guard saveBuiltInEvents() else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Could not write the event update to built-in calendar storage.")
+            }
+            guard let storedList = readStoredBuiltInEvents() else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Could not read built-in calendar storage to verify the update.")
+            }
+            guard let updated = storedList.first(where: { $0.id == updatedID }) else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("The updated event was not found in built-in calendar storage after save.")
+            }
+            let issues = calendarFieldIssues(
+                actualTitle: updated.title, actualStart: updated.startDate, actualEnd: updated.endDate,
+                actualAllDay: updated.isAllDay, actualLocation: updated.location, actualNotes: updated.notes,
+                expectedTitle: ev.title, expectedStart: ev.startDate, expectedEnd: ev.endDate,
+                expectedAllDay: ev.isAllDay, expectedLocation: ev.location, expectedNotes: ev.notes
+            )
+            guard issues.isEmpty else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Built-in calendar storage read-back did not match the update: \(issues.joined(separator: "; ")).")
+            }
             refresh()
-            let range = OrganizerDateParser.formatRange(start: ev.startDate, end: ev.endDate, isAllDay: ev.isAllDay)
-            return success("Updated built-in event '\(ev.title)' — id: \(ev.id), \(range), location: \(ev.location.isEmpty ? "none" : ev.location)\(ev.notes.isEmpty ? "" : ", notes: \(ev.notes)").", "Updated built-in event \"\(ev.title)\"")
+            let receipt = calendarReceipt(
+                id: updated.id, title: updated.title, start: updated.startDate, end: updated.endDate,
+                isAllDay: updated.isAllDay, location: updated.location, notes: updated.notes,
+                source: "built-in calendar storage"
+            )
+            return success("Updated built-in event '\(updated.title)'.\n\(receipt)", "Updated event \"\(updated.title)\" — verified")
 
         case "delete", "remove":
             guard !targetQuery.isEmpty else { return failure("Give an event id, title, match, or query to delete.") }
@@ -716,10 +883,17 @@ final class CalendarMeetingController {
                     return failure("No Apple Calendar event matches '\(targetQuery)'.")
                 }
                 let title = ev.title ?? targetQuery
+                let eventID = ev.eventIdentifier ?? ""
+                let oldStart = ev.startDate ?? now
+                let oldEnd = ev.endDate ?? oldStart.addingTimeInterval(3600)
                 do {
                     try store.remove(ev, span: .thisEvent, commit: true)
+                    if readBackAppleEvent(id: eventID, start: oldStart, end: oldEnd) != nil {
+                        return failure("Apple Calendar still contains event '\(title)' after delete. The delete did not take effect.")
+                    }
                     refresh()
-                    return success("Deleted event '\(title)' from Apple Calendar.", "Deleted event \"\(title)\"")
+                    let receipt = "Verified receipt (read back from Apple Calendar): confirmed missing — id: \(eventID), title: '\(title)'."
+                    return success("Deleted event '\(title)' from Apple Calendar.\n\(receipt)", "Deleted event \"\(title)\" — verified")
                 } catch {
                     return failure("Could not delete Apple Calendar event: \(error.localizedDescription)")
                 }
@@ -728,10 +902,26 @@ final class CalendarMeetingController {
                 let q = targetQuery.lowercased()
                 return event.id.lowercased() == q || event.title.lowercased() == q || event.title.lowercased().contains(q)
             }) else { return failure("No built-in calendar event matches '\(targetQuery)'.") }
-            let title = builtInEvents.remove(at: idx).title
-            saveBuiltInEvents()
+            let previousBuiltIn = builtInEvents
+            let deleted = builtInEvents.remove(at: idx)
+            guard saveBuiltInEvents() else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Could not write the event delete to built-in calendar storage.")
+            }
+            guard let storedList = readStoredBuiltInEvents() else {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Could not read built-in calendar storage to verify the delete.")
+            }
+            if storedList.contains(where: { $0.id == deleted.id }) {
+                builtInEvents = previousBuiltIn
+                refresh()
+                return failure("Built-in calendar storage still contains '\(deleted.title)' after delete. The delete did not take effect.")
+            }
             refresh()
-            return success("Deleted built-in event '\(title)'.", "Deleted event \"\(title)\"")
+            let receipt = "Verified receipt (read back from built-in calendar storage): confirmed missing — id: \(deleted.id), title: '\(deleted.title)'."
+            return success("Deleted built-in event '\(deleted.title)'.\n\(receipt)", "Deleted event \"\(deleted.title)\" — verified")
 
         default:
             return failure("Unknown action '\(action)'. Use list, create, update, or delete.")
