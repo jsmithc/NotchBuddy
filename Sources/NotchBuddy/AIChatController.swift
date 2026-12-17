@@ -51,6 +51,8 @@ struct ChatSession: Identifiable, Codable {
     var draft: String = ""
     var pendingAttachment: ChatAttachment?
     var persona: AgentPersona = .assistant
+    /// Optional per-session override. Nil follows the current persona's context default.
+    var effort: AgentEffort?
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     var isSending: Bool = false
@@ -60,7 +62,7 @@ struct ChatSession: Identifiable, Codable {
     var activeToolKind: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, messages, draft, pendingAttachment, persona, createdAt, updatedAt
+        case id, title, messages, draft, pendingAttachment, persona, effort, createdAt, updatedAt
     }
 
     init(id: UUID = UUID(), title: String = "New Chat", persona: AgentPersona = .assistant) {
@@ -247,6 +249,14 @@ final class AIChatController {
         }
     }
 
+    var effort: AgentEffort? {
+        get { sessions.indices.contains(activeIndex) ? sessions[activeIndex].effort : nil }
+        set {
+            guard sessions.indices.contains(activeIndex) else { return }
+            sessions[activeIndex].effort = newValue
+        }
+    }
+
     var isSending: Bool {
         sessions.indices.contains(activeIndex) ? sessions[activeIndex].isSending : false
     }
@@ -304,7 +314,8 @@ final class AIChatController {
 
     @discardableResult
     func newChat(persona: AgentPersona? = nil) -> UUID {
-        let session = ChatSession(persona: persona ?? self.persona)
+        var session = ChatSession(persona: persona ?? self.persona)
+        session.effort = effort
         sessions.insert(session, at: 0)
         sessions[0].updatedAt = Date()
         activeSessionID = session.id
@@ -365,6 +376,7 @@ final class AIChatController {
         guard let parsed = SlashCommands.command(from: trimmed) else {
             let firstToken = trimmed.split(separator: " ").first.map(String.init) ?? trimmed
             if trimmed.contains(" ") { return .notACommand }
+            DiagnosticsLog.append("Slash command unknown")
             appendLocalCommandExchange(
                 sessionID: targetID,
                 raw: trimmed,
@@ -393,12 +405,13 @@ final class AIChatController {
             return .handled
         default:
             let result = await executeSlashCommand(name: parsed.command.name, args: parsed.args, prefs: prefs, sessionID: targetID)
+            DiagnosticsLog.append("Slash command /\(parsed.command.name): \(result.event.succeeded ? "ok" : "failed")")
             appendLocalCommandExchange(sessionID: targetID, raw: trimmed, reply: result.output, event: result.event)
             return .handled
         }
     }
 
-    private func appendLocalCommandExchange(sessionID: UUID, raw: String, reply: String, event: ToolEvent?) {
+    private func appendLocalCommandExchange(sessionID: UUID, raw: String, reply: String, event: ToolEvent) {
         guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
         if sessions[idx].messages.isEmpty || sessions[idx].title == "New Chat" {
             sessions[idx].title = Self.makeTitle(from: raw, attachmentName: nil)
@@ -407,7 +420,7 @@ final class AIChatController {
         sessions[idx].draft = ""
         sessions[idx].messages.append(ChatMessage(role: .user, text: raw, attachmentName: nil, timestamp: Date()))
         var assistant = ChatMessage(role: .assistant, text: reply, attachmentName: nil, timestamp: Date())
-        if let event { assistant.toolEvents = [event] }
+        assistant.toolEvents = [event]
         sessions[idx].messages.append(assistant)
         sessions[idx].updatedAt = Date()
     }
@@ -428,6 +441,36 @@ final class AIChatController {
             return ToolExecutionResult(
                 output: SlashCommands.helpText(),
                 event: ToolEvent(toolName: "run_chat_command", summary: "Showed slash commands", succeeded: true)
+            )
+        case "effort":
+            guard let effortIdx = sessions.firstIndex(where: { $0.id == sessionID }) else {
+                return ToolExecutionResult(output: "This chat is no longer available.", event: ToolEvent(toolName: "run_chat_command", summary: "Missing chat", succeeded: false))
+            }
+            if trimmedArgs.isEmpty {
+                let current = sessions[effortIdx]
+                let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: current.effort)
+                let origin = current.effort == nil ? "mode default" : "manual override"
+                return ToolExecutionResult(
+                    output: "Context effort: **\(summary)** (\(origin)). Use `/effort low`, `/effort med`, `/effort high`, or `/effort auto` for mode defaults.",
+                    event: ToolEvent(toolName: "run_chat_command", summary: "Showed context effort", succeeded: true)
+                )
+            }
+            if ["auto", "default"].contains(trimmedArgs.lowercased()) {
+                sessions[effortIdx].effort = nil
+                let current = sessions[effortIdx]
+                let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: nil)
+                return ToolExecutionResult(
+                    output: "Restored **\(current.persona.rawValue)** mode defaults: **\(summary)** for Local and Lapis API models. Applies on your next message.",
+                    event: ToolEvent(toolName: "run_chat_command", summary: "Restored mode context", succeeded: true)
+                )
+            }
+            guard let selected = AgentEffort.parse(trimmedArgs) else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
+            sessions[effortIdx].effort = selected
+            let current = sessions[effortIdx]
+            let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: selected)
+            return ToolExecutionResult(
+                output: "Context effort set to **\(summary)** for Local and Lapis API models. Applies on your next message; changing a running local model's context reloads it.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Set \(selected.displayName) context", succeeded: true)
             )
         case "time":
             return await executeToolForSlashCommand(name: "get_current_time", arguments: [:])
@@ -495,6 +538,7 @@ final class AIChatController {
         let connectedToolCallback = onConnectedToolCall
         return await AgentTools.execute(
             call,
+            persona: .assistant,
             onMacAction: { action in
                 await MainActor.run {
                     if action.lowercased().hasPrefix("start_timer:") {
@@ -693,6 +737,7 @@ final class AIChatController {
 
         let history = sessions[sessionIdx].messages.filter { $0.role != .error && $0.id != targetID }
         let currentPersona = sessions[sessionIdx].persona
+        let currentEffort = sessions[sessionIdx].effort
         let buddyName = prefs.buddyName
         let timerCallback = onStartTimerMinutes
         let styleCallback = onApplyCustomStyle
@@ -721,8 +766,8 @@ final class AIChatController {
                 let useChatGPT = provider == .openAICompatible && OpenAIAccount.isConnected && configuredKey.isEmpty
                 let localPath = prefs.localModelPath
                 let serverPath = prefs.localServerPath
-                let context = prefs.localContext
-                self.mutateSession(targetSessionID) { $0.loadingStatus = provider == .local ? "Preparing local model…" : "Connecting to \(provider.rawValue)…" }
+                let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: currentPersona, override: currentEffort)
+                self.mutateSession(targetSessionID) { $0.loadingStatus = provider == .local ? "Preparing local model · \(AgentContextBudget.label(tokens: context)) context…" : "Connecting to \(provider.rawValue)…" }
                 submittedProvider = provider
                 let apiKey = useChatGPT ? try await OpenAIAccount.accessToken() : configuredKey
                 var endpoint = useChatGPT ? AIProviderKind.openAICompatible.defaultEndpoint : configuredEndpoint
@@ -741,6 +786,7 @@ final class AIChatController {
                     buddyName: buddyName,
                     history: history,
                     latestAttachment: attachment,
+                    contextTokens: context,
                     systemSuffix: systemPromptSuffix,
                     onMacAction: { action in
                         await MainActor.run {
@@ -774,6 +820,11 @@ final class AIChatController {
                     },
                     onToolStatus: { status in
                         await MainActor.run {
+                            guard let session = self.sessions.first(where: { $0.id == targetSessionID }) else { return }
+                            let statusChanged = session.activeToolStatus != status
+                            let loadingChanged = status != nil && session.loadingStatus != nil
+                            let streamingChanged = status != nil && session.isStreamingText
+                            guard statusChanged || loadingChanged || streamingChanged else { return }
                             self.mutateSession(targetSessionID) {
                                 $0.activeToolStatus = status
                                 if status != nil {
@@ -785,6 +836,8 @@ final class AIChatController {
                     },
                     onToolKind: { kind in
                         await MainActor.run {
+                            guard let session = self.sessions.first(where: { $0.id == targetSessionID }),
+                                  session.activeToolKind != kind else { return }
                             self.mutateSession(targetSessionID) { $0.activeToolKind = kind }
                         }
                     },
@@ -799,6 +852,9 @@ final class AIChatController {
                     },
                     onResetAnswerText: {
                         await MainActor.run {
+                            guard let session = self.sessions.first(where: { $0.id == targetSessionID }),
+                                  let message = session.messages.first(where: { $0.id == targetID }),
+                                  (!message.text.isEmpty || session.isStreamingText) else { return }
                             self.mutateSession(targetSessionID) { session in
                                 if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
                                     session.messages[idx].text = ""
@@ -809,6 +865,11 @@ final class AIChatController {
                     },
                     onTextUpdate: { fullCleanText in
                         await MainActor.run {
+                            guard let session = self.sessions.first(where: { $0.id == targetSessionID }),
+                                  let messageIdx = session.messages.firstIndex(where: { $0.id == targetID }) else { return }
+                            let textChanged = session.messages[messageIdx].text != fullCleanText
+                            let loadingChanged = session.loadingStatus != nil
+                            guard textChanged || loadingChanged else { return }
                             self.mutateSession(targetSessionID) { session in
                                 if let idx = session.messages.firstIndex(where: { $0.id == targetID }) {
                                     let grew = fullCleanText != session.messages[idx].text && !fullCleanText.isEmpty
@@ -900,6 +961,7 @@ final class AIChatController {
         buddyName: String = "Buddy",
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
+        contextTokens: Int? = nil,
         systemSuffix: String = "",
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
@@ -937,6 +999,7 @@ final class AIChatController {
                 systemPrompt: systemPrompt,
                 history: history,
                 latestAttachment: latestAttachment,
+                contextTokens: contextTokens,
                 systemSuffix: systemSuffix,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
@@ -1004,6 +1067,7 @@ final class AIChatController {
         systemPrompt: String,
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
+        contextTokens: Int? = nil,
         systemSuffix: String = "",
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
@@ -1049,7 +1113,9 @@ final class AIChatController {
             }
         }
 
-        let maxRounds = persona.isCoderFamily ? 12 : 5
+        // Coder gets enough observe → act → verify steps for multi-file work. The last
+        // step always removes tools and asks for a handoff, matching OpenCode's step cap.
+        let maxRounds = persona == .coder ? 40 : (persona == .concise ? 20 : 6)
         var useNativeTools = provider != .lapisCrew
         var allowVisionPayloads = true
         var toolsSchema = AgentTools.openAIToolsSchema(for: persona)
@@ -1057,24 +1123,29 @@ final class AIChatController {
            let parsed = try? JSONSerialization.jsonObject(with: extraOpenAIToolsData) as? [[String: Any]] {
             toolsSchema.append(contentsOf: parsed)
         }
-        let maxTokens = Self.maxOutputTokens(for: persona, tier: tier)
+        let configuredMaxTokens = Self.maxOutputTokens(for: persona, tier: tier)
+        let maxTokens = contextTokens.map { min(configuredMaxTokens, max(512, $0 / 2)) } ?? configuredMaxTokens
 
         for round in 0..<maxRounds {
+            let finalStep = round == maxRounds - 1
+            if finalStep {
+                apiMessages.append(["role": "user", "content": "The tool-step budget is exhausted. Do not call another tool. Give the user a concise handoff now: what you changed or learned, the verification you actually ran, and any remaining blocker."])
+            }
             let result = try await streamOpenAITurn(
                 url: url,
                 model: model,
                 apiKey: apiKey,
                 messages: apiMessages,
-                includeTools: useNativeTools,
+                includeTools: useNativeTools && !finalStep,
                 toolsSchema: toolsSchema,
                 temperature: persona.isCoderFamily ? 0.15 : (tier == .small ? 0.2 : 0.5),
                 maxTokens: maxTokens,
+                contextTokens: contextTokens,
                 onThinking: {
                     await onToolStatus("Thinking…")
                 },
                 onVisibleText: { visible in
                     await onToolStatus(nil)
-            await onToolKind?(nil)
                     await onToolKind?(nil)
                     await onTextUpdate(visible)
                 }
@@ -1118,7 +1189,7 @@ final class AIChatController {
                 usedTextFallback = false
             }
 
-            if toolCalls.isEmpty {
+            if toolCalls.isEmpty || finalStep {
                 let finalClean = AgentTools.stripToolCallMarkup(from: result.rawContent)
                 await onTextUpdate(finalClean)
                 return
@@ -1126,7 +1197,7 @@ final class AIChatController {
 
             // Execute tool calls and feed observations back
             await onResetAnswerText()
-            let maxCallsPerRound = persona.isCoderFamily ? 4 : 3
+            let maxCallsPerRound = persona == .coder ? 6 : (persona == .concise ? 4 : 3)
 
             if usedTextFallback {
                 apiMessages.append(["role": "assistant", "content": result.rawContent])
@@ -1135,7 +1206,7 @@ final class AIChatController {
                 for tc in toolCalls.prefix(maxCallsPerRound) {
                     await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
-                    let exec = await AgentTools.execute(tc, onMacAction: { act in
+                    let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
@@ -1182,7 +1253,7 @@ final class AIChatController {
                 for tc in toolCalls.prefix(maxCallsPerRound) {
                     await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
-                    let exec = await AgentTools.execute(tc, onMacAction: { act in
+                    let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
@@ -1242,6 +1313,7 @@ final class AIChatController {
         toolsSchema: [[String: Any]]? = nil,
         temperature: Double,
         maxTokens: Int,
+        contextTokens: Int? = nil,
         session: URLSession = .shared,
         journal: CrewRequestJournal = .shared,
         onThinking: @escaping @Sendable () async -> Void,
@@ -1278,16 +1350,22 @@ final class AIChatController {
             body["tools"] = toolsSchema ?? AgentTools.openAIToolsSchema
             body["tool_choice"] = "auto"
         }
-        if !isOllama, url.host == "localhost" || url.host == "127.0.0.1" {
+        let isLocalHost = url.host == "localhost" || url.host == "127.0.0.1"
+        let isHostedLapis = url.host == "lapis.im" && url.path.hasPrefix("/v1/local/")
+        if let contextTokens, !isOllama, isLocalHost || isHostedLapis {
+            // llama.cpp/Lapis accept num_ctx for OpenAI-compatible requests. Managed
+            // llama.cpp also receives the same window at process launch.
+            body["num_ctx"] = max(AgentContextBudget.minimumTokens, contextTokens)
+        }
+        if !isOllama, isLocalHost {
             body["chat_template_kwargs"] = ["enable_thinking": false]
         }
         if isOllama {
             body["keep_alive"] = "5m"
-            body["options"] = ["num_ctx": 32768]
             body["think"] = false
             body.removeValue(forKey: "tool_choice")
             body.removeValue(forKey: "max_tokens")
-            body["options"] = ["num_ctx": 32768, "num_predict": maxTokens, "temperature": temperature]
+            body["options"] = ["num_ctx": max(AgentContextBudget.minimumTokens, contextTokens ?? 32768), "num_predict": maxTokens, "temperature": temperature]
             body.removeValue(forKey: "temperature")
         }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1341,6 +1419,8 @@ final class AIChatController {
         var receivedSSE = false
         var notifiedThinking = false
         var completedStream = false
+        var emittedVisibleText = ""
+        var lastVisibleEmitTime: TimeInterval = 0
 
         // Accumulate streaming tool_calls by index
         struct ToolCallAcc {
@@ -1381,9 +1461,12 @@ final class AIChatController {
 
                 if let content = delta["content"] as? String, !content.isEmpty {
                     rawContent += content
-                    if !rawContent.contains("<tool_call>") && !rawContent.contains("<function_call>") {
-                        let visible = AgentTools.stripThinkingBlocks(from: rawContent)
-                        if !visible.isEmpty {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if lastVisibleEmitTime == 0 || now - lastVisibleEmitTime >= 0.05 {
+                        let visible = AgentTools.visibleStreamingText(from: rawContent)
+                        if !visible.isEmpty, visible != emittedVisibleText {
+                            lastVisibleEmitTime = now
+                            emittedVisibleText = visible
                             await onVisibleText(visible)
                         }
                     }
@@ -1411,10 +1494,17 @@ final class AIChatController {
                         notifiedThinking = true
                         await onThinking()
                     }
-                    if let content = message["content"] as? String {
+                    if let content = message["content"] as? String, !content.isEmpty {
                         rawContent += content
-                        let visible = AgentTools.stripThinkingBlocks(from: rawContent)
-                        if !visible.isEmpty { await onVisibleText(visible) }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if lastVisibleEmitTime == 0 || now - lastVisibleEmitTime >= 0.05 {
+                            let visible = AgentTools.visibleStreamingText(from: rawContent)
+                            if !visible.isEmpty, visible != emittedVisibleText {
+                                lastVisibleEmitTime = now
+                                emittedVisibleText = visible
+                                await onVisibleText(visible)
+                            }
+                        }
                     }
                     if let calls = message["tool_calls"] as? [[String: Any]] {
                         for call in calls {
@@ -1441,6 +1531,15 @@ final class AIChatController {
             throw error
         }
 
+        // Flush any visible text held back by the streaming throttle.
+        if receivedSSE {
+            let visible = AgentTools.visibleStreamingText(from: rawContent)
+            if !visible.isEmpty, visible != emittedVisibleText {
+                emittedVisibleText = visible
+                await onVisibleText(visible)
+            }
+        }
+
         // Non-streaming JSON fallback
         if !receivedSSE, let data = rawFallback.data(using: .utf8),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1459,6 +1558,12 @@ final class AIChatController {
                     }
                     accMap[i] = acc
                 }
+            }
+            completedStream = true
+            let visible = AgentTools.visibleStreamingText(from: rawContent)
+            if !visible.isEmpty, visible != emittedVisibleText {
+                emittedVisibleText = visible
+                await onVisibleText(visible)
             }
         }
 
@@ -1629,7 +1734,7 @@ final class AIChatController {
             for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
-                let exec = await AgentTools.execute(tc, onMacAction: { act in
+                let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
@@ -1780,7 +1885,7 @@ final class AIChatController {
             for tc in toolCalls.prefix(persona.isCoderFamily ? 4 : 3) {
                 await onToolStatus(statusLabel(for: tc))
                     await onToolKind?(toolKindLabel(for: tc.name))
-                let exec = await AgentTools.execute(tc, onMacAction: { act in
+                let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)

@@ -56,11 +56,6 @@ final class BuddyMemoryStore {
         persist()
     }
 
-    func remove(_ fact: String) {
-        facts.removeAll { $0 == fact }
-        persist()
-    }
-
     func clear() {
         facts.removeAll()
         persist()

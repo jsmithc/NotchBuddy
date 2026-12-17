@@ -127,8 +127,12 @@ enum CoderAndScreenTools {
 
     private static func resolvePath(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return FileManager.default.homeDirectoryForCurrentUser.path }
-        return (trimmed as NSString).expandingTildeInPath
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if trimmed.isEmpty { return home.path }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return (expanded as NSString).standardizingPath }
+        // Match run_shell's default cwd so relative paths behave consistently across tools.
+        return home.appendingPathComponent(expanded).standardizedFileURL.path
     }
 
     static func listDir(path rawPath: String, maxDepth: Int) -> ToolExecutionResult {
@@ -175,6 +179,71 @@ enum CoderAndScreenTools {
         )
     }
 
+    static func globSearch(pattern: String, path rawPath: String) -> ToolExecutionResult {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = resolvePath(rawPath)
+        guard !trimmed.isEmpty, let regex = globRegex(trimmed) else {
+            return ToolExecutionResult(output: "Error: empty or invalid glob pattern.", event: ToolEvent(toolName: "glob_search", summary: "Invalid glob", succeeded: false))
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: base, isDirectory: &isDirectory), isDirectory.boolValue,
+              let iterator = FileManager.default.enumerator(at: URL(fileURLWithPath: base), includingPropertiesForKeys: [.isRegularFileKey], options: []) else {
+            return ToolExecutionResult(output: "Error: directory not found at '\(base)'.", event: ToolEvent(toolName: "glob_search", summary: "Missing dir", succeeded: false))
+        }
+        let skipped: Set<String> = [".git", "node_modules", ".build", "DerivedData", "Pods", ".venv", "venv", ".Trash", "__pycache__"]
+        let basePrefix = base.hasSuffix("/") ? base : base + "/"
+        var matches: [String] = []
+        for case let url as URL in iterator {
+            if matches.count >= 200 { break }
+            let name = url.lastPathComponent
+            if skipped.contains(name) {
+                iterator.skipDescendants()
+                continue
+            }
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]), values.isRegularFile == true else { continue }
+            let relative = String(url.path.dropFirst(basePrefix.count))
+            // A pattern without a slash matches filenames at any depth; paths use the full relative path.
+            let candidate = trimmed.contains("/") ? relative : name
+            let range = NSRange(candidate.startIndex..., in: candidate)
+            if regex.firstMatch(in: candidate, range: range) != nil {
+                matches.append(relative)
+            }
+        }
+        let body = matches.isEmpty ? "No files matched." : matches.joined(separator: "\n")
+        return ToolExecutionResult(
+            output: "Glob '\(trimmed)' in \(base): \(matches.count) match(es)\(matches.count == 200 ? " (capped)" : "")\n\(body)",
+            event: ToolEvent(toolName: "glob_search", summary: "Glob \(trimmed) (\(matches.count))", succeeded: true)
+        )
+    }
+
+    private static func globRegex(_ glob: String) -> NSRegularExpression? {
+        let chars = Array(glob)
+        var pattern = "^"
+        var index = 0
+        while index < chars.count {
+            let char = chars[index]
+            if char == "*", index + 1 < chars.count, chars[index + 1] == "*" {
+                index += 2
+                if index < chars.count, chars[index] == "/" {
+                    pattern += "(?:.*/)?"
+                    index += 1
+                } else {
+                    pattern += ".*"
+                }
+                continue
+            }
+            switch char {
+            case "*": pattern += "[^/]*"
+            case "?": pattern += "[^/]"
+            case ".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\": pattern += "\\\(char)"
+            default: pattern += String(char)
+            }
+            index += 1
+        }
+        pattern += "$"
+        return try? NSRegularExpression(pattern: pattern)
+    }
+
     static func readFile(path rawPath: String, startLine: Int?, endLine: Int?) -> ToolExecutionResult {
         let path = resolvePath(rawPath)
         guard FileManager.default.isReadableFile(atPath: path) else {
@@ -199,7 +268,7 @@ enum CoderAndScreenTools {
         let total = allLines.count
         let start = max(1, startLine ?? 1)
         let defaultEnd = min(total, start + 249)
-        let end = min(total, max(start, endLine ?? defaultEnd))
+        let end = min(total, start + 249, max(start, endLine ?? defaultEnd))
         let slice = allLines[(start - 1)..<end].enumerated().map { idx, line in
             "\(start + idx): \(line)"
         }.joined(separator: "\n")
@@ -338,7 +407,7 @@ enum CoderAndScreenTools {
         )
     }
 
-    static func runShell(command: String, cwd: String?) async -> ToolExecutionResult {
+    static func runShell(command: String, cwd: String?, timeoutSeconds: Int? = nil) async -> ToolExecutionResult {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return ToolExecutionResult(
@@ -346,6 +415,7 @@ enum CoderAndScreenTools {
                 event: ToolEvent(toolName: "run_shell", summary: "Empty command", succeeded: false)
             )
         }
+        let timeoutBudget = max(1, min(600, timeoutSeconds ?? 120))
         // Basic safety guardrail against catastrophic root/home wipes
         let lower = trimmed.lowercased()
         let blocked = ["rm -rf /", "rm -rf /*", "rm -rf ~", "rm -rf $home", "mkfs.", ":(){:", "shutdown ", "reboot", "diskutil erase"]
@@ -372,12 +442,14 @@ enum CoderAndScreenTools {
             } catch {
                 return (-1, "Failed to launch shell: \(error.localizedDescription)", false)
             }
-            let deadline = Date().addingTimeInterval(30)
+            let deadline = Date().addingTimeInterval(TimeInterval(timeoutBudget))
             var timedOut = false
             while proc.isRunning {
                 if Date() >= deadline {
                     timedOut = true
                     proc.terminate()
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(50))
@@ -388,11 +460,11 @@ enum CoderAndScreenTools {
             return (proc.terminationStatus, text, timedOut)
         }.value
 
-        let clipped = String(exec.output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8000))
+        let clipped = String(exec.output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16000))
         let shortCmd = String(trimmed.prefix(26))
         if exec.timedOut {
             return ToolExecutionResult(
-                output: "Command timed out after 30s.\nPartial output:\n\(clipped)",
+                output: "Command timed out after \(timeoutBudget)s.\nPartial output:\n\(clipped)",
                 event: ToolEvent(toolName: "run_shell", summary: "Timed out: \(shortCmd)", succeeded: false)
             )
         }

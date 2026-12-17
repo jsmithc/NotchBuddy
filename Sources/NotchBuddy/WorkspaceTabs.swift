@@ -1761,49 +1761,50 @@ struct BuddyChatTabView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            // LEFT COLUMN: Live Animated Buddy Pet Stage
-            VStack(spacing: 6) {
+            // LEFT COLUMN: Style button, animated Buddy, then chat sessions/mode/provider/model
+            VStack(spacing: 4) {
+                HStack {
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+                            showPetStudio.toggle()
+                        }
+                    } label: {
+                        Image(systemName: showPetStudio ? "bubble.left.fill" : "paintpalette.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(showPetStudio ? .white : .white.opacity(0.85))
+                            .frame(width: 22, height: 22)
+                            .background(showPetStudio ? petColor.opacity(0.35) : Color.white.opacity(0.10), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(showPetStudio ? "Back to chat" : "Customize Buddy style")
+                    Spacer(minLength: 0)
+                }
+
                 BuddyPetView(
                     kind: state.prefs.buddyPetKind,
                     accessory: state.prefs.buddyAccessory,
                     color: petColor,
                     mood: liveBuddyMood,
                     customStyle: state.prefs.activeCustomStyle,
-                    size: state.prefs.widthPreset == .compact ? 54 : 64,
+                    size: state.prefs.widthPreset == .compact ? 40 : 46,
                     interactive: true
                 )
 
                 Text(displayName)
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
-                Text(state.voice.phase == .listening ? "Listening" : (state.prefs.activeCustomStyle?.name ?? liveBuddyMood.label))
-                    .font(.system(size: 9, weight: .semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(petColor.opacity(0.22), in: Capsule())
-                    .foregroundStyle(petColor)
-                    .lineLimit(1)
+                if state.prefs.hasNamedBuddy {
+                    sessionPickerMenu
+                    personaPickerMenu
+                    ProviderModelSwitchers(state: state, compact: true, vertical: true)
+                }
 
                 Spacer(minLength: 0)
-
-                Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
-                        showPetStudio.toggle()
-                    }
-                } label: {
-                    Label(showPetStudio ? "Chat" : "Style", systemImage: showPetStudio ? "bubble.left.fill" : "paintpalette.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4.5)
-                        .background(showPetStudio ? petColor.opacity(0.30) : Color.white.opacity(0.10), in: Capsule())
-                        .foregroundStyle(showPetStudio ? .white : .white.opacity(0.85))
-                }
-                .buttonStyle(.plain)
             }
-            .padding(10)
-            .frame(width: state.prefs.widthPreset == .compact ? 112 : 128)
+            .padding(8)
+            .frame(width: state.prefs.widthPreset == .compact ? 122 : 136)
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
 
@@ -1821,6 +1822,35 @@ struct BuddyChatTabView: View {
             } else {
                 chatPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 1) {
+                            Button {
+                                state.aiChat.newChat()
+                                commandOptions = []
+                                commandSelectedIndex = nil
+                            } label: {
+                                Image(systemName: "plus.bubble")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .frame(width: 22, height: 20)
+                            }
+                            .help("New chat")
+                            Button {
+                                state.openBuddyWindow()
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .frame(width: 22, height: 20)
+                            }
+                            .help("Open Buddy window")
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.7))
+                        .shadow(color: Color.black.opacity(0.3), radius: 5, y: 2)
+                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1859,6 +1889,25 @@ struct BuddyChatTabView: View {
                 commandInputFocused = true
                 state.onRequestKeyFocus?()
             }
+        }
+        .onAppear {
+            guard state.prefs.hasNamedBuddy else { return }
+            DiagnosticsLog.append("Buddy tab appeared")
+            state.onRequestKeyFocus?()
+            let resetToken = state.chatFocusResetRequest
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                guard state.isExpanded, state.chatFocusResetRequest == resetToken else { return }
+                if !showPetStudio { commandInputFocused = true }
+            }
+        }
+        .onChange(of: state.chatFocusRequest) { _, _ in
+            if showPetStudio { showPetStudio = false }
+            commandInputFocused = true
+            state.onRequestKeyFocus?()
+        }
+        .onChange(of: state.chatFocusResetRequest) { _, _ in
+            commandInputFocused = false
+            state.isTypingFieldActive = false
         }
     }
 
@@ -2188,137 +2237,150 @@ struct BuddyChatTabView: View {
         state.aiChat.send(using: state.prefs)
     }
 
+    private var chatScrollTrigger: String {
+        let messages = state.aiChat.messages
+        let last = messages.last
+        let toolCount = messages.reduce(0) { $0 + $1.toolEvents.count }
+        return [
+            state.isExpanded ? "open" : "closed",
+            String(Int(state.currentExpandedHeight.rounded())),
+            state.aiChat.activeSessionID.uuidString,
+            String(messages.count),
+            last?.id.uuidString ?? "none",
+            String(last?.text.count ?? 0),
+            String(toolCount),
+            state.aiChat.activeToolStatus ?? "",
+            state.aiChat.loadingStatus ?? "",
+            state.aiChat.isSending ? "sending" : "idle"
+        ].joined(separator: "|")
+    }
+
+    private var sessionPickerMenu: some View {
+        Menu {
+            ForEach(state.aiChat.sessions) { session in
+                Button { state.aiChat.selectChat(session.id) } label: {
+                    Label(session.title, systemImage: session.id == state.aiChat.activeSessionID ? "checkmark.bubble" : "bubble.left")
+                }
+            }
+            Divider()
+            Button("Delete this chat", role: .destructive) { state.aiChat.deleteActiveChat() }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 9, weight: .semibold))
+                Text(state.aiChat.activeSession?.title ?? "New chat")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.08), in: Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help("Switch or delete chat sessions")
+    }
+
+    private var personaPickerMenu: some View {
+        Menu {
+            ForEach(AgentPersona.allCases) { persona in
+                Button {
+                    state.aiChat.persona = persona
+                } label: {
+                    Label(persona.rawValue, systemImage: state.aiChat.persona == persona ? "checkmark" : "circle")
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 9, weight: .semibold))
+                Text(state.aiChat.persona.rawValue)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(petColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(petColor.opacity(0.16), in: Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help("Chat mode")
+    }
+
     private var chatPanel: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 5) {
-                Menu {
-                    ForEach(state.aiChat.sessions) { session in
-                        Button { state.aiChat.selectChat(session.id) } label: {
-                            Label(session.title, systemImage: session.id == state.aiChat.activeSessionID ? "checkmark.bubble" : "bubble.left")
-                        }
+            ScrollView(.vertical, showsIndicators: false) {
+                if state.aiChat.messages.isEmpty {
+                    VStack(spacing: 4) {
+                        Text("Hey! I'm \(displayName) — tap me to pet!")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                        Text("Drop any file, PDF, or image · hold Mic key (F5) to talk")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .multilineTextAlignment(.center)
                     }
-                    Divider()
-                    Button("Delete this chat", role: .destructive) { state.aiChat.deleteActiveChat() }
-                } label: {
-                    Label(state.aiChat.activeSession?.title ?? "New chat", systemImage: "bubble.left.and.bubble.right")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .menuStyle(.borderlessButton)
-                .frame(maxWidth: 126, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(state.aiChat.messages) { msg in
+                            let persona = state.aiChat.persona
+                            let isChatAssistant = msg.role == .assistant && persona == .assistant
+                            HStack(alignment: .top, spacing: 6) {
+                                if msg.role == .user { Spacer(minLength: 28) }
 
-                Menu {
-                    ForEach(AgentPersona.allCases) { persona in
-                        Button {
-                            state.aiChat.persona = persona
-                        } label: {
-                            Label(persona.rawValue, systemImage: state.aiChat.persona == persona ? "checkmark" : "circle")
-                        }
-                    }
-                } label: {
-                    Text(state.aiChat.persona.rawValue)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(petColor)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Chat mode")
-
-                ProviderModelSwitchers(state: state, compact: true)
-
-                Spacer(minLength: 0)
-
-                Button { state.aiChat.newChat() } label: { Image(systemName: "plus.bubble").font(.system(size: 11)) }.help("New chat")
-                Button { state.openBuddyWindow() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 10.5)) }.help("Open Buddy window")
-            }
-            .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
-
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    if state.aiChat.messages.isEmpty {
-                        VStack(spacing: 4) {
-                            Text("Hey! I'm \(displayName) — tap me to pet!")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
-                            Text("Drop any file, PDF, or image · hold Mic key (F5) to talk")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.48))
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(state.aiChat.messages) { msg in
-                                let persona = state.aiChat.persona
-                                let isChatAssistant = msg.role == .assistant && persona == .assistant
-                                HStack(alignment: .top, spacing: 6) {
-                                    if msg.role == .user { Spacer(minLength: 28) }
-
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        if let attName = msg.attachmentName {
-                                            Label(attName, systemImage: "paperclip")
-                                                .font(.system(size: 9.5, weight: .medium))
-                                                .foregroundStyle(.white.opacity(0.75))
-                                        }
-                                        if !msg.toolEvents.isEmpty {
-                                            ChatToolEventsView(events: msg.toolEvents, tint: petColor)
-                                        }
-                                        chatMessageContent(msg, isChatAssistant: isChatAssistant)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    if let attName = msg.attachmentName {
+                                        Label(attName, systemImage: "paperclip")
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(.white.opacity(0.75))
                                     }
-                                    .padding(.horizontal, isChatAssistant ? 0 : 10)
-                                    .padding(.vertical, isChatAssistant ? 0 : 7)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .fill(
-                                                msg.role == .user
-                                                    ? petColor.opacity(0.28)
-                                                    : (msg.role == .error
-                                                        ? Color.red.opacity(0.14)
-                                                        : (isChatAssistant ? Color.clear : Color.white.opacity(0.075)))
-                                            )
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .stroke(
-                                                msg.role == .assistant && !isChatAssistant ? Color.white.opacity(0.07) : Color.clear,
-                                                lineWidth: 0.7
-                                            )
-                                    )
-                                    .padding(.leading, isChatAssistant ? 4 : 0)
-                                    .frame(maxWidth: isChatAssistant ? 500 : nil, alignment: .leading)
-
-                                    if msg.role != .user { Spacer(minLength: persona.isCoderFamily ? 8 : 20) }
+                                    if !msg.toolEvents.isEmpty {
+                                        ChatToolEventsView(events: msg.toolEvents, tint: petColor)
+                                    }
+                                    chatMessageContent(msg, isChatAssistant: isChatAssistant)
                                 }
-                                .id(msg.id)
+                                .padding(.horizontal, isChatAssistant ? 0 : 10)
+                                .padding(.vertical, isChatAssistant ? 0 : 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(
+                                            msg.role == .user
+                                                ? petColor.opacity(0.28)
+                                                : (msg.role == .error
+                                                    ? Color.red.opacity(0.14)
+                                                    : (isChatAssistant ? Color.clear : Color.white.opacity(0.075)))
+                                        )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(
+                                            msg.role == .assistant && !isChatAssistant ? Color.white.opacity(0.07) : Color.clear,
+                                            lineWidth: 0.7
+                                        )
+                                )
+                                .padding(.leading, isChatAssistant ? 4 : 0)
+                                .frame(maxWidth: isChatAssistant ? 500 : nil, alignment: .leading)
+
+                                if msg.role != .user { Spacer(minLength: persona.isCoderFamily ? 8 : 20) }
                             }
+                            .id(msg.id)
                         }
                     }
-                    Color.clear
-                        .frame(height: 1)
-                        .id("chat-bottom")
                 }
-                .defaultScrollAnchor(.bottom)
-                .onAppear {
-                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
-                .onChange(of: state.aiChat.activeSessionID) { _, _ in
-                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
-                .onChange(of: state.aiChat.messages.count) { _, _ in
-                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
-                .onChange(of: state.aiChat.messages.last?.text) { _, _ in
-                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
-                .onChange(of: state.aiChat.messages.last?.toolEvents.count) { _, _ in
-                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
-                .onChange(of: state.aiChat.activeToolStatus) { _, _ in
-                    DispatchQueue.main.async { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                }
+                Color.clear
+                    .frame(height: 1)
+                    .background(ChatScrollBottomAnchor(trigger: chatScrollTrigger))
             }
+            .defaultScrollAnchor(.bottom)
 
             if let att = state.aiChat.pendingAttachment {
                 HStack(spacing: 6) {
@@ -2457,6 +2519,63 @@ struct BuddyChatTabView: View {
                 .buttonStyle(.plain)
                 .help(state.aiChat.isSending ? "Stop response" : "Send message")
             }
+        }
+    }
+}
+
+// MARK: - Chat bottom scroll helper
+
+private struct ChatScrollBottomAnchor: NSViewRepresentable {
+    let trigger: String
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.update(trigger: trigger)
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.update(trigger: trigger)
+    }
+
+    final class ProbeView: NSView {
+        private var lastTrigger: String?
+        private var scheduled = false
+        override var isFlipped: Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { scrollToBottomSoon() }
+        }
+
+        func update(trigger: String) {
+            guard trigger != lastTrigger else { return }
+            lastTrigger = trigger
+            scrollToBottomSoon()
+        }
+
+        func scrollToBottomSoon() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                self.scrollToBottom()
+                // A second pass catches layout changes from text wrapping or new rows.
+                DispatchQueue.main.async { [weak self] in self?.scrollToBottom() }
+            }
+        }
+
+        private func scrollToBottom() {
+            guard let scrollView = enclosingScrollView,
+                  let document = scrollView.documentView else { return }
+            scrollView.layoutSubtreeIfNeeded()
+            document.layoutSubtreeIfNeeded()
+            let clip = scrollView.contentView
+            let maxY = max(0, document.bounds.height - clip.bounds.height)
+            let target = NSPoint(x: clip.bounds.origin.x, y: document.isFlipped ? maxY : 0)
+            clip.scroll(to: target)
+            scrollView.reflectScrolledClipView(clip)
         }
     }
 }

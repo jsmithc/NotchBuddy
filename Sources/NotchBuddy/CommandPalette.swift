@@ -7,7 +7,6 @@ enum PaletteAction: Equatable {
     case macAction(String)
     case newChat
     case openBuddyWindow
-    case openSettingsSection(SettingsSection)
 }
 
 struct PaletteCommand: Identifiable, Equatable {
@@ -139,7 +138,6 @@ enum CommandPaletteCatalog {
 struct CommandPaletteView: View {
     let state: BuddyState
     @State private var query = ""
-    @State private var selectedIndex = 0
     @FocusState private var fieldFocused: Bool
 
     private var accent: Color { state.prefs.accent.color }
@@ -185,7 +183,7 @@ struct CommandPaletteView: View {
                                 HStack(spacing: 8) {
                                     Image(systemName: item.icon)
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(index == selectedIndex ? .white : accent)
+                                        .foregroundStyle(index == 0 ? .white : accent)
                                         .frame(width: 16)
                                     Text(item.title)
                                         .font(.system(size: 11, weight: .semibold))
@@ -200,7 +198,7 @@ struct CommandPaletteView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
                                 .background(
-                                    index == selectedIndex ? accent.opacity(0.38) : Color.clear,
+                                    index == 0 ? accent.opacity(0.38) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 6)
                                 )
                             }
@@ -226,8 +224,7 @@ struct CommandPaletteView: View {
             state.isTypingFieldActive = true
             DispatchQueue.main.async { fieldFocused = true }
         }
-        .onChange(of: query) { _, _ in selectedIndex = 0 }
-        .onExitCommand { state.closeCommandPalette() }
+        .onExitCommand { state.closeCommandPalette(reason: "escape") }
     }
 
     private func run(_ item: PaletteCommand) {

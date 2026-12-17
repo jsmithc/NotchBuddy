@@ -9,6 +9,8 @@ final class LocalModelRuntime {
     var status = "Local model is unloaded"
     var isLoading = false
     var activeModelPath = ""
+    private(set) var activeContext = 0
+    private var activeServerPath = ""
     private var process: Process?
     private var endpoint = ""
     private var activeRequests = 0
@@ -21,12 +23,18 @@ final class LocalModelRuntime {
         while isLoading {
             try await Task.sleep(for: .milliseconds(150))
         }
-        if activeModelPath == path, process?.isRunning == true {
+        let requestedContext = max(AgentContextBudget.minimumTokens, context)
+        if activeModelPath == path, activeServerPath == serverPath, activeContext == requestedContext, process?.isRunning == true {
             activeRequests += 1
-            status = "Resuming local model"
+            status = "Resuming local model · \(AgentContextBudget.label(tokens: requestedContext)) context"
             return endpoint
         }
-        guard activeRequests == 0 else { throw Self.failure("Wait for the other local chat to finish before switching models.") }
+        guard activeRequests == 0 else {
+            if activeModelPath == path, activeContext != requestedContext {
+                throw Self.failure("Another local chat is using \(AgentContextBudget.label(tokens: activeContext)) context. Wait for it to finish before changing context size.")
+            }
+            throw Self.failure("Wait for the other local chat to finish before switching models.")
+        }
         unload()
         let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path))
         let magic = try? handle?.read(upToCount: 4)
@@ -42,7 +50,7 @@ final class LocalModelRuntime {
         let port = try Self.availablePort()
         let p = Process()
         p.executableURL = URL(fileURLWithPath: serverPath)
-        var args = ["--model", path, "--host", "127.0.0.1", "--port", String(port), "--ctx-size", String(max(32768, context)), "--parallel", "1", "--n-gpu-layers", "99", "--threads", String(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 2)))]
+        var args = ["--model", path, "--host", "127.0.0.1", "--port", String(port), "--ctx-size", String(requestedContext), "--parallel", "1", "--n-gpu-layers", "99", "--threads", String(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount - 2)))]
         if help.contains("--cache-reuse") { args += ["--cache-reuse", "256"] }
         if help.contains("--sleep-idle-seconds") { args += ["--sleep-idle-seconds", "60"] }
         p.arguments = args
@@ -55,6 +63,8 @@ final class LocalModelRuntime {
         try p.run()
         process = p
         activeModelPath = path
+        activeServerPath = serverPath
+        activeContext = requestedContext
         endpoint = "http://127.0.0.1:\(port)/v1/chat/completions"
         do {
             for _ in 0..<1200 {
@@ -64,7 +74,7 @@ final class LocalModelRuntime {
                 request.timeoutInterval = 1
                 if let (_, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 {
                     activeRequests += 1
-                    status = "Local model ready · \(max(32768, context) / 1024)K context"
+                    status = "Local model ready · \(AgentContextBudget.label(tokens: requestedContext)) context"
                     return endpoint
                 }
                 try await Task.sleep(for: .milliseconds(250))
@@ -95,7 +105,7 @@ final class LocalModelRuntime {
         if let process, process.isRunning { process.terminate() }
         process = nil
         try? logHandle?.close(); logHandle = nil
-        activeModelPath = ""; endpoint = ""
+        activeModelPath = ""; activeServerPath = ""; activeContext = 0; endpoint = ""
         status = "Local model is unloaded"
     }
 

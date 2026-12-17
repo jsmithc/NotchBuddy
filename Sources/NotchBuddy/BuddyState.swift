@@ -47,6 +47,8 @@ final class BuddyState {
     let openAIAccount = OpenAIAccount()
     var settingsSection: SettingsSection = .accounts
     var isCommandPaletteOpen: Bool = false
+    var chatFocusRequest: Int = 0
+    var chatFocusResetRequest: Int = 0
     let memory = BuddyMemoryStore()
     let proactive = ProactiveHelperController()
     var onOpenBuddyWindow: (() -> Void)?
@@ -117,7 +119,7 @@ final class BuddyState {
     private var clockTimer: Timer?
     private var collapseWork: DispatchWorkItem?
     private var lastCollapsedAt: Date?
-    private let resumeTabWindow: TimeInterval = 10.0
+    private let resumeTabWindow: TimeInterval = 30.0
     private let formatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "h:mm a"
@@ -440,7 +442,7 @@ final class BuddyState {
             proactive.fire(trigger, key: "meeting-\(meeting.id)", now: now)
         }
         if prefs.proactiveReminderAlert {
-            for item in reminders.reminders.prefix(8) {
+            for item in reminders.reminders {
                 if let trigger = ProactivePlanner.reminderTrigger(title: item.title, due: item.dueDate, now: now, enabled: true) {
                     proactive.fire(trigger, key: "reminder-\(item.id)", now: now)
                     break
@@ -462,13 +464,16 @@ final class BuddyState {
         if !isExpanded { expand() }
         isCommandPaletteOpen = true
         isTypingFieldActive = true
+        DiagnosticsLog.append("Palette opened")
         onRequestKeyFocus?()
         onLayoutChange?()
     }
 
-    func closeCommandPalette() {
+    func closeCommandPalette(reason: String = "") {
+        guard isCommandPaletteOpen else { return }
         isCommandPaletteOpen = false
         isTypingFieldActive = false
+        DiagnosticsLog.append(reason.isEmpty ? "Palette closed" : "Palette closed (\(reason))")
         onLayoutChange?()
     }
 
@@ -477,17 +482,23 @@ final class BuddyState {
         isTypingFieldActive = false
         switch action {
         case .tab(let tab):
+            DiagnosticsLog.append("Palette action: tab \(tab.rawValue)")
             selectedTab = tab
             if tab == .buddy || tab == .clipboard || tab == .tools || tab == .settings { onRequestKeyFocus?() }
-        case .settings(let section), .openSettingsSection(let section):
+        case .settings(let section):
+            DiagnosticsLog.append("Palette action: settings \(section.rawValue)")
             settingsSection = section
             selectedTab = .settings
             onRequestKeyFocus?()
         case .insertChatCommand(let text):
+            DiagnosticsLog.append("Palette action: command \(text.trimmingCharacters(in: .whitespaces))")
+            let alreadyOnBuddy = selectedTab == .buddy
             selectedTab = .buddy
             aiChat.draft = text
             onRequestKeyFocus?()
+            if alreadyOnBuddy { chatFocusRequest += 1 }
         case .macAction(let action):
+            DiagnosticsLog.append("Palette action: mac \(action)")
             Task { @MainActor in
                 if action.lowercased().hasPrefix("start_timer:") {
                     let mins = max(1, Int(action.dropFirst("start_timer:".count)) ?? 5)
@@ -498,10 +509,12 @@ final class BuddyState {
                 }
             }
         case .newChat:
+            DiagnosticsLog.append("Palette action: new chat")
             selectedTab = .buddy
             _ = aiChat.newChat()
             onRequestKeyFocus?()
         case .openBuddyWindow:
+            DiagnosticsLog.append("Palette action: buddy window")
             openBuddyWindow()
         }
         onLayoutChange?()
@@ -589,8 +602,7 @@ final class BuddyState {
             Task { @MainActor in
                 guard let self else { return }
                 self.collapseWork = nil
-                guard !self.isPinned, !self.isDragTargeted else { return }
-                self.isTypingFieldActive = false
+                guard !self.isPinned, !self.isDragTargeted, !self.isTypingFieldActive else { return }
                 self.isCommandPaletteOpen = false
                 self.showMirror = false
                 self.lastCollapsedAt = Date()

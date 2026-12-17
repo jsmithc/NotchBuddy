@@ -30,6 +30,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 struct ProviderModelSwitchers: View {
     let state: BuddyState
     var compact: Bool = false
+    var vertical: Bool = false
 
     private var models: [DiscoveredModel] {
         state.modelScanner.discoveredModels.filter {
@@ -66,85 +67,122 @@ struct ProviderModelSwitchers: View {
             .replacingOccurrences(of: "-", with: " ")
     }
 
-    var body: some View {
-        HStack(spacing: compact ? 4 : 5) {
-            Menu {
+    private var providerMenu: some View {
+        Menu {
+            Button {
+                state.prefs.automaticBuddyRouting = true
+                state.buddyRouter.resetProbeCache()
+                Task {
+                    await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner)
+                    await state.buddyRouter.prepare(state: state)
+                }
+            } label: {
+                Label("Automatic · Crew (junior/apprentice) online / Local offline", systemImage: state.prefs.automaticBuddyRouting ? "checkmark" : "circle")
+            }
+            Divider()
+            ForEach([AIProviderKind.local, .lapis, .lapisCrew]) { provider in
                 Button {
-                    state.prefs.automaticBuddyRouting = true
-                    state.buddyRouter.resetProbeCache()
-                    Task {
-                        await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner)
-                        await state.buddyRouter.prepare(state: state)
+                    state.prefs.automaticBuddyRouting = false
+                    state.prefs.switchProvider(provider)
+                    state.configureLocalDefaults()
+                    if provider == .lapis || provider == .lapisCrew {
+                        Task { await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner) }
                     }
                 } label: {
-                    Label("Automatic · Crew (junior/apprentice) online / Local offline", systemImage: state.prefs.automaticBuddyRouting ? "checkmark" : "circle")
+                    Label("\(provider.displayName) · \(provider.routeDescription)", systemImage: !state.prefs.automaticBuddyRouting && state.prefs.aiProvider == provider ? "checkmark" : "circle")
                 }
-                Divider()
-                ForEach([AIProviderKind.local, .lapis, .lapisCrew]) { provider in
-                    Button {
-                        state.prefs.automaticBuddyRouting = false
-                        state.prefs.switchProvider(provider)
-                        state.configureLocalDefaults()
-                        if provider == .lapis || provider == .lapisCrew {
-                            Task { await state.accounts.refreshLapis(prefs: state.prefs, scanner: state.modelScanner) }
-                        }
-                    } label: {
-                        Label("\(provider.displayName) · \(provider.routeDescription)", systemImage: !state.prefs.automaticBuddyRouting && state.prefs.aiProvider == provider ? "checkmark" : "circle")
-                    }
+            }
+            Divider()
+            ForEach([AIProviderKind.openAICompatible, .anthropic, .gemini, .webBrowser]) { provider in
+                Button {
+                    state.prefs.automaticBuddyRouting = false
+                    state.prefs.switchProvider(provider)
+                    state.configureLocalDefaults()
+                } label: {
+                    Label(provider.displayName, systemImage: !state.prefs.automaticBuddyRouting && state.prefs.aiProvider == provider ? "checkmark" : "circle")
                 }
-                Divider()
-                ForEach([AIProviderKind.openAICompatible, .anthropic, .gemini, .webBrowser]) { provider in
-                    Button {
-                        state.prefs.automaticBuddyRouting = false
-                        state.prefs.switchProvider(provider)
-                        state.configureLocalDefaults()
-                    } label: {
-                        Label(provider.displayName, systemImage: !state.prefs.automaticBuddyRouting && state.prefs.aiProvider == provider ? "checkmark" : "circle")
-                    }
-                }
-            } label: {
+            }
+        } label: {
+            HStack(spacing: 2) {
                 Text(providerLabel)
                     .lineLimit(1)
-                    .padding(.horizontal, compact ? 6 : 0)
-                    .padding(.vertical, compact ? 2.5 : 0)
-                    .background(compact ? Color.white.opacity(0.08) : .clear, in: Capsule())
-            }
-            .fixedSize()
-            .help("Provider: \(state.prefs.aiProvider.displayName)")
-
-            Menu {
-                if state.prefs.aiProvider == .webBrowser {
-                    ForEach(WebAgentService.allCases) { service in
-                        Button(service.rawValue) { state.prefs.webAgent = service; state.prefs.aiModel = service.rawValue }
-                    }
-                } else {
-                    if state.prefs.aiProvider == .lapisCrew {
-                        Button("Auto · Strongest fast route") { state.prefs.aiModel = "auto" }
-                        Divider()
-                    }
-                    ForEach(models) { model in
-                        Button {
-                            state.prefs.automaticBuddyRouting = false
-                            if state.prefs.aiProvider == .local || state.prefs.aiProvider == .lapis || state.prefs.aiProvider == .lapisCrew {
-                                state.prefs.selectDiscoveredModel(model)
-                            } else { state.prefs.aiModel = model.name }
-                        } label: {
-                            let badge = model.readiness == "configured_unverified" ? "Unverified" : (model.source == "Lapis" ? "Lapis Desktop" : model.source == "Lapis Crew" ? "Crew" : model.source)
-                            Label("\(model.name) · \(badge)", systemImage: state.prefs.aiModel == model.name ? "checkmark" : "circle")
-                        }
-                    }
-                    if models.isEmpty { Text("No models loaded. Open settings to connect or scan.") }
-                    Divider()
-                    Button("Refresh models") { state.refreshProviderModels() }
+                    .truncationMode(.tail)
+                if vertical {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
-                Button("Model settings…") { state.settingsSection = .buddy; state.selectedTab = .settings }
-            } label: {
+            }
+            .padding(.horizontal, compact ? 6 : 0)
+            .padding(.vertical, compact ? 2.5 : 0)
+            .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
+            .background(compact ? Color.white.opacity(0.08) : .clear, in: Capsule())
+        }
+        .fixedSize(horizontal: !vertical, vertical: true)
+        .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
+        .help("Provider: \(state.prefs.aiProvider.displayName)")
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            if state.prefs.aiProvider == .webBrowser {
+                ForEach(WebAgentService.allCases) { service in
+                    Button(service.rawValue) { state.prefs.webAgent = service; state.prefs.aiModel = service.rawValue }
+                }
+            } else {
+                if state.prefs.aiProvider == .lapisCrew {
+                    Button("Auto · Strongest fast route") { state.prefs.aiModel = "auto" }
+                    Divider()
+                }
+                ForEach(models) { model in
+                    Button {
+                        state.prefs.automaticBuddyRouting = false
+                        if state.prefs.aiProvider == .local || state.prefs.aiProvider == .lapis || state.prefs.aiProvider == .lapisCrew {
+                            state.prefs.selectDiscoveredModel(model)
+                        } else { state.prefs.aiModel = model.name }
+                    } label: {
+                        let badge = model.readiness == "configured_unverified" ? "Unverified" : (model.source == "Lapis" ? "Lapis Desktop" : model.source == "Lapis Crew" ? "Crew" : model.source)
+                        Label("\(model.name) · \(badge)", systemImage: state.prefs.aiModel == model.name ? "checkmark" : "circle")
+                    }
+                }
+                if models.isEmpty { Text("No models loaded. Open settings to connect or scan.") }
+                Divider()
+                Button("Refresh models") { state.refreshProviderModels() }
+            }
+            Button("Model settings…") { state.settingsSection = .buddy; state.selectedTab = .settings }
+        } label: {
+            HStack(spacing: 2) {
                 Text(modelLabel)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if vertical {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
             }
-            .frame(maxWidth: compact ? 104 : 150, alignment: .leading)
-            .help("Model: \(state.prefs.aiModel.isEmpty ? "Not selected" : state.prefs.aiModel)")
+            .padding(.horizontal, vertical ? 6 : 0)
+            .padding(.vertical, vertical ? 2.5 : 0)
+            .frame(maxWidth: vertical ? .infinity : (compact ? 104 : 150), alignment: .leading)
+            .background(vertical ? Color.white.opacity(0.08) : .clear, in: Capsule())
+        }
+        .frame(maxWidth: vertical ? .infinity : (compact ? 104 : 150), alignment: .leading)
+        .help("Model: \(state.prefs.aiModel.isEmpty ? "Not selected" : state.prefs.aiModel)")
+    }
+
+    var body: some View {
+        Group {
+            if vertical {
+                VStack(alignment: .leading, spacing: 4) {
+                    providerMenu
+                    modelMenu
+                }
+            } else {
+                HStack(spacing: compact ? 4 : 5) {
+                    providerMenu
+                    modelMenu
+                }
+            }
         }
         .menuStyle(.borderlessButton)
         .font(.system(size: compact ? 9.5 : 10, weight: .medium))
@@ -423,9 +461,10 @@ struct CustomizeTabView: View {
                 ForEach(state.modelScanner.serverBinaries, id: \.self) { Text($0.replacingOccurrences(of: NSHomeDirectory(), with: "~")).tag($0) }
             }.font(.system(size: 11))
             field("Server endpoint", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
-            Picker("Context", selection: Binding(get: { state.prefs.localContext }, set: { state.prefs.localContext = $0 })) {
+            Picker("Maximum context", selection: Binding(get: { state.prefs.localContext }, set: { state.prefs.localContext = $0 })) {
                 Text("32K").tag(32768); Text("64K").tag(65536)
             }.font(.system(size: 11))
+            note("Coder uses the full window, Chat uses 1/4, and Concise uses 1/2. /effort low, med, or high overrides this per chat for Local and Lapis API models.")
             Picker("Release local memory after", selection: Binding(get: { state.prefs.localIdleSeconds }, set: { state.prefs.localIdleSeconds = $0 })) {
                 Text("1 minute idle").tag(60.0); Text("5 minutes idle").tag(300.0); Text("15 minutes idle").tag(900.0)
             }.font(.system(size: 11))

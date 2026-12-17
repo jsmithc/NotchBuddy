@@ -34,6 +34,7 @@ struct CommandInputField: NSViewRepresentable {
         field.font = NSFont.systemFont(ofSize: fontSize)
         field.placeholderAttributedString = placeholderString()
         field.stringValue = text
+        context.coordinator.field = field
         return field
     }
 
@@ -52,14 +53,26 @@ struct CommandInputField: NSViewRepresentable {
         // Programmatic focus requests (for example after dropping a file).
         if isFocused {
             if nsView.window != nil, nsView.currentEditor() == nil {
-                DispatchQueue.main.async { [weak nsView] in
-                    guard let nsView, let window = nsView.window, nsView.currentEditor() == nil else { return }
-                    window.makeFirstResponder(nsView)
+                let coordinator = context.coordinator
+                DispatchQueue.main.async { [weak nsView, weak coordinator] in
+                    guard let nsView, let coordinator, coordinator.parent.isFocused,
+                          let window = nsView.window, nsView.currentEditor() == nil else { return }
+                    if !window.isKeyWindow {
+                        NSApp.activate(ignoringOtherApps: true)
+                        window.makeKey()
+                    }
+                    let ok = window.makeFirstResponder(nsView)
+                    if ok { nsView.selectText(nil) }
+                    if ok, nsView.currentEditor() != nil, coordinator.parent.isFocused {
+                        coordinator.parent.onFocusChange?(true)
+                    }
                 }
             }
         } else if nsView.currentEditor() != nil, !context.coordinator.isEditing {
-            DispatchQueue.main.async { [weak nsView] in
-                guard let nsView, nsView.currentEditor() != nil else { return }
+            let coordinator = context.coordinator
+            DispatchQueue.main.async { [weak nsView, weak coordinator] in
+                guard let nsView, let coordinator, nsView.currentEditor() != nil else { return }
+                if coordinator.parent.isFocused { return }
                 nsView.window?.makeFirstResponder(nil)
             }
         }
@@ -79,9 +92,9 @@ struct CommandInputField: NSViewRepresentable {
         var parent: CommandInputField
         var state = SlashCompletionState()
         var isEditing = false
+        weak var field: NSTextField?
         private var isApplyingCompletion = false
         private var isSyncingText = false
-
         init(_ parent: CommandInputField) {
             self.parent = parent
         }
@@ -115,9 +128,9 @@ struct CommandInputField: NSViewRepresentable {
         }
 
         func controlTextDidChange(_ obj: Notification) {
-            guard !isApplyingCompletion, !isSyncingText else { return }
             guard let field = obj.object as? NSTextField else { return }
             let value = field.stringValue
+            guard !isApplyingCompletion, !isSyncingText else { return }
             if parent.text != value { parent.text = value }
             state.update(draft: value)
             notifyCompletion()

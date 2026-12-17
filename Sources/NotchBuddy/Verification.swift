@@ -61,6 +61,16 @@ import SwiftUI
             let apprenticeOnly = [sampleCrew[0], sampleCrew[2]]
             precondition(AutomaticBuddyRouter.selectAutoCrewModel(from: apprenticeOnly) == "mimo-v2.6-flash")
 
+            // Context budget by mode and /effort overrides (Local + Lapis API)
+            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .assistant, override: nil) == 8192)
+            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .concise, override: nil) == 16384)
+            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: nil) == 32768)
+            precondition(AgentContextBudget.tokens(maximum: 65536, persona: .coder, override: nil) == 65536)
+            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .assistant, override: .high) == 32768)
+            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: .low) == 8192)
+            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: .med) == 16384)
+            precondition(AgentEffort.parse("low") == .low && AgentEffort.parse("medium") == .med && AgentEffort.parse("full") == .high)
+
             // Streaming-only talking mood check
             let moodChat = AIChatController()
             moodChat.sessions[0].draft = ""
@@ -168,6 +178,16 @@ import SwiftUI
                 }
                 let toolResult = await slashChat.runChatCommandTool("/calc 2 + 5", using: slashPrefs, sessionID: slashChat.activeSessionID)
                 precondition(toolResult.output == "7" && toolResult.event.toolName == "calculate")
+                let effortHighOutcome = await slashChat.runSlashCommand("/effort high", using: slashPrefs)
+                precondition(effortHighOutcome == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.effort == .high)
+                let effortLowOutcome = await slashChat.runSlashCommand("/effort low", using: slashPrefs)
+                precondition(effortLowOutcome == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.effort == .low)
+                let effortMedOutcome = await slashChat.runSlashCommand("/effort med", using: slashPrefs)
+                precondition(effortMedOutcome == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.effort == .med)
+                let effortAutoOutcome = await slashChat.runSlashCommand("/effort auto", using: slashPrefs)
+                precondition(effortAutoOutcome == .handled && slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })?.effort == nil)
+                let shellResult = await CoderAndScreenTools.runShell(command: "echo shell-ok; pwd", cwd: nil, timeoutSeconds: 8)
+                precondition(shellResult.event.succeeded && shellResult.output.contains("Exit code: 0") && shellResult.output.contains("shell-ok") && shellResult.output.contains(FileManager.default.homeDirectoryForCurrentUser.path))
                 let skillsOutcome = await slashChat.runSlashCommand("/skills", using: slashPrefs)
                 let activeAfterSkills = slashChat.sessions.first(where: { $0.id == slashChat.activeSessionID })
                 precondition(skillsOutcome == .handled && activeAfterSkills?.messages.last?.text.contains("Buddy skills") == true)
@@ -678,6 +698,19 @@ import SwiftUI
         try! await reopened.begin(key: "extra-reference", model: "auto")
         let restored = try! JSONDecoder().decode([CrewRequestJournal.Record].self, from: Data(contentsOf: file))
         precondition(restored.count == 8)
+        let lt = "\u{003C}"
+        let streamingCases: [(String, String)] = [
+            ("Hello " + lt + "tool", "Hello"),
+            ("Hello " + lt + "tool_call" + ">{\"name\":\"x\"}" + lt + "/tool_call" + "> Done", "Hello  Done"),
+            ("A " + lt + " b", "A " + lt + " b"),
+            (lt + "think" + ">secret" + lt + "/think" + ">Visible", "Visible"),
+            (lt + "think" + ">still thinking", ""),
+            ("Hi " + lt + "tool_call" + ">{\"name\":\"x\"}" + lt + "/tool_call" + "> " + lt + "think" + ">late", "Hi"),
+            ("Hi " + lt + "think" + ">late " + lt + "tool_call" + ">{\"name\":\"x\"}", "Hi")
+        ]
+        for (raw, expected) in streamingCases {
+            precondition(AgentTools.visibleStreamingText(from: raw) == expected, "Streaming visible text failed for \(raw)")
+        }
         print("PASS: exact/Auto Crew request contracts, valid streams, truncated tool text, DONE without finish, pending/errors and durable recovery references")
     }
 

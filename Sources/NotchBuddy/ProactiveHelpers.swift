@@ -104,6 +104,13 @@ final class ProactiveHelperController {
 
     func fire(_ trigger: ProactiveTrigger, key: String, now: Date = Date()) {
         guard canFire(key: key, now: now) else { return }
+        let kind: String
+        switch trigger {
+        case .meetingSoon: kind = "meeting"
+        case .reminderDue: kind = "reminder"
+        case .lowBattery: kind = "battery"
+        }
+        DiagnosticsLog.append("Proactive notice: \(kind)")
         onNotice?(ProactivePlanner.notice(for: trigger))
     }
 }

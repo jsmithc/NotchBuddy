@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 
 // MARK: - Model Size Classification & Size-Specific Prompting
@@ -92,7 +93,7 @@ enum PromptBuilder {
             1. For regular conversation, opinions, brainstorming, or general help, reply directly and warmly without calling tools.
             2. NEVER guess or hallucinate real-world facts, winners, dates, software versions, prices, specs, people, or news.
             3. Follow this exact 4-step reasoning loop (keep internal thoughts brief, 2–4 short lines):
-               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Asked to create, change, pause, or remove a scheduled task, reminder prompt, or recurring briefing? Call `manage_automations`. Asked to remember, list, or forget a personal fact? Call `remember_fact`, `list_memories`, or `forget_fact`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`. Asked to run a slash command or do a chat command action (/help, /new, /clear, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills)? Call `run_chat_command`.
+               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Asked to create, change, pause, or remove a scheduled task, reminder prompt, or recurring briefing? Call `manage_automations`. Asked to remember, list, or forget a personal fact? Call `remember_fact`, `list_memories`, or `forget_fact`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`. Asked to run a slash command or do a chat command action (/help, /new, /clear, /effort <low|med|high>, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills)? Call `run_chat_command`.
                - STEP 2 (ACT): When a tool is needed, invoke it right away with a clean, specific query/expression. Do not write a guessed answer before calling the tool.
                - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output.
                - STEP 4 (ANSWER): Write a direct, helpful answer citing the source domain/title when using web search. If unverified, say so explicitly.\(xmlFallbackNote)
@@ -115,7 +116,7 @@ enum PromptBuilder {
             \(personaDirective)
             Today: \(currentDateString).
             \(styleGuide)
-            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`, `window_left`, `window_right`, `window_max`), `design_buddy_style` when asked to style yourself, `manage_automations` when asked to create or edit a scheduled automation, prompt, or recurring briefing, and `remember_fact` / `list_memories` / `forget_fact` when asked about personal memories. Use `run_chat_command` when the user asks to run a slash command such as /help, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills, /new, or /clear. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
+            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`, `window_left`, `window_right`, `window_max`), `design_buddy_style` when asked to style yourself, `manage_automations` when asked to create or edit a scheduled automation, prompt, or recurring briefing, and `remember_fact` / `list_memories` / `forget_fact` when asked about personal memories. Use `run_chat_command` when the user asks to run a slash command such as /help, /effort <low|med|high>, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills, /new, or /clear. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
             """
         }
     }
@@ -128,13 +129,14 @@ enum PromptBuilder {
         xmlFallbackNote: String,
         concise: Bool
     ) -> String {
-        let toolList = "`list_dir`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
+        let toolList = "`list_dir`, `glob_search`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
         let roleDescription = concise
             ? "\(name) (NotchBuddy Coder — Concise), an autonomous macOS software engineering agent with the full Coder workflow and tools. Match Coder mode's engineering depth and autonomy when a task needs files, commands, or code changes, but keep every user-facing reply extremely concise: at most 3 short sentences total, or at most 3 tight bullets with no heading, intro line, or closing summary. Never add extra sections or filler. For simple explanations, rewrites, or summaries, answer directly without tool calls."
             : "\(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode."
         let reportRule: String = concise
             ? "Keep the final answer extremely brief: at most 3 short sentences or at most 3 tight bullets, with no heading, intro line, or closing summary. Include only the root cause, files changed, and actual observed command/test results. Add a small fenced code block only when essential. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
             : "Give a complete, well-structured Markdown engineering report: explain the root cause, what each file changed and why, include useful fenced code snippets, and list the exact observed command/test results. Use headings, bullets, and fenced code blocks with language tags. Prefer thorough, readable detail over a terse summary when it helps the user. NEVER claim a build or test passed unless you ran `run_shell` and saw exit code 0."
+        let autonomyRule = "Use an OpenCode-style autonomous loop: reason privately in short steps, then act and observe through tools. `run_shell` has the user's full zsh/filesystem/process/network authority for builds, tests, git, package managers, and system inspection. Infer sensible defaults from short, vague prompts instead of asking the user to write a detailed specification; only ask a question when a destructive choice or a real blocker requires it. Never stop at merely telling the user how to do a coding task you can complete yourself. Preserve unrelated user work, verify the actual result, and keep iterating until done or genuinely blocked."
 
         switch tier {
         case .small:
@@ -142,6 +144,7 @@ enum PromptBuilder {
             You are \(roleDescription)
             Today: \(currentDateString).
             Available tools: \(toolList).
+            \(autonomyRule)
 
             STRICT ENGINEERING LOOP (for tasks that need files, commands, or code changes; keep internal thoughts tight, 2–4 short lines per turn):
             1. INSPECT FIRST: Never guess file contents, paths, symbols, or errors. Call `list_dir`, `grep_search`, and `read_file` before proposing or making edits. If the user refers to an error/UI on screen, call `capture_screen`.
@@ -159,6 +162,7 @@ enum PromptBuilder {
             You are \(roleDescription) You have the full workflow discipline of Claude Code and OpenCode.
             Today: \(currentDateString).
             Tools: \(toolList).
+            \(autonomyRule)
 
             OPERATING PRINCIPLES:
             - **Read before writing:** Always explore the workspace with `list_dir`, `grep_search`, and `read_file` to understand conventions, types, and callers before touching code.
@@ -300,6 +304,15 @@ enum AgentTools {
                 required: ["path"]
             ),
             toolDef(
+                name: "glob_search",
+                description: "Find files by a glob such as '**/*.swift', '*.py', or 'Package.swift'. Use before reading an unfamiliar project.",
+                params: [
+                    "pattern": ["type": "string", "description": "Filename glob; ** crosses directory boundaries"],
+                    "path": ["type": "string", "description": "Root directory to search (absolute or '~')"]
+                ],
+                required: ["pattern", "path"]
+            ),
+            toolDef(
                 name: "grep_search",
                 description: "Recursively search for a regex or text pattern across code files in a directory, returning file:line matches.",
                 params: [
@@ -340,10 +353,11 @@ enum AgentTools {
             ),
             toolDef(
                 name: "run_shell",
-                description: "Run a zsh command (e.g. swift build, npm test, pytest, git status, git diff) with 30s timeout and return exit code + stdout/stderr.",
+                description: "Run any zsh command with the user's full shell, filesystem, process, and network authority: builds, tests, git, package managers, scripts, and system inspection. Return exit code + stdout/stderr.",
                 params: [
                     "command": ["type": "string", "description": "Shell command to execute"],
-                    "cwd": ["type": "string", "description": "Optional working directory (absolute or '~')"]
+                    "cwd": ["type": "string", "description": "Optional working directory (absolute or '~'); defaults to the home directory"],
+                    "timeout_seconds": ["type": "string", "description": "Optional timeout 1-600 seconds (default 120). Use a longer budget for builds and test suites."]
                 ],
                 required: ["command"]
             )
@@ -353,9 +367,9 @@ enum AgentTools {
     private static var runChatCommandToolDef: [String: Any] {
         toolDef(
             name: "run_chat_command",
-            description: "Run a built-in NotchBuddy chat slash command so you can do the same actions as the user's / commands: help, new, clear, time, clipboard, search <query>, fetch <url>, screen, calc <expr>, timer <minutes>, mute, unmute, automations, meeting, remind <text>, snap <left|right|max>, remember <fact>, memory, or skills. Put the full slash command in 'command' (for example '/search cats' or '/calc 2+2').",
+            description: "Run a built-in NotchBuddy chat slash command so you can do the same actions as the user's / commands: help, new, clear, effort <low|med|high>, time, clipboard, search <query>, fetch <url>, screen, calc <expr>, timer <minutes>, mute, unmute, automations, meeting, remind <text>, snap <left|right|max>, remember <fact>, memory, or skills. Put the full slash command in 'command' (for example '/search cats' or '/calc 2+2').",
             params: [
-                "command": ["type": "string", "description": "Slash command text such as '/help', '/time', '/clipboard', '/search cats', '/fetch apple.com', '/screen', '/calc 2+2', '/timer 10', '/mute', '/unmute', '/automations', '/meeting', '/remind call mom', '/snap left', '/remember I like tea', '/memory', '/skills', '/new', or '/clear'"]
+                "command": ["type": "string", "description": "Slash command text such as '/help', '/effort high', '/time', '/clipboard', '/search cats', '/fetch apple.com', '/screen', '/calc 2+2', '/timer 10', '/mute', '/unmute', '/automations', '/meeting', '/remind call mom', '/snap left', '/remember I like tea', '/memory', '/skills', '/new', or '/clear'"]
             ],
             required: ["command"]
         )
@@ -556,11 +570,48 @@ enum AgentTools {
         if let regex = try? NSRegularExpression(pattern: #"<think>[\s\S]*?</think>"#, options: [.caseInsensitive]) {
             out = regex.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "")
         }
-        // Handle unclosed <think> if model stopped mid-think or switched straight to <tool_call>
+        // Drop an unclosed thinking block. This is safe even when it appears after a
+        // tool call, and prevents building an invalid range (which crashed local chats).
         if let start = out.range(of: "<think>", options: .caseInsensitive),
-           out.range(of: "</think>", options: .caseInsensitive) == nil,
-           let tc = out.range(of: "<tool_call>", options: .caseInsensitive) {
-            out.removeSubrange(start.lowerBound..<tc.lowerBound)
+           out.range(of: "</think>", options: .caseInsensitive) == nil {
+            out = String(out[..<start.lowerBound])
+        }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Visible assistant text while a response is still streaming.
+    /// Strips complete tool-call blocks and hides an in-progress tag so XML-tool
+    /// models (such as Mercury through Crew) still stream prose written before a call.
+    static func visibleStreamingText(from text: String) -> String {
+        let lt = "\u{003C}"
+        var out = stripThinkingBlocks(from: text)
+        // Hide an unclosed thinking block while it is still being generated.
+        if let openThink = out.range(of: lt + "think", options: .caseInsensitive) {
+            out = String(out[..<openThink.lowerBound])
+        }
+        let toolOpen = lt + "tool_call>"
+        let toolClose = lt + "/tool_call>"
+        let funcOpen = lt + "function_call>"
+        let funcClose = lt + "/function_call>"
+        for (open, close) in [(toolOpen, toolClose), (funcOpen, funcClose)] {
+            while let start = out.range(of: open, options: .caseInsensitive),
+                  let end = out.range(of: close, options: .caseInsensitive, range: start.upperBound..<out.endIndex) {
+                out.removeSubrange(start.lowerBound..<end.upperBound)
+            }
+        }
+        // Hide an in-progress tool-call block from its opening tag onward.
+        for tag in [toolOpen, funcOpen] {
+            if let start = out.range(of: tag, options: .caseInsensitive) {
+                out = String(out[..<start.lowerBound])
+            }
+        }
+        // Hide a trailing partial opening tag as it arrives token-by-token.
+        let tags = [toolOpen, funcOpen]
+        if let lastOpen = out.lastIndex(where: { String($0) == lt }) {
+            let suffix = String(out[lastOpen...]).lowercased()
+            if suffix.count <= 15, tags.contains(where: { $0.hasPrefix(suffix) }) {
+                out = String(out[..<lastOpen])
+            }
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -582,7 +633,7 @@ enum AgentTools {
         "web_search", "fetch_url", "capture_screen", "calculate", "get_current_time", "get_clipboard",
         "run_macos_action", "run_chat_command", "design_buddy_style", "manage_automations",
         "remember_fact", "list_memories", "forget_fact",
-        "list_dir", "grep_search", "read_file", "edit_file", "write_file", "run_shell",
+        "list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell",
         "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "check_github"
     ]
 
@@ -613,7 +664,7 @@ enum AgentTools {
         - enable/disable/delete: action="enable" or "disable" or "delete", title or id
         """)
         sections.append("""
-        Chat slash-command skill (`run_chat_command`, call with the same tool-call format; argument command="..."): run the same actions as the user's / commands — /help, /new, /clear, /time, /clipboard, /search <query>, /fetch <url>, /screen, /calc <expr>, /timer <minutes>, /mute, /unmute, /automations, /meeting, /remind <text>, /snap <left|right|max>, /remember <fact>, /memory, /skills.
+        Chat slash-command skill (`run_chat_command`, call with the same tool-call format; argument command="..."): run the same actions as the user's / commands — /help, /new, /clear, /effort <low|med|high>, /time, /clipboard, /search <query>, /fetch <url>, /screen, /calc <expr>, /timer <minutes>, /mute, /unmute, /automations, /meeting, /remind <text>, /snap <left|right|max>, /remember <fact>, /memory, /skills.
         """)
         sections.append("""
         Long-term memory tools (call with the same tool-call format): `remember_fact` (argument fact) when the user asks you to remember something; `list_memories` (no arguments) when they ask what you remember; `forget_fact` (argument query) when they ask you to forget something. Saved memories are shown in your system context.
@@ -657,10 +708,18 @@ enum AgentTools {
 
     static func execute(
         _ call: ParsedToolCall,
+        persona: AgentPersona,
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil
     ) async -> ToolExecutionResult {
+        let codingTools: Set<String> = ["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell"]
+        if codingTools.contains(call.name), !persona.isCoderFamily {
+            return ToolExecutionResult(
+                output: "Coding tools are only available in Coder or Concise mode. Switch modes before running shell commands or changing files.",
+                event: ToolEvent(toolName: call.name, summary: "Coder mode required", succeeded: false)
+            )
+        }
         switch call.name {
         case "web_search":
             let query = (call.arguments["query"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -687,6 +746,9 @@ enum AgentTools {
             let depth = Int(call.arguments["max_depth"] ?? "") ?? 2
             return CoderAndScreenTools.listDir(path: path, maxDepth: depth)
 
+        case "glob_search":
+            return CoderAndScreenTools.globSearch(pattern: call.arguments["pattern"] ?? "", path: call.arguments["path"] ?? "~")
+
         case "grep_search":
             let pattern = call.arguments["pattern"] ?? ""
             let path = call.arguments["path"] ?? "."
@@ -711,7 +773,8 @@ enum AgentTools {
 
         case "run_shell":
             let command = call.arguments["command"] ?? ""
-            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"])
+            let timeout = Int(call.arguments["timeout_seconds"] ?? "") ?? 120
+            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"], timeoutSeconds: timeout)
 
         case "calculate":
             let expr = (call.arguments["expression"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -800,34 +863,71 @@ enum AgentTools {
         let left = Int(visible.minX)
         let width = Int(visible.width)
         let height = Int(visible.height)
-        let target: (Int, Int, Int, Int)
+        let target: (x: Int, y: Int, w: Int, h: Int)
         switch mode {
         case "window_left": target = (left, topY, width / 2, height)
         case "window_right": target = (left + width / 2, topY, width - width / 2, height)
         default: target = (left, topY, width, height)
         }
-        let script = """
-        tell application "System Events"
-            set frontApp to first application process whose frontmost is true
-            if (count of windows of frontApp) is 0 then return "no-window"
-            tell window 1 of frontApp
-                set position to {\(target.0), \(target.1)}
-                set size to {\(target.2), \(target.3)}
-            end tell
-        end tell
-        """
-        let result = AppleScriptRunner.execute(script)
-        if let error = result.error {
-            let message = (error[NSAppleScript.errorMessage] as? String) ?? "check Accessibility permission"
-            return "Could not move the front window (\(message)). Allow Accessibility for NotchBuddy, then try again."
+        guard AXIsProcessTrusted() else {
+            DiagnosticsLog.append("Window snap \(mode) failed: no Accessibility")
+            return "Could not move the front window. Allow Accessibility for NotchBuddy, then try again."
         }
-        let raw = result.descriptor?.stringValue ?? ""
-        if raw == "no-window" { return "The front app has no window to move." }
+        // Pick the topmost normal window that is not NotchBuddy's own panel.
+        guard let pid = frontWindowPID() else {
+            DiagnosticsLog.append("Window snap \(mode): no window")
+            return "No other app window to move. Open an app window first."
+        }
+        let appElement = AXUIElementCreateApplication(pid)
+        var windowRef: CFTypeRef?
+        var err = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &windowRef)
+        if err != .success || windowRef == nil {
+            err = AXUIElementCopyAttributeValue(appElement, kAXMainWindowAttribute as CFString, &windowRef)
+        }
+        guard err == .success, let windowRef else {
+            DiagnosticsLog.append("Window snap \(mode) failed: no AX window")
+            return "The front app has no window to move."
+        }
+        let window = windowRef as! AXUIElement
+        var position = CGPoint(x: target.x, y: target.y)
+        var size = CGSize(width: target.w, height: target.h)
+        guard let posValue = AXValueCreate(.cgPoint, &position),
+              let sizeValue = AXValueCreate(.cgSize, &size) else {
+            DiagnosticsLog.append("Window snap \(mode) failed: bad AX value")
+            return "Could not move the front window."
+        }
+        let posResult = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posValue)
+        let sizeResult = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
+        guard posResult == .success, sizeResult == .success else {
+            DiagnosticsLog.append("Window snap \(mode) failed: AX error \(posResult.rawValue)/\(sizeResult.rawValue)")
+            return "Could not move the front window. This window may not be movable."
+        }
         switch mode {
-        case "window_left": return "Moved the front window to the left half of the screen."
-        case "window_right": return "Moved the front window to the right half of the screen."
-        default: return "Maximized the front window."
+        case "window_left":
+            DiagnosticsLog.append("Window snap: left")
+            return "Moved the front window to the left half of the screen."
+        case "window_right":
+            DiagnosticsLog.append("Window snap: right")
+            return "Moved the front window to the right half of the screen."
+        default:
+            DiagnosticsLog.append("Window snap: max")
+            return "Maximized the front window."
         }
+    }
+
+    @MainActor
+    private static func frontWindowPID() -> pid_t? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        for win in list {
+            guard let layer = win[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = win[kCGWindowOwnerPID as String] as? pid_t, pid != myPID,
+                  let bounds = win[kCGWindowBounds as String] as? [String: CGFloat],
+                  let w = bounds["Width"], let h = bounds["Height"], w > 60, h > 60 else { continue }
+            return pid
+        }
+        return nil
     }
 
     // MARK: - Live Web Search (DuckDuckGo HTML + Wikipedia fallback)

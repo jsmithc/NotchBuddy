@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var screenObserver: NSObjectProtocol?
     private let hotkeys = GlobalHotKeyManager()
     private var currentScreenID: CGDirectDisplayID = 0
+    private var pointerOutsideExpanded = false
 
     private let panelMaxWidth: CGFloat = 720
     private let panelMaxHeight: CGFloat = 336
@@ -160,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 default: return .home
                 }
             }()
+            DiagnosticsLog.append("Deep link tab: \(target.rawValue)")
             state.expand(tab: target)
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
@@ -483,15 +485,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if state.isExpanded {
             if expandedRect.contains(point) {
+                pointerOutsideExpanded = false
                 state.cancelCollapse()
                 if isClick {
                     NSApp.activate(ignoringOtherApps: true)
                     panel.makeKeyAndOrderFront(nil)
                 }
+            } else if state.isCommandPaletteOpen {
+                // The palette stays open while the mouse is outside the notch. A click outside closes it.
+                if isClick {
+                    state.closeCommandPalette(reason: "outside click")
+                    state.scheduleCollapse(delay: 0.14)
+                }
             } else {
-                // The mouse left the notch: drop text-field focus so the panel can collapse.
-                if state.isCommandPaletteOpen {
-                    state.closeCommandPalette()
+                // The mouse left the notch: clear the SwiftUI focus request once and drop
+                // text-field focus so a pending refocus cannot keep the panel open.
+                if !pointerOutsideExpanded {
+                    pointerOutsideExpanded = true
+                    state.chatFocusResetRequest &+= 1
                 }
                 if state.isTypingFieldActive {
                     state.isTypingFieldActive = false
@@ -500,6 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 state.scheduleCollapse(delay: 0.14)
             }
         } else {
+            pointerOutsideExpanded = false
             // Enable clicking directly on interactive collapsed wings or active drop-down pills without blocking the rest of the screen
             let wingHitWidth = geometry.notchWidth + 230
             let wingStripRect = NSRect(

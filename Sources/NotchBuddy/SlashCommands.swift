@@ -16,6 +16,7 @@ enum SlashCommands {
         SlashCommand(name: "help", argsHint: "", summary: "Show all slash commands", icon: "questionmark.circle"),
         SlashCommand(name: "new", argsHint: "", summary: "Start a new chat", icon: "plus.bubble"),
         SlashCommand(name: "clear", argsHint: "", summary: "Clear this chat", icon: "trash"),
+        SlashCommand(name: "effort", argsHint: "<low|med|high>", summary: "Set Local/Lapis context to 1/4, 1/2, or full", icon: "gauge.with.dots.needle.67percent"),
         SlashCommand(name: "time", argsHint: "", summary: "Show current date and time", icon: "clock"),
         SlashCommand(name: "clipboard", argsHint: "", summary: "Read clipboard text", icon: "doc.on.clipboard"),
         SlashCommand(name: "search", argsHint: "<query>", summary: "Search the web", icon: "globe"),
@@ -112,9 +113,6 @@ struct SlashCompletionState: Equatable {
         }
     }
 
-    mutating func clearSelection() {
-        selectedIndex = nil
-    }
 }
 
 enum SlashCommandOutcome: Equatable {
