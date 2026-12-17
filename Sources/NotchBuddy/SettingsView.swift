@@ -466,7 +466,7 @@ struct CustomizeTabView: View {
             Picker("Maximum context", selection: Binding(get: { state.prefs.localContext }, set: { state.prefs.localContext = $0 })) {
                 Text("32K").tag(32768); Text("64K").tag(65536)
             }.font(.system(size: 11))
-            note("Coder uses the full window, Chat uses 1/4, and Concise uses 1/2. /effort low, med, or high overrides this per chat for Local and Lapis API models.")
+            note("Coder uses the full window, Assistant uses 1/4, and Concise uses 1/2. /effort low, med, or high overrides this per chat for Local and Lapis API models.")
             Picker("Release local memory after", selection: Binding(get: { state.prefs.localIdleSeconds }, set: { state.prefs.localIdleSeconds = $0 })) {
                 Text("1 minute idle").tag(60.0); Text("5 minutes idle").tag(300.0); Text("15 minutes idle").tag(900.0)
             }.font(.system(size: 11))
@@ -542,6 +542,7 @@ struct CustomizeTabView: View {
             Divider().overlay(.white.opacity(0.1))
             subheading("Calendar")
             note(state.calendar.statusMessage)
+            note("Buddy's calendar tools and the Calendar page use the built-in calendar when Apple Calendar is not connected.")
             HStack(spacing: 6) {
                 if !state.calendar.isAuthorized {
                     Button("Connect Calendar") { state.calendar.requestAccess() }
@@ -562,6 +563,7 @@ struct CustomizeTabView: View {
             Divider().overlay(.white.opacity(0.1))
             subheading("Reminders")
             note(state.reminders.statusMessage)
+            note("Buddy's reminder tools and the Reminders page use built-in reminders when Apple Reminders is not connected.")
             HStack(spacing: 6) {
                 if !state.reminders.isAuthorized {
                     Button("Connect Reminders") { state.reminders.requestAccess() }

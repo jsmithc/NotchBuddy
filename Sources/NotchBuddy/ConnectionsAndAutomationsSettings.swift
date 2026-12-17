@@ -52,6 +52,7 @@ struct ConnectionsSettingsView: View {
         let isPinned = state.prefs.homeActions.contains(.calendar)
         return sectionCard(title: "Apple Calendar", icon: "calendar", tint: .red, badge: state.calendar.isAuthorized ? "\(state.calendar.todayEvents.count) today" : "Off") {
             note(state.calendar.statusMessage)
+            note("Until connected, Buddy and the Calendar page use the built-in calendar. Apple Calendar is used after you connect.")
             HStack(spacing: 6) {
                 if !state.calendar.isAuthorized {
                     Button("Connect Calendar") { state.calendar.requestAccess() }
@@ -74,6 +75,7 @@ struct ConnectionsSettingsView: View {
         let isPinned = state.prefs.homeActions.contains(.reminders)
         return sectionCard(title: "Apple Reminders", icon: "checklist", tint: .orange, badge: state.reminders.isAuthorized ? "\(state.reminders.incompleteCount) open" : "Off") {
             note(state.reminders.statusMessage)
+            note("Until connected, Buddy and the Reminders page use built-in reminders. Apple Reminders is used after you connect.")
             HStack(spacing: 6) {
                 if !state.reminders.isAuthorized {
                     Button("Connect Reminders") { state.reminders.requestAccess() }

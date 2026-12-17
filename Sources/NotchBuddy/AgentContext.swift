@@ -45,7 +45,7 @@ enum AgentEffort: String, Codable, CaseIterable, Identifiable, Sendable {
 enum AgentContextBudget {
     static let minimumTokens = 4096
 
-    /// Mode defaults: Coder uses the full configured window, Concise half, and Chat a quarter.
+    /// Mode defaults: Coder uses the full configured window, Concise half, and Assistant a quarter.
     static func defaultEffort(for persona: AgentPersona) -> AgentEffort {
         switch persona {
         case .assistant: return .low

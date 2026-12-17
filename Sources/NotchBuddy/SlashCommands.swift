@@ -28,7 +28,7 @@ enum SlashCommands {
         SlashCommand(name: "unmute", argsHint: "", summary: "Unmute system audio", icon: "speaker.wave.2.fill"),
         SlashCommand(name: "automations", argsHint: "", summary: "List scheduled automations", icon: "clock.badge.checkmark"),
         SlashCommand(name: "meeting", argsHint: "", summary: "Show your next calendar meeting", icon: "calendar.badge.clock"),
-        SlashCommand(name: "remind", argsHint: "<text>", summary: "Add an Apple Reminder", icon: "checklist"),
+        SlashCommand(name: "remind", argsHint: "<text>", summary: "Add a reminder (Apple or built-in)", icon: "checklist"),
         SlashCommand(name: "snap", argsHint: "<left|right|max>", summary: "Move the front window", icon: "macwindow"),
         SlashCommand(name: "remember", argsHint: "<fact>", summary: "Save a fact to Buddy memory", icon: "brain"),
         SlashCommand(name: "memory", argsHint: "", summary: "List saved Buddy memories", icon: "brain"),

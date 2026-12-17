@@ -15,9 +15,9 @@ enum BuddySkillLibrary {
         BuddySkill(id: "web", name: "Web search & reading", summary: "Search the live web and read a page.", example: "\"Search for the latest macOS release notes\"", icon: "globe"),
         BuddySkill(id: "screen", name: "Look at your screen", summary: "See the current screen, OCR text, and frontmost app.", example: "\"What is this error on my screen?\"", icon: "display"),
         BuddySkill(id: "math", name: "Calculator & time", summary: "Exact math and the current date and time.", example: "\"/calc 18% of 240\"", icon: "plus.forwardslash.minus"),
-        BuddySkill(id: "mac", name: "Mac actions", summary: "Mute audio, start timers, open links, copy text, snap the front window.", example: "\"/snap left\" or \"mute my Mac\"", icon: "macwindow"),
-        BuddySkill(id: "calendar", name: "Calendar & meetings", summary: "Read upcoming events and join links.", example: "\"/meeting\" or \"what is my next meeting?\"", icon: "calendar"),
-        BuddySkill(id: "reminders", name: "Reminders", summary: "List reminders and add new ones.", example: "\"/remind call the dentist tomorrow\"", icon: "checklist"),
+        BuddySkill(id: "mac", name: "Mac actions", summary: "Mute audio, start timers, open links, copy text, snap the front window, and open or close apps.", example: "\"/snap left\", \"open Safari\", or \"close Notes\"", icon: "macwindow"),
+        BuddySkill(id: "calendar", name: "Calendar & meetings", summary: "Read events, add events, move events, or delete events. Uses Apple Calendar if connected, built-in calendar if not.", example: "\"/meeting\" or \"add lunch tomorrow at noon\"", icon: "calendar"),
+        BuddySkill(id: "reminders", name: "Reminders", summary: "List, add, reschedule, rename, complete, or delete reminders. Uses Apple Reminders if connected, built-in reminders if not.", example: "\"/remind call the dentist tomorrow\"", icon: "checklist"),
         BuddySkill(id: "memory", name: "Long-term memory", summary: "Save, list, and forget facts you want Buddy to keep.", example: "\"/remember I prefer short answers\"", icon: "brain"),
         BuddySkill(id: "automations", name: "Scheduled automations", summary: "Create, edit, pause, or delete recurring briefings and prompts.", example: "\"Every weekday at 8:00 send me a morning brief\"", icon: "clock.badge.checkmark"),
         BuddySkill(id: "style", name: "Buddy style design", summary: "Design and equip a new animated companion style.", example: "\"Be a neon cyber fox\"", icon: "paintbrush"),
@@ -34,17 +34,16 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.2"
+    static let version = "2.3.3"
     static let highlights: [(title: String, detail: String)] = [
-        ("General settings & updates", "New Customize → General page with version, update status, automatic checks, install, and release notes. The update badge now opens this page."),
-        ("Clear Buddy chat layout", "The New chat and Expand pill sits in its own clean row above the conversation, so messages never scroll under it."),
-        ("Slash commands everywhere", "Type / in home quick chat or full Buddy chat. Home shows inline suggestions. Full chat shows a popup. Tab completes the first option, arrows choose, Enter sends what you typed."),
-        ("Buddy can use chat commands", "The run_chat_command tool lets Buddy do the same actions as / commands."),
-        ("Buddy memory", "Ask Buddy to remember a fact. View or delete facts in Customize → Memory."),
-        ("Proactive helpers (opt-in)", "Optional notices for a meeting soon, a due reminder, and low battery in Customize → Other."),
-        ("Command palette", "Press ⌥⇧P to jump to a page, setting, command, or action."),
-        ("More Mac coverage", "/meeting, /remind, /snap, and /skills. Spoken replies are optional in Customize → Buddy."),
-        ("Help, permissions & diagnostics", "New Customize pages for Help & What's New and Permissions. Report a problem with one click.")
+        ("Assistant mode", "Chat mode is now Assistant mode. The name shows what Buddy can do: talk, use tools, and finish everyday tasks."),
+        ("Reminders with Apple or built-in storage", "Buddy can list, add, change, complete, reopen, and delete reminders. It uses Apple Reminders when connected and built-in reminders when not."),
+        ("Calendar with Apple or built-in storage", "Buddy can list, add, move, rename, and delete events with the same date, time, notes, and location fields."),
+        ("Open and close apps", "Buddy can open, close, or list Mac apps. Ask for a close with force if an app is stuck."),
+        ("Clear Buddy chat layout", "The New chat and Expand pill sits above the conversation. Messages never scroll under it."),
+        ("Slash commands everywhere", "Type / in home quick chat or full Buddy chat. Tab completes the first option, arrows choose, Enter sends what you typed."),
+        ("Buddy memory and automations", "Ask Buddy to remember facts or run recurring briefings. Manage them in Customize."),
+        ("General settings & updates", "Customize → General has version, update status, automatic checks, install, and release notes.")
     ]
 }
 

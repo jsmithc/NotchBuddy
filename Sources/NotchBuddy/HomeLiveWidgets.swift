@@ -30,12 +30,11 @@ struct HomeLiveWidgetTile: View {
     private var badgeText: String {
         switch kind {
         case .calendar:
-            if !state.calendar.isAuthorized { return "Setup" }
             if let next = upcomingEvent { return next.wingCountdown() }
+            if !state.calendar.isAuthorized { return "Local" }
             let count = state.calendar.todayEvents.count
             return count > 0 ? "\(count)" : "Free"
         case .reminders:
-            if !state.reminders.isAuthorized { return "Setup" }
             return "\(state.reminders.incompleteCount)"
         case .gmail:
             if state.connections.gmailAccounts.isEmpty { return "Add" }
@@ -51,11 +50,11 @@ struct HomeLiveWidgetTile: View {
     private var headline: String {
         switch kind {
         case .calendar:
-            if !state.calendar.isAuthorized { return "Calendar" }
-            return upcomingEvent?.title ?? "Clear today"
+            if let upcomingEvent { return upcomingEvent.title }
+            return state.calendar.isAuthorized ? "Clear today" : "Built-in calendar"
         case .reminders:
-            if !state.reminders.isAuthorized { return "Reminders" }
-            return state.reminders.nextReminder?.title ?? "All clear"
+            if let next = state.reminders.nextReminder { return next.title }
+            return state.reminders.isAuthorized ? "All clear" : "Built-in reminders"
         case .gmail:
             if state.connections.gmailAccounts.isEmpty { return "Gmail" }
             return state.connections.gmailMessages.first?.subject ?? "Inbox zero"
@@ -70,19 +69,18 @@ struct HomeLiveWidgetTile: View {
     private var subline: String {
         switch kind {
         case .calendar:
-            if !state.calendar.isAuthorized { return "Tap to connect" }
             if let next = upcomingEvent {
+                if next.isAllDay { return "All day" }
                 let df = DateFormatter()
-                df.dateFormat = "h:mm a"
+                df.dateFormat = UserDefaults.standard.bool(forKey: "nb.calendarUse24Hour") ? "H:mm" : "h:mm a"
                 return df.string(from: next.startDate)
             }
-            return "Today"
+            return state.calendar.isAuthorized ? "Today" : "Tap to view or connect"
         case .reminders:
-            if !state.reminders.isAuthorized { return "Tap to connect" }
             if let next = state.reminders.nextReminder {
                 return next.dueBadge ?? next.listName
             }
-            return "0 open"
+            return state.reminders.isAuthorized ? "0 open" : "Tap to view or connect"
         case .gmail:
             if state.connections.gmailAccounts.isEmpty { return "Tap to connect" }
             if let msg = state.connections.gmailMessages.first {
@@ -250,7 +248,7 @@ struct HomeLiveWidgetDetailCard: View {
 
     @ViewBuilder
     private var calendarBody: some View {
-        if !state.calendar.isAuthorized {
+        if !state.calendar.isAuthorized && state.calendar.todayEvents.isEmpty {
             emptyConnectCard(
                 message: state.calendar.statusMessage,
                 primaryTitle: "Connect Apple Calendar",
@@ -258,111 +256,121 @@ struct HomeLiveWidgetDetailCard: View {
                 secondaryTitle: "Privacy Settings",
                 secondaryAction: { state.calendar.openCalendarSettings() }
             )
-        } else if state.calendar.todayEvents.isEmpty {
-            centeredNote("No remaining events on your calendar today.")
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(state.calendar.todayEvents.prefix(8)) { event in
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(event.calendarColor)
-                                .frame(width: 6, height: 6)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(event.title)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Text(eventTimeText(event))
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            Spacer(minLength: 0)
-                            if event.joinURL != nil {
-                                Button { state.calendar.join(event) } label: {
-                                    Text("Join")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2.5)
-                                        .background(Color.green, in: Capsule())
-                                        .foregroundStyle(.black)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
+            if !state.calendar.isAuthorized {
+                compactConnectRow(
+                    message: state.calendar.statusMessage,
+                    primaryTitle: "Connect Apple Calendar",
+                    primaryAction: { state.calendar.requestAccess() },
+                    secondaryTitle: "Privacy Settings",
+                    secondaryAction: { state.calendar.openCalendarSettings() }
+                )
             }
-            .scrollIndicators(.hidden)
-        }
-    }
-
-    @ViewBuilder
-    private var remindersBody: some View {
-        if !state.reminders.isAuthorized {
-            emptyConnectCard(
-                message: state.reminders.statusMessage,
-                primaryTitle: "Connect Apple Reminders",
-                primaryAction: { state.reminders.requestAccess() },
-                secondaryTitle: "Privacy Settings",
-                secondaryAction: { state.reminders.openRemindersSettings() }
-            )
-        } else {
-            HStack(spacing: 6) {
-                TextField("New reminder…", text: $newReminderTitle)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11))
-                    .focused($reminderFieldFocused)
-                    .onSubmit { submitNewReminder() }
-                Button { submitNewReminder() } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(accent)
-                }
-                .buttonStyle(.plain)
-                .disabled(newReminderTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-
-            if state.reminders.reminders.isEmpty {
-                centeredNote("All reminders complete!")
+            if state.calendar.todayEvents.isEmpty {
+                centeredNote("No remaining events on your calendar today.")
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(state.reminders.reminders.prefix(10)) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(state.calendar.todayEvents.prefix(8)) { event in
                             HStack(spacing: 7) {
-                                Button { state.reminders.toggleComplete(id: item.id) } label: {
-                                    Image(systemName: "circle")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.orange)
+                                Circle()
+                                    .fill(event.calendarColor)
+                                    .frame(width: 6, height: 6)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(event.title)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(eventTimeText(event))
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.white.opacity(0.55))
                                 }
-                                .buttonStyle(.plain)
-                                .help("Mark complete")
-
-                                Text(item.title)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .lineLimit(1)
                                 Spacer(minLength: 0)
-                                if let due = item.dueBadge {
-                                    Text(due)
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundStyle(item.isOverdue ? .red : .white.opacity(0.55))
+                                if event.joinURL != nil {
+                                    Button { state.calendar.join(event) } label: {
+                                        Text("Join")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(Color.green, in: Capsule())
+                                            .foregroundStyle(.black)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4.5)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var remindersBody: some View {
+        if !state.reminders.isAuthorized {
+            compactConnectRow(
+                message: state.reminders.statusMessage,
+                primaryTitle: "Connect Apple Reminders",
+                primaryAction: { state.reminders.requestAccess() },
+                secondaryTitle: "Privacy Settings",
+                secondaryAction: { state.reminders.openRemindersSettings() }
+            )
+        }
+        HStack(spacing: 6) {
+            TextField(state.reminders.isAuthorized ? "New reminder…" : "New built-in reminder…", text: $newReminderTitle)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .focused($reminderFieldFocused)
+                .onSubmit { submitNewReminder() }
+            Button { submitNewReminder() } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(accent)
+            }
+            .buttonStyle(.plain)
+            .disabled(newReminderTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+
+        if state.reminders.reminders.isEmpty {
+            centeredNote(state.reminders.isAuthorized ? "All reminders complete!" : "No built-in reminders yet.")
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(state.reminders.reminders.prefix(10)) { item in
+                        HStack(spacing: 7) {
+                            Button { state.reminders.toggleComplete(id: item.id) } label: {
+                                Image(systemName: "circle")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.orange)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Mark complete")
+
+                            Text(item.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            if let due = item.dueBadge {
+                                Text(due)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(item.isOverdue ? .red : .white.opacity(0.55))
+                            }
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4.5)
+                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
         }
     }
 
@@ -483,6 +491,37 @@ struct HomeLiveWidgetDetailCard: View {
             return "\(event.formattedTimeRange()) · \(loc)"
         }
         return event.formattedTimeRange()
+    }
+
+    private func compactConnectRow(
+        message: String,
+        primaryTitle: String,
+        primaryAction: @escaping () -> Void,
+        secondaryTitle: String? = nil,
+        secondaryAction: (() -> Void)? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(message)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.58))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 5) {
+                Button(primaryTitle, action: primaryAction)
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .controlSize(.mini)
+                if let secondaryTitle, let secondaryAction {
+                    Button(secondaryTitle, action: secondaryAction)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                }
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func emptyConnectCard(

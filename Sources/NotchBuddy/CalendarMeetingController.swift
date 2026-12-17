@@ -12,6 +12,9 @@ struct UpcomingMeeting: Identifiable, Equatable {
     let calendarColorHex: String
     let joinURL: URL?
     let location: String?
+    var notes: String? = nil
+    var isAllDay: Bool = false
+    var calendarName: String? = nil
 
     var calendarColor: Color {
         Self.parseHexColor(calendarColorHex) ?? .cyan
@@ -60,13 +63,19 @@ struct UpcomingMeeting: Identifiable, Equatable {
     }
 
     func formattedTimeRange() -> String {
+        if isAllDay {
+            let df = DateFormatter()
+            df.dateFormat = "MMM d"
+            return "All day · \(df.string(from: startDate))"
+        }
         let df = DateFormatter()
         df.dateFormat = UserDefaults.standard.bool(forKey: "nb.calendarUse24Hour") ? "H:mm" : "h:mm a"
         return "\(df.string(from: startDate)) – \(df.string(from: endDate))"
     }
 }
 
-/// Local macOS EventKit calendar monitor for the "Next Up" meeting wing and pre-flight Join/Mic/Mirror bar.
+/// Local macOS EventKit calendar controller with a persistent built-in fallback.
+/// Apple Calendar is used when connected; the built-in calendar is used otherwise.
 /// Never prompts for permission at launch — users connect explicitly from Settings.
 @MainActor
 @Observable
@@ -79,14 +88,33 @@ final class CalendarMeetingController {
     var showPreflightPill: Bool = false
 
     var onPreflightChanged: (() -> Void)?
+    var usingBuiltIn: Bool { forcedBuiltIn || !isAuthorized }
 
     @ObservationIgnored private let store = EKEventStore()
+    @ObservationIgnored private let forcedBuiltIn: Bool
+    @ObservationIgnored private let builtInFileURL: URL
+    @ObservationIgnored private let persistBuiltIn: Bool
+    @ObservationIgnored private var builtInEvents: [BuiltInCalendarEvent] = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var storeObserver: NSObjectProtocol?
 
-    init() {
-        checkAuthorizationStatus()
-        guard ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] != "1" else { return }
+    init(useBuiltInOnly: Bool = false, builtInFileURL: URL? = nil) {
+        self.forcedBuiltIn = useBuiltInOnly
+        let verify = ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] == "1"
+        self.builtInFileURL = builtInFileURL ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/NotchBuddy/built-in-calendar.json")
+        self.persistBuiltIn = builtInFileURL != nil || !verify
+        if persistBuiltIn { loadBuiltInEvents() }
+        if forcedBuiltIn {
+            isAuthorized = false
+            statusMessage = "Using built-in calendar. Connect Apple Calendar anytime to sync events."
+        } else {
+            checkAuthorizationStatus()
+        }
+        if forcedBuiltIn || !isAuthorized {
+            refresh()
+        }
+        guard !verify else { return }
         if isAuthorized {
             startMonitoring()
         }
@@ -102,6 +130,11 @@ final class CalendarMeetingController {
     }
 
     func checkAuthorizationStatus() {
+        if forcedBuiltIn {
+            isAuthorized = false
+            statusMessage = "Using built-in calendar. Connect Apple Calendar anytime to sync events."
+            return
+        }
         let status = EKEventStore.authorizationStatus(for: .event)
         switch status {
         case .fullAccess, .authorized:
@@ -109,16 +142,17 @@ final class CalendarMeetingController {
             statusMessage = "Calendar connected · upcoming meetings appear 10 min before start."
         case .denied, .restricted:
             isAuthorized = false
-            statusMessage = "Calendar access denied. Enable NotchBuddy in System Settings → Privacy & Security → Calendars."
+            statusMessage = "Apple Calendar access denied. Using built-in calendar. Enable NotchBuddy in System Settings → Privacy & Security → Calendars to sync."
         case .notDetermined, .writeOnly:
             isAuthorized = false
-            statusMessage = "Connect Apple Calendar for Next-Up meeting countdowns & 1-click Join."
+            statusMessage = "Using built-in calendar. Connect Apple Calendar for Next-Up meeting countdowns & 1-click Join."
         @unknown default:
             isAuthorized = false
         }
     }
 
     func requestAccess() {
+        guard !forcedBuiltIn else { return }
         store.requestFullAccessToEvents { @Sendable [weak self] granted, error in
             let failure = error?.localizedDescription
             Task { @MainActor [weak self] in
@@ -128,7 +162,8 @@ final class CalendarMeetingController {
                     self.startMonitoring()
                     if !self.isAuthorized { self.scheduleAuthorizationRecheck() }
                 } else if let failure {
-                    self.statusMessage = "Calendar access unavailable: \(failure)"
+                    self.statusMessage = "Calendar access unavailable: \(failure). Using built-in calendar."
+                    self.refresh()
                 }
             }
         }
@@ -190,21 +225,43 @@ final class CalendarMeetingController {
     }
 
     func refresh() {
+        if forcedBuiltIn {
+            isAuthorized = false
+        } else {
+            checkAuthorizationStatus()
+        }
         if ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY"] == "1", isAuthorized, !todayEvents.isEmpty { return }
-        checkAuthorizationStatus()
-        guard isAuthorized else {
-            imminentMeeting = nil
-            nextTodayMeeting = nil
-            todayEvents = []
+
+        let now = Date()
+        let storedLookAhead = UserDefaults.standard.integer(forKey: "nb.calendarLookAheadHours")
+        let lookAheadHours = storedLookAhead > 0 ? min(max(storedLookAhead, 1), 24) : 14
+        let endOfDay = Calendar.current.date(byAdding: .hour, value: lookAheadHours, to: now) ?? now.addingTimeInterval(Double(lookAheadHours) * 3600)
+
+        if usingBuiltIn {
+            let mapped = builtInEvents
+                .filter { $0.endDate > now && $0.startDate < endOfDay }
+                .sorted { $0.startDate < $1.startDate }
+                .map { ev in
+                    let join = Self.extractMeetingURL(url: nil, location: ev.location, notes: ev.notes)
+                    return UpcomingMeeting(
+                        id: ev.id,
+                        title: ev.title,
+                        startDate: ev.startDate,
+                        endDate: ev.endDate,
+                        calendarColorHex: "#FF453A",
+                        joinURL: join,
+                        location: ev.location.isEmpty ? nil : ev.location,
+                        notes: ev.notes.isEmpty ? nil : ev.notes,
+                        isAllDay: ev.isAllDay,
+                        calendarName: "Built-in"
+                    )
+                }
+            apply(mapped, now: now)
             return
         }
 
-        let now = Date()
         let lookback = now.addingTimeInterval(-45 * 60)
-        let storedLookAhead = UserDefaults.standard.integer(forKey: "nb.calendarLookAheadHours")
-        let lookAheadHours = storedLookAhead > 0 ? min(max(storedLookAhead, 1), 24) : 14
         let includeOngoing = UserDefaults.standard.object(forKey: "nb.calendarIncludeOngoing") as? Bool ?? true
-        let endOfDay = Calendar.current.date(byAdding: .hour, value: lookAheadHours, to: now) ?? now.addingTimeInterval(Double(lookAheadHours) * 3600)
         let predicate = store.predicateForEvents(withStart: lookback, end: endOfDay, calendars: nil)
         let events = store.events(matching: predicate)
             .filter { $0.endDate > now && $0.startDate < endOfDay && (includeOngoing || $0.startDate >= now) }
@@ -220,10 +277,16 @@ final class CalendarMeetingController {
                 endDate: ev.endDate,
                 calendarColorHex: hex,
                 joinURL: join,
-                location: ev.location
+                location: ev.location,
+                notes: ev.notes,
+                isAllDay: ev.isAllDay,
+                calendarName: ev.calendar.title
             )
         }
+        apply(mapped, now: now)
+    }
 
+    private func apply(_ mapped: [UpcomingMeeting], now: Date) {
         todayEvents = mapped
         nextTodayMeeting = mapped.first
 
@@ -247,6 +310,489 @@ final class CalendarMeetingController {
             return "- \(ev.formattedTimeRange()): \(ev.title)\(join)"
         }
         return "Apple Calendar (\(todayEvents.count) upcoming today):\n" + lines.joined(separator: "\n")
+    }
+
+    // MARK: - Built-in calendar persistence
+
+    private func loadBuiltInEvents() {
+        guard let data = try? Data(contentsOf: builtInFileURL),
+              let decoded = try? JSONDecoder().decode([BuiltInCalendarEvent].self, from: data) else { return }
+        builtInEvents = decoded
+    }
+
+    private func saveBuiltInEvents() {
+        guard persistBuiltIn else { return }
+        let dir = builtInFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let data = try? JSONEncoder().encode(builtInEvents) {
+            try? data.write(to: builtInFileURL, options: .atomic)
+        }
+    }
+
+    // MARK: - Buddy harness tool: manage_calendar
+
+    private func appleEvent(matching query: String, id: String, now: Date) -> EKEvent? {
+        if !id.isEmpty, let byID = store.event(withIdentifier: id) { return byID }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return nil }
+        let start = now.addingTimeInterval(-2 * 86400)
+        let end = now.addingTimeInterval(120 * 86400)
+        let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+            .sorted { abs($0.startDate.timeIntervalSince(now)) < abs($1.startDate.timeIntervalSince(now)) }
+        let lower = q.lowercased()
+        return events.first { ($0.title ?? "").lowercased() == lower }
+            ?? events.first { ($0.title ?? "").lowercased().contains(lower) }
+    }
+
+    private func builtInEvent(matching query: String, id: String, now: Date) -> BuiltInCalendarEvent? {
+        if !id.isEmpty, let byID = builtInEvents.first(where: { $0.id.lowercased() == id.lowercased() }) { return byID }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return nil }
+        let sorted = builtInEvents.sorted { abs($0.startDate.timeIntervalSince(now)) < abs($1.startDate.timeIntervalSince(now)) }
+        return sorted.first(where: { $0.title.lowercased() == q })
+            ?? sorted.first(where: { $0.title.lowercased().contains(q) })
+    }
+
+    private func appleCalendar(named name: String) -> EKCalendar? {
+        let calendars = store.calendars(for: .event)
+        return calendars.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+            ?? calendars.first { $0.calendarIdentifier == name }
+    }
+
+    private func combine(day: Date, time: (hour: Int, minute: Int)) -> Date {
+        let cal = Calendar.current
+        return cal.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: day) ?? day
+    }
+
+    private func eventListLine(id: String, title: String, start: Date, end: Date, isAllDay: Bool, location: String?, notes: String?, source: String) -> String {
+        var parts: [String] = [OrganizerDateParser.formatRange(start: start, end: end, isAllDay: isAllDay)]
+        if let location, !location.isEmpty { parts.append("location: \(location)") }
+        if let notes, !notes.isEmpty { parts.append("notes: \(String(notes.prefix(120)))") }
+        if !source.isEmpty { parts.append(source) }
+        return "- [id: \(id)] \(title) — \(parts.joined(separator: " · "))"
+    }
+
+    /// Unified `manage_calendar` handler. Uses Apple Calendar when connected, else the built-in calendar.
+    func handleTool(arguments args: [String: String], now: Date = Date()) -> ToolExecutionResult {
+        checkAuthorizationStatus()
+        let useApple = !forcedBuiltIn && isAuthorized
+        let action = OrganizerArgs.clean(args["action"]).lowercased()
+        let cleanID = OrganizerArgs.clean(args["id"])
+        let titleArg = OrganizerArgs.clean(args["title"]).nilIfEmpty
+            ?? OrganizerArgs.clean(args["name"]).nilIfEmpty
+            ?? OrganizerArgs.clean(args["event"]).nilIfEmpty
+        let explicitTarget = OrganizerArgs.clean(args["match"]).nilIfEmpty
+            ?? OrganizerArgs.clean(args["query"]).nilIfEmpty
+            ?? OrganizerArgs.clean(args["current_title"]).nilIfEmpty
+        let newTitleArg = OrganizerArgs.clean(args["new_title"]).nilIfEmpty
+        let targetQuery = cleanID.isEmpty ? (explicitTarget ?? titleArg ?? "") : cleanID
+
+        func failure(_ message: String) -> ToolExecutionResult {
+            ToolExecutionResult(
+                output: "Calendar error: \(message)",
+                event: ToolEvent(toolName: "manage_calendar", summary: message, succeeded: false)
+            )
+        }
+        func success(_ output: String, _ summary: String) -> ToolExecutionResult {
+            ToolExecutionResult(output: output, event: ToolEvent(toolName: "manage_calendar", summary: summary, succeeded: true))
+        }
+
+        switch action {
+        case "list", "open":
+            let start = now.addingTimeInterval(-86400)
+            let end = now.addingTimeInterval(30 * 86400)
+            if useApple {
+                let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+                    .filter { $0.endDate > start && $0.startDate < end }
+                    .sorted { $0.startDate < $1.startDate }
+                    .prefix(30)
+                if events.isEmpty { return success("Apple Calendar has no events in the next 30 days.", "Listed calendar events (0)") }
+                let lines = events.map { ev in
+                    eventListLine(
+                        id: ev.eventIdentifier ?? "",
+                        title: ev.title ?? "Untitled Event",
+                        start: ev.startDate,
+                        end: ev.endDate,
+                        isAllDay: ev.isAllDay,
+                        location: ev.location,
+                        notes: ev.notes,
+                        source: ev.calendar.title
+                    )
+                }
+                return success("Apple Calendar — \(events.count) event\(events.count == 1 ? "" : "s") in the next 30 days:\n" + lines.joined(separator: "\n"), "Listed calendar events (\(events.count))")
+            }
+            let events = builtInEvents
+                .filter { $0.endDate > start && $0.startDate < end }
+                .sorted { $0.startDate < $1.startDate }
+                .prefix(30)
+            if events.isEmpty { return success("The built-in calendar has no events in the next 30 days. Ask me to add one.", "Listed calendar events (0)") }
+            let lines = events.map { ev in
+                eventListLine(id: ev.id, title: ev.title, start: ev.startDate, end: ev.endDate, isAllDay: ev.isAllDay, location: ev.location, notes: ev.notes, source: "Built-in")
+            }
+            return success("Built-in calendar — \(events.count) event\(events.count == 1 ? "" : "s") in the next 30 days:\n" + lines.joined(separator: "\n"), "Listed built-in events (\(events.count))")
+
+        case "create", "add", "new":
+            guard let title = titleArg else { return failure("Title is required.") }
+            let dateRaw = args["start_date"] ?? args["date"] ?? args["start"] ?? args["when"]
+            let timeRaw = args["start_time"] ?? args["time"]
+            let hasStartInput = !OrganizerArgs.clean(dateRaw).isEmpty || !OrganizerArgs.clean(timeRaw).isEmpty
+            guard hasStartInput, let parsedStart = OrganizerDateParser.parseDateTime(dateRaw: dateRaw, timeRaw: timeRaw, now: now) else {
+                return failure("Start is required. Use date=YYYY-MM-DD or today/tomorrow/weekday and time=HH:MM or 9:30 AM.")
+            }
+            let forcedAllDay = OrganizerArgs.bool(args["all_day"]) == true
+            let isAllDay = forcedAllDay || !parsedStart.hasTime
+            let cal = Calendar.current
+            let startDate: Date = isAllDay ? cal.startOfDay(for: parsedStart.date) : parsedStart.date
+            let durationMinutes = OrganizerArgs.int(args["duration_minutes"]) ?? OrganizerArgs.int(args["duration"])
+            var endDate: Date
+            let endRaw = OrganizerArgs.clean(args["end"]).nilIfEmpty
+            let endDateRaw = OrganizerArgs.clean(args["end_date"]).nilIfEmpty
+            let endTimeRaw = OrganizerArgs.clean(args["end_time"]).nilIfEmpty
+
+            if isAllDay {
+                if let endDateRaw, let parsedEndDay = OrganizerDateParser.parseDay(endDateRaw, now: now, calendar: cal) {
+                    let endDay = cal.startOfDay(for: parsedEndDay)
+                    endDate = cal.date(byAdding: .day, value: 1, to: endDay) ?? endDay.addingTimeInterval(86400)
+                } else {
+                    endDate = cal.date(byAdding: .day, value: 1, to: startDate) ?? startDate.addingTimeInterval(86400)
+                }
+                if endDate <= startDate { endDate = cal.date(byAdding: .day, value: 1, to: startDate) ?? startDate.addingTimeInterval(86400) }
+            } else if let endRaw {
+                if let endTimeOnly = OrganizerDateParser.parseTime(endRaw),
+                   OrganizerDateParser.parseDay(partialDatePrefix(endRaw), now: now, calendar: cal) == nil {
+                    endDate = combine(day: startDate, time: endTimeOnly)
+                } else {
+                    guard let parsedEnd = OrganizerDateParser.parseDateTime(dateRaw: endRaw, timeRaw: nil, now: now, calendar: cal) else {
+                        return failure("Could not understand end '\(endRaw)'. Use end_time=HH:MM, end_date=YYYY-MM-DD, or duration_minutes.")
+                    }
+                    endDate = parsedEnd.date
+                    if !parsedEnd.hasTime {
+                        // Date-only end: keep the same start time as the event.
+                        let startComps = cal.dateComponents([.hour, .minute], from: startDate)
+                        endDate = combine(day: parsedEnd.date, time: (startComps.hour ?? 9, startComps.minute ?? 0))
+                    }
+                }
+                if endDate <= startDate {
+                    endDate = cal.date(byAdding: .day, value: 1, to: endDate) ?? endDate.addingTimeInterval(86400)
+                }
+            } else if let endDateRaw, let endDay = OrganizerDateParser.parseDay(endDateRaw, now: now, calendar: cal) {
+                if let endTimeRaw, let t = OrganizerDateParser.parseTime(endTimeRaw) {
+                    endDate = combine(day: endDay, time: t)
+                } else {
+                    let startComps = cal.dateComponents([.hour, .minute], from: startDate)
+                    endDate = combine(day: endDay, time: (startComps.hour ?? 9, startComps.minute ?? 0))
+                }
+                if endDate <= startDate { endDate = cal.date(byAdding: .day, value: 1, to: endDate) ?? endDate.addingTimeInterval(86400) }
+            } else if let endTimeRaw, let t = OrganizerDateParser.parseTime(endTimeRaw) {
+                endDate = combine(day: startDate, time: t)
+                if endDate <= startDate { endDate = cal.date(byAdding: .day, value: 1, to: endDate) ?? endDate.addingTimeInterval(86400) }
+            } else {
+                let minutes = max(1, min(durationMinutes ?? 60, 7 * 24 * 60))
+                endDate = startDate.addingTimeInterval(Double(minutes) * 60)
+            }
+            guard endDate > startDate else { return failure("End time must be after the start time.") }
+            let notes = OrganizerArgs.clean(args["notes"]).nilIfEmpty ?? OrganizerArgs.clean(args["note"])
+            let location = OrganizerArgs.clean(args["location"]).nilIfEmpty ?? OrganizerArgs.clean(args["where"])
+            let requestedCalendar = OrganizerArgs.clean(args["calendar"]).nilIfEmpty ?? OrganizerArgs.clean(args["calendar_name"]).nilIfEmpty
+
+            if useApple {
+                let calendar: EKCalendar?
+                if let requestedCalendar {
+                    guard let matched = appleCalendar(named: requestedCalendar) else {
+                        return failure("No Apple Calendar named '\(requestedCalendar)'. Omit calendar to use the default calendar.")
+                    }
+                    calendar = matched
+                } else {
+                    calendar = store.defaultCalendarForNewEvents
+                }
+                guard let targetCalendar = calendar else { return failure("No Apple Calendar is available to save to.") }
+                let ev = EKEvent(eventStore: store)
+                ev.title = title
+                ev.startDate = startDate
+                ev.endDate = endDate
+                ev.isAllDay = isAllDay
+                ev.notes = notes.nilIfEmpty
+                ev.location = location.nilIfEmpty
+                ev.calendar = targetCalendar
+                do {
+                    try store.save(ev, span: .thisEvent, commit: true)
+                    refresh()
+                    let identifier = ev.eventIdentifier ?? ""
+                    let range = OrganizerDateParser.formatRange(start: startDate, end: endDate, isAllDay: isAllDay)
+                    let tail = notes.isEmpty ? "" : ", notes: \(notes)"
+                    return success("Added event '\(title)' to Apple Calendar (\(targetCalendar.title)) — id: \(identifier), \(range), location: \(location.isEmpty ? "none" : location)\(tail).", "Added event \"\(title)\"")
+                } catch {
+                    return failure("Could not save to Apple Calendar: \(error.localizedDescription)")
+                }
+            }
+
+            let event = BuiltInCalendarEvent(
+                title: title,
+                startDate: startDate,
+                endDate: endDate,
+                notes: notes,
+                location: location,
+                isAllDay: isAllDay,
+                createdAt: now
+            )
+            builtInEvents.append(event)
+            saveBuiltInEvents()
+            refresh()
+            let range = OrganizerDateParser.formatRange(start: startDate, end: endDate, isAllDay: isAllDay)
+            let tail = notes.isEmpty ? "" : ", notes: \(notes)"
+            let calNote = requestedCalendar.map { ", calendar: \($0)" } ?? ""
+            return success("Added event '\(title)' to the built-in calendar — id: \(event.id), \(range), location: \(location.isEmpty ? "none" : location)\(calNote)\(tail).", "Added built-in event \"\(title)\"")
+
+        case "update", "edit", "change", "move", "reschedule", "rename":
+            guard !targetQuery.isEmpty else { return failure("Give an event id, title, match, or query to update.") }
+            let titleCandidate: String? = {
+                if let newTitleArg { return newTitleArg }
+                if !cleanID.isEmpty || explicitTarget != nil { return titleArg }
+                return nil
+            }()
+            let cal = Calendar.current
+            let hasStartDate = !OrganizerArgs.clean(args["start_date"] ?? args["date"] ?? args["start"] ?? args["when"]).isEmpty
+            let hasStartTime = !OrganizerArgs.clean(args["start_time"] ?? args["time"]).isEmpty
+            let hasEndInput = !OrganizerArgs.clean(args["end"] ?? args["end_date"] ?? args["end_time"]).isEmpty
+            let hasDuration = OrganizerArgs.int(args["duration_minutes"] ?? args["duration"]) != nil
+            let hasNotes = args["notes"] != nil || args["note"] != nil
+            let hasLocation = args["location"] != nil || args["where"] != nil
+            let hasAllDay = OrganizerArgs.bool(args["all_day"]) != nil
+            let requestedCalendar = OrganizerArgs.clean(args["calendar"]).nilIfEmpty ?? OrganizerArgs.clean(args["calendar_name"]).nilIfEmpty
+            guard titleCandidate != nil || hasStartDate || hasStartTime || hasEndInput || hasDuration || hasNotes || hasLocation || hasAllDay || requestedCalendar != nil else {
+                return failure("No changes supplied. Add title/new_title, date, time, end_time, duration_minutes, notes, location, calendar, or all_day.")
+            }
+
+            if useApple {
+                guard let ev = appleEvent(matching: targetQuery, id: cleanID, now: now) else {
+                    return failure("No Apple Calendar event matches '\(targetQuery)'. Use action=list to see upcoming events and ids.")
+                }
+                let oldStart = ev.startDate ?? now
+                let oldEnd = ev.endDate ?? oldStart.addingTimeInterval(3600)
+                let oldDuration = max(60, oldEnd.timeIntervalSince(oldStart))
+                if let requestedCalendar {
+                    guard let matched = appleCalendar(named: requestedCalendar) else { return failure("No Apple Calendar named '\(requestedCalendar)'.") }
+                    ev.calendar = matched
+                }
+                if let titleCandidate { ev.title = titleCandidate }
+                if let notes = args["notes"] ?? args["note"] { ev.notes = notes.nilIfEmpty }
+                if let location = args["location"] ?? args["where"] { ev.location = location.nilIfEmpty }
+                if let allDay = OrganizerArgs.bool(args["all_day"]) { ev.isAllDay = allDay }
+                var newStart = oldStart
+                var newEnd = oldEnd
+                if !hasStartDate && !hasStartTime && !hasEndInput && !hasDuration {
+                    if let allDay = OrganizerArgs.bool(args["all_day"]), allDay {
+                        newStart = cal.startOfDay(for: oldStart)
+                        newEnd = cal.date(byAdding: .day, value: 1, to: newStart) ?? newStart.addingTimeInterval(86400)
+                        ev.isAllDay = true
+                    } else if let allDay = OrganizerArgs.bool(args["all_day"]), !allDay {
+                        ev.isAllDay = false
+                        newStart = cal.date(byAdding: .hour, value: 9, to: cal.startOfDay(for: oldStart)) ?? oldStart
+                        newEnd = newStart.addingTimeInterval(max(oldDuration, 3600))
+                    }
+                } else {
+                    let startRaw = args["start_date"] ?? args["date"] ?? args["start"] ?? args["when"]
+                    let timeRaw = args["start_time"] ?? args["time"]
+                    let explicitAllDay = OrganizerArgs.bool(args["all_day"])
+                    if let startRaw = OrganizerArgs.clean(startRaw).nilIfEmpty {
+                        if let timeOnly = OrganizerDateParser.parseTime(startRaw), OrganizerDateParser.parseDay(partialDatePrefix(startRaw), now: now, calendar: cal) == nil {
+                            newStart = combine(day: oldStart, time: timeOnly)
+                        } else if let parsed = OrganizerDateParser.parseDateTime(dateRaw: startRaw, timeRaw: timeRaw, now: now, calendar: cal) {
+                            if parsed.hasTime {
+                                newStart = parsed.date
+                            } else {
+                                let comps = cal.dateComponents([.hour, .minute], from: oldStart)
+                                newStart = combine(day: parsed.date, time: (comps.hour ?? 9, comps.minute ?? 0))
+                            }
+                        } else {
+                            return failure("Could not understand start date/time '\(startRaw) \(timeRaw ?? "")'.")
+                        }
+                    } else if let timeRaw = OrganizerArgs.clean(timeRaw).nilIfEmpty {
+                        guard let t = OrganizerDateParser.parseTime(timeRaw) else { return failure("Could not understand start time '\(timeRaw)'.") }
+                        newStart = combine(day: oldStart, time: t)
+                    }
+                    if let explicitAllDay {
+                        ev.isAllDay = explicitAllDay
+                        if explicitAllDay {
+                            newStart = cal.startOfDay(for: newStart)
+                            newEnd = cal.date(byAdding: .day, value: 1, to: newStart) ?? newStart.addingTimeInterval(86400)
+                        }
+                    }
+                    if !(ev.isAllDay) {
+                        let computed = computedEnd(start: newStart, oldStart: oldStart, oldEnd: oldEnd, args: args, now: now, calendar: cal)
+                        if let computed {
+                            newEnd = computed
+                        } else if let error = endParseError(args: args, start: newStart, now: now, calendar: cal) {
+                            return failure(error)
+                        } else {
+                            newEnd = newStart.addingTimeInterval(oldDuration)
+                        }
+                    }
+                }
+                if newEnd <= newStart { newEnd = newStart.addingTimeInterval(max(60, oldDuration)) }
+                ev.startDate = newStart
+                ev.endDate = newEnd
+                do {
+                    try store.save(ev, span: .thisEvent, commit: true)
+                    refresh()
+                    let finalTitle = ev.title ?? titleCandidate ?? targetQuery
+                    let range = OrganizerDateParser.formatRange(start: newStart, end: newEnd, isAllDay: ev.isAllDay)
+                    return success("Updated event '\(finalTitle)' in Apple Calendar (id: \(ev.eventIdentifier ?? "")) — \(range), location: \(ev.location ?? "none")\(ev.notes?.isEmpty == false ? ", notes: \(ev.notes!)" : "").", "Updated event \"\(finalTitle)\"")
+                } catch {
+                    return failure("Could not update Apple Calendar event: \(error.localizedDescription)")
+                }
+            }
+
+            guard let idx = builtInEvents.firstIndex(where: { event in
+                let q = targetQuery.lowercased()
+                return event.id.lowercased() == q || event.title.lowercased() == q || event.title.lowercased().contains(q)
+            }) else {
+                return failure("No built-in calendar event matches '\(targetQuery)'. Use action=list to see upcoming events and ids.")
+            }
+            var ev = builtInEvents[idx]
+            if let titleCandidate { ev.title = titleCandidate }
+            if let notes = args["notes"] ?? args["note"] { ev.notes = notes }
+            if let location = args["location"] ?? args["where"] { ev.location = location }
+            let oldStart = ev.startDate
+            let oldEnd = ev.endDate
+            let oldDuration = max(60, oldEnd.timeIntervalSince(oldStart))
+            let startRaw = args["start_date"] ?? args["date"] ?? args["start"] ?? args["when"]
+            let timeRaw = args["start_time"] ?? args["time"]
+            if let startRaw = OrganizerArgs.clean(startRaw).nilIfEmpty {
+                if let timeOnly = OrganizerDateParser.parseTime(startRaw), OrganizerDateParser.parseDay(partialDatePrefix(startRaw), now: now, calendar: cal) == nil {
+                    ev.startDate = combine(day: oldStart, time: timeOnly)
+                    ev.isAllDay = false
+                } else if let parsed = OrganizerDateParser.parseDateTime(dateRaw: startRaw, timeRaw: timeRaw, now: now, calendar: cal) {
+                    if parsed.hasTime {
+                        ev.startDate = parsed.date
+                        ev.isAllDay = false
+                    } else {
+                        let comps = cal.dateComponents([.hour, .minute], from: oldStart)
+                        ev.startDate = combine(day: parsed.date, time: (comps.hour ?? 9, comps.minute ?? 0))
+                    }
+                } else {
+                    return failure("Could not understand start date/time '\(startRaw) \(timeRaw ?? "")'.")
+                }
+            } else if let timeRaw = OrganizerArgs.clean(timeRaw).nilIfEmpty {
+                guard let t = OrganizerDateParser.parseTime(timeRaw) else { return failure("Could not understand start time '\(timeRaw)'.") }
+                ev.startDate = combine(day: oldStart, time: t)
+                ev.isAllDay = false
+            }
+            if let allDay = OrganizerArgs.bool(args["all_day"]) {
+                ev.isAllDay = allDay
+                if allDay {
+                    ev.startDate = cal.startOfDay(for: ev.startDate)
+                    ev.endDate = cal.date(byAdding: .day, value: 1, to: ev.startDate) ?? ev.startDate.addingTimeInterval(86400)
+                }
+            }
+            if !ev.isAllDay {
+                if let computed = computedEnd(start: ev.startDate, oldStart: oldStart, oldEnd: oldEnd, args: args, now: now, calendar: cal) {
+                    ev.endDate = computed
+                } else if let error = endParseError(args: args, start: ev.startDate, now: now, calendar: cal) {
+                    return failure(error)
+                } else {
+                    ev.endDate = ev.startDate.addingTimeInterval(oldDuration)
+                }
+            }
+            if ev.endDate <= ev.startDate { ev.endDate = ev.startDate.addingTimeInterval(max(3600, oldDuration)) }
+            builtInEvents[idx] = ev
+            saveBuiltInEvents()
+            refresh()
+            let range = OrganizerDateParser.formatRange(start: ev.startDate, end: ev.endDate, isAllDay: ev.isAllDay)
+            return success("Updated built-in event '\(ev.title)' — id: \(ev.id), \(range), location: \(ev.location.isEmpty ? "none" : ev.location)\(ev.notes.isEmpty ? "" : ", notes: \(ev.notes)").", "Updated built-in event \"\(ev.title)\"")
+
+        case "delete", "remove":
+            guard !targetQuery.isEmpty else { return failure("Give an event id, title, match, or query to delete.") }
+            if useApple {
+                guard let ev = appleEvent(matching: targetQuery, id: cleanID, now: now) else {
+                    return failure("No Apple Calendar event matches '\(targetQuery)'.")
+                }
+                let title = ev.title ?? targetQuery
+                do {
+                    try store.remove(ev, span: .thisEvent, commit: true)
+                    refresh()
+                    return success("Deleted event '\(title)' from Apple Calendar.", "Deleted event \"\(title)\"")
+                } catch {
+                    return failure("Could not delete Apple Calendar event: \(error.localizedDescription)")
+                }
+            }
+            guard let idx = builtInEvents.firstIndex(where: { event in
+                let q = targetQuery.lowercased()
+                return event.id.lowercased() == q || event.title.lowercased() == q || event.title.lowercased().contains(q)
+            }) else { return failure("No built-in calendar event matches '\(targetQuery)'.") }
+            let title = builtInEvents.remove(at: idx).title
+            saveBuiltInEvents()
+            refresh()
+            return success("Deleted built-in event '\(title)'.", "Deleted event \"\(title)\"")
+
+        default:
+            return failure("Unknown action '\(action)'. Use list, create, update, or delete.")
+        }
+    }
+
+    private func partialDatePrefix(_ raw: String) -> String {
+        // If raw is only a clock time, this returns an empty string so parseDay does not treat it as a date.
+        OrganizerDateParser.parseTime(raw) != nil ? "" : raw
+    }
+
+    private func computedEnd(start: Date, oldStart: Date, oldEnd: Date, args: [String: String], now: Date, calendar: Calendar) -> Date? {
+        let duration = OrganizerArgs.int(args["duration_minutes"] ?? args["duration"])
+        let endRaw = OrganizerArgs.clean(args["end"]).nilIfEmpty
+        let endDateRaw = OrganizerArgs.clean(args["end_date"]).nilIfEmpty
+        let endTimeRaw = OrganizerArgs.clean(args["end_time"]).nilIfEmpty
+        if let endRaw {
+            if let t = OrganizerDateParser.parseTime(endRaw), endDateRaw == nil, endTimeRaw == nil {
+                var d = combine(day: start, time: t)
+                if d <= start { d = calendar.date(byAdding: .day, value: 1, to: d) ?? d.addingTimeInterval(86400) }
+                return d
+            }
+            if let parsed = OrganizerDateParser.parseDateTime(dateRaw: endRaw, timeRaw: nil, now: now, calendar: calendar) {
+                var d = parsed.date
+                if !parsed.hasTime {
+                    let comps = calendar.dateComponents([.hour, .minute], from: start)
+                    d = combine(day: parsed.date, time: (comps.hour ?? 9, comps.minute ?? 0))
+                }
+                if d <= start { d = calendar.date(byAdding: .day, value: 1, to: d) ?? d.addingTimeInterval(86400) }
+                return d
+            }
+            return nil
+        }
+        if endDateRaw != nil || endTimeRaw != nil {
+            if let endDateRaw, let endDay = OrganizerDateParser.parseDay(endDateRaw, now: now, calendar: calendar) {
+                if let endTimeRaw, let t = OrganizerDateParser.parseTime(endTimeRaw) {
+                    var d = combine(day: endDay, time: t)
+                    if d <= start { d = calendar.date(byAdding: .day, value: 1, to: d) ?? d.addingTimeInterval(86400) }
+                    return d
+                }
+                let startComps = calendar.dateComponents([.hour, .minute], from: start)
+                let time = (startComps.hour ?? 9, startComps.minute ?? 0)
+                var d = combine(day: endDay, time: time)
+                if d <= start {
+                    d = calendar.date(byAdding: .day, value: 1, to: d) ?? d.addingTimeInterval(86400)
+                }
+                return d
+            }
+            if let endTimeRaw, let t = OrganizerDateParser.parseTime(endTimeRaw) {
+                var d = combine(day: start, time: t)
+                if d <= start { d = calendar.date(byAdding: .day, value: 1, to: d) ?? d.addingTimeInterval(86400) }
+                return d
+            }
+        }
+        if let duration {
+            let minutes = max(1, min(duration, 7 * 24 * 60))
+            return start.addingTimeInterval(Double(minutes) * 60)
+        }
+        return nil
+    }
+
+    private func endParseError(args: [String: String], start: Date, now: Date, calendar: Calendar) -> String? {
+        let endRaw = OrganizerArgs.clean(args["end"]).nilIfEmpty
+        let endDateRaw = OrganizerArgs.clean(args["end_date"]).nilIfEmpty
+        let endTimeRaw = OrganizerArgs.clean(args["end_time"]).nilIfEmpty
+        if endRaw != nil || endDateRaw != nil || endTimeRaw != nil {
+            return "Could not understand the new end time. Use end_time=HH:MM, end_date=YYYY-MM-DD, or duration_minutes."
+        }
+        return nil
     }
 
     // MARK: - Meeting Link & Color Extraction

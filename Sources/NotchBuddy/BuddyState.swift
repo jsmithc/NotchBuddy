@@ -316,40 +316,8 @@ final class BuddyState {
 
     func buildConnectedOpenAIToolSchemas() -> [[String: Any]] {
         var schemas: [[String: Any]] = []
-        if calendar.isAuthorized {
-            schemas.append([
-                "type": "function",
-                "function": [
-                    "name": "get_calendar_events",
-                    "description": "Get the user's upcoming Apple Calendar events for today, including times and meeting join links.",
-                    "parameters": ["type": "object", "properties": [:], "required": []]
-                ]
-            ])
-        }
-        if reminders.isAuthorized {
-            schemas.append([
-                "type": "function",
-                "function": [
-                    "name": "list_reminders",
-                    "description": "List the user's open Apple Reminders with due dates and list names.",
-                    "parameters": ["type": "object", "properties": [:], "required": []]
-                ]
-            ])
-            schemas.append([
-                "type": "function",
-                "function": [
-                    "name": "add_reminder",
-                    "description": "Create a new Apple Reminder for the user.",
-                    "parameters": [
-                        "type": "object",
-                        "properties": [
-                            "title": ["type": "string", "description": "Title of the reminder to add"]
-                        ],
-                        "required": ["title"]
-                    ]
-                ]
-            ])
-        }
+        // Calendar and reminders are always available through manage_calendar and
+        // manage_reminders (Apple apps when connected, built-in storage otherwise).
         if !connections.gmailAccounts.filter(\.enabled).isEmpty {
             schemas.append([
                 "type": "function",
@@ -386,23 +354,26 @@ final class BuddyState {
 
     func executeConnectedTool(name: String, arguments: [String: String]) async -> ToolExecutionResult? {
         switch name {
+        case "manage_reminders":
+            return await reminders.handleTool(arguments: arguments)
+
+        case "manage_calendar":
+            return calendar.handleTool(arguments: arguments)
+
+        case "manage_app":
+            return await AppControlTools.handle(arguments: arguments)
+
+        // Legacy connected tool names stay callable for old prompts and slash commands.
         case "get_calendar_events":
-            calendar.refresh()
-            let text = calendar.summaryForBrief()
-            let out = text.isEmpty ? "Apple Calendar is not connected yet. Connect it in Customize → Connections." : text
-            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Checked Calendar", succeeded: calendar.isAuthorized))
+            return calendar.handleTool(arguments: ["action": "list"])
 
         case "list_reminders":
-            _ = await reminders.fetchOpenReminders()
-            let text = reminders.summaryForBrief()
-            let out = text.isEmpty ? "Apple Reminders is not connected yet. Connect it in Customize → Connections." : text
-            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: "Listed Reminders (\(reminders.incompleteCount))", succeeded: reminders.isAuthorized))
+            return await reminders.handleTool(arguments: ["action": "list"])
 
         case "add_reminder":
-            let title = arguments["title"] ?? ""
-            let ok = reminders.addReminder(title: title)
-            let out = ok ? "Added reminder '\(title)' to Apple Reminders." : "Could not add reminder (connect Apple Reminders in Customize → Connections)."
-            return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: ok ? "Added reminder" : "Reminder failed", succeeded: ok))
+            var args = arguments
+            args["action"] = "create"
+            return await reminders.handleTool(arguments: args)
 
         case "check_gmail":
             await connections.refreshAllGmail()

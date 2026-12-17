@@ -58,14 +58,15 @@ struct CalendarRemindersTabView: View {
             }
 
             if !state.calendar.isAuthorized {
-                connectPrompt(
+                connectBanner(
                     message: state.calendar.statusMessage,
                     connectTitle: "Connect Calendar",
                     onConnect: { state.calendar.requestAccess() },
                     onSettings: { state.calendar.openCalendarSettings() }
                 )
-            } else if state.calendar.todayEvents.isEmpty {
-                emptyNote("No upcoming events today.")
+            }
+            if state.calendar.todayEvents.isEmpty {
+                emptyNote(state.calendar.isAuthorized ? "No upcoming events today." : "No built-in events soon. Ask Buddy to add one.")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
@@ -121,66 +122,65 @@ struct CalendarRemindersTabView: View {
             }
 
             if !state.reminders.isAuthorized {
-                connectPrompt(
+                connectBanner(
                     message: state.reminders.statusMessage,
                     connectTitle: "Connect Reminders",
                     onConnect: { state.reminders.requestAccess() },
                     onSettings: { state.reminders.openRemindersSettings() }
                 )
+            }
+            HStack(spacing: 6) {
+                TextField(state.reminders.isAuthorized ? "New reminder…" : "New built-in reminder…", text: $newReminderTitle)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .focused($reminderFieldFocused)
+                    .onSubmit { submitNewReminder() }
+                Button { submitNewReminder() } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(newReminderTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+
+            if state.reminders.reminders.isEmpty {
+                emptyNote(state.reminders.isAuthorized ? "All reminders complete." : "No built-in reminders yet.")
             } else {
-                HStack(spacing: 6) {
-                    TextField("New reminder…", text: $newReminderTitle)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11))
-                        .focused($reminderFieldFocused)
-                        .onSubmit { submitNewReminder() }
-                    Button { submitNewReminder() } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(accent)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(newReminderTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-
-                if state.reminders.reminders.isEmpty {
-                    emptyNote("All reminders complete.")
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(state.reminders.reminders) { item in
-                                HStack(spacing: 7) {
-                                    Button { state.reminders.toggleComplete(id: item.id) } label: {
-                                        Image(systemName: "circle")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(.orange)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Mark complete")
-
-                                    Text(item.title)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.92))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    if state.prefs.calendarShowReminderDue, let due = item.dueBadge {
-                                        Text(due)
-                                            .font(.system(size: 9, weight: .semibold))
-                                            .foregroundStyle(item.isOverdue ? .red : .white.opacity(0.55))
-                                    }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(state.reminders.reminders) { item in
+                            HStack(spacing: 7) {
+                                Button { state.reminders.toggleComplete(id: item.id) } label: {
+                                    Image(systemName: "circle")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.orange)
                                 }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, state.prefs.calendarDenseRows ? 3 : 4.5)
-                                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                                .buttonStyle(.plain)
+                                .help("Mark complete")
+
+                                Text(item.title)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if state.prefs.calendarShowReminderDue, let due = item.dueBadge {
+                                    Text(due)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(item.isOverdue ? .red : .white.opacity(0.55))
+                                }
                             }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, state.prefs.calendarDenseRows ? 3 : 4.5)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .padding(.vertical, 1)
                     }
-                    .scrollIndicators(.hidden)
+                    .padding(.vertical, 1)
                 }
+                .scrollIndicators(.hidden)
             }
         }
         .padding(9)
@@ -220,28 +220,32 @@ struct CalendarRemindersTabView: View {
         }
     }
 
-    private func connectPrompt(
+    private func connectBanner(
         message: String,
         connectTitle: String,
         onConnect: @escaping () -> Void,
         onSettings: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(message)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.58))
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Button(connectTitle, action: onConnect)
                     .buttonStyle(.borderedProminent)
                     .tint(accent)
-                    .controlSize(.small)
-                Button("Privacy Settings", action: onSettings)
+                    .controlSize(.mini)
+                Button("Settings", action: onSettings)
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .controlSize(.mini)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func emptyNote(_ text: String) -> some View {

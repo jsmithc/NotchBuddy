@@ -127,6 +127,32 @@ import SwiftUI
             let chatNames = Set(AgentTools.openAIToolsSchema(for: .assistant).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
             precondition(["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write", "capture_screen", "manage_automations"].allSatisfy(coderNames.contains))
             precondition(chatNames.contains("capture_screen") && chatNames.contains("manage_automations") && !chatNames.contains("run_shell"))
+            // Assistant mode naming + always-available organizer/app tools in every persona.
+            precondition(AgentPersona.assistant.rawValue == "Assistant")
+            precondition(AgentPersona.allCases.map(\.rawValue) == ["Assistant", "Coder", "Concise"])
+            precondition((try? JSONDecoder().decode(AgentPersona.self, from: Data("\"Chat\"".utf8))) == .assistant)
+            let organizerTools: Set<String> = ["manage_reminders", "manage_calendar", "manage_app"]
+            precondition(organizerTools.allSatisfy(chatNames.contains) && organizerTools.allSatisfy(coderNames.contains))
+            for persona in AgentPersona.allCases {
+                let names = Set(AgentTools.openAIToolsSchema(for: persona).compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+                precondition(organizerTools.allSatisfy(names.contains), "Missing organizer tools for \(persona.rawValue)")
+            }
+            let assistantPrompt = PromptBuilder.systemPrompt(persona: .assistant, tier: .large, isLocalOrCluster: false, currentDateString: "test")
+            precondition(assistantPrompt.contains("Assistant mode") && organizerTools.allSatisfy(assistantPrompt.contains))
+            let xmlPrompt = PromptBuilder.systemPrompt(persona: .assistant, tier: .small, isLocalOrCluster: true, currentDateString: "test", useXMLToolFallback: true)
+            precondition(organizerTools.allSatisfy(xmlPrompt.contains))
+            let xmlOrganizerCalls = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_reminders","arguments":{"action":"create","title":"Call mom","date":"tomorrow","time":"18:00"}}</tool_call>"#)
+            precondition(xmlOrganizerCalls.count == 1 && xmlOrganizerCalls[0].name == "manage_reminders")
+            let fallbackNote = AgentTools.connectedToolsPromptNote(from: nil)
+            precondition(organizerTools.allSatisfy(fallbackNote.contains))
+            // Shared date/time parsing for reminders and calendar tools.
+            let fixedNow = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 10, minute: 0))!
+            let parsedDue = OrganizerDateParser.parseDateTime(dateRaw: "2026-12-18", timeRaw: "15:30", now: fixedNow)
+            precondition(parsedDue?.hasTime == true && Calendar.current.component(.hour, from: parsedDue!.date) == 15 && Calendar.current.component(.minute, from: parsedDue!.date) == 30)
+            let naturalDue = OrganizerDateParser.parseDateTime(dateRaw: "tomorrow at 9am", timeRaw: nil, now: fixedNow)
+            precondition(naturalDue?.hasTime == true && Calendar.current.component(.hour, from: naturalDue!.date) == 9 && Calendar.current.isDateInTomorrow(naturalDue!.date))
+            let dateOnlyDue = OrganizerDateParser.parseDateTime(dateRaw: "tomorrow", timeRaw: nil, now: fixedNow)
+            precondition(dateOnlyDue?.hasTime == false && Calendar.current.isDateInTomorrow(dateOnlyDue!.date))
             let parsedAutomationCall = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_automations","arguments":{"action":"create","title":"Daily News","prompt":"Summarize tech news","time":"07:30"}}</tool_call>"#)
             precondition(parsedAutomationCall.count == 1 && parsedAutomationCall[0].name == "manage_automations" && parsedAutomationCall[0].arguments["time"] == "07:30")
             precondition(AIChatController.toolKindLabel(for: "manage_automations") == "Skill · manage_automations")
@@ -239,6 +265,143 @@ import SwiftUI
             while !slashDone && Date() < slashDeadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
             precondition(slashDone, "Slash command checks timed out")
             print("PASS: slash commands — matching, arrow/tab/enter state, /help, /calc, /new, /clear, unknown command, run_chat_command tool")
+
+            // v2.3.3 organizer and app tools: built-in fallback stores, persistence, updates, deletion,
+            // same date/time fields for reminders and calendar, app safety, and assistant-mode routing.
+            let organizerDir = FileManager.default.temporaryDirectory.appendingPathComponent("nb-organizer-\(UUID())")
+            try? FileManager.default.createDirectory(at: organizerDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: organizerDir) }
+            let reminderFile = organizerDir.appendingPathComponent("built-in-reminders.json")
+            let calendarFile = organizerDir.appendingPathComponent("built-in-calendar.json")
+            var organizerDone = false
+            Task { @MainActor in
+                let saved24Hour = UserDefaults.standard.object(forKey: "nb.calendarUse24Hour")
+                UserDefaults.standard.set(false, forKey: "nb.calendarUse24Hour")
+                defer {
+                    if let saved24Hour { UserDefaults.standard.set(saved24Hour, forKey: "nb.calendarUse24Hour") }
+                    else { UserDefaults.standard.removeObject(forKey: "nb.calendarUse24Hour") }
+                }
+                // Reminders: Apple fallback to built-in; create, list, update, complete, reopen, reload, delete.
+                let reminders = RemindersController(useBuiltInOnly: true, builtInFileURL: reminderFile)
+                precondition(reminders.usingBuiltIn && !reminders.isAuthorized)
+                let remCreate = await reminders.handleTool(arguments: [
+                    "action": "create", "title": "Water plants", "date": "tomorrow", "time": "9:30 AM",
+                    "notes": "Balcony and desk", "priority": "high", "list": "Home"
+                ], now: fixedNow)
+                precondition(remCreate.event.succeeded && remCreate.event.toolName == "manage_reminders" && remCreate.output.contains("built-in"))
+                precondition(reminders.incompleteCount == 1 && reminders.reminders[0].title == "Water plants" && reminders.reminders[0].dueDate != nil && reminders.reminders[0].priority == 1)
+                let remList = await reminders.handleTool(arguments: ["action": "list"], now: fixedNow)
+                precondition(remList.event.succeeded && remList.output.contains("Water plants") && remList.output.contains("9:30 AM"))
+                let remUpdate = await reminders.handleTool(arguments: [
+                    "action": "update", "match": "Water plants", "new_title": "Water all plants", "date": "2026-12-20", "time": "18:00",
+                    "notes": "All rooms", "priority": "low", "list": "Home"
+                ], now: fixedNow)
+                precondition(remUpdate.event.succeeded && reminders.reminders[0].title == "Water all plants")
+                precondition(reminders.reminders[0].priority == 9 && reminders.reminders[0].listName == "Home")
+                precondition(Calendar.current.component(.hour, from: reminders.reminders[0].dueDate!) == 18)
+                let remComplete = await reminders.handleTool(arguments: ["action": "complete", "match": "Water all plants"], now: fixedNow)
+                precondition(remComplete.event.succeeded && reminders.incompleteCount == 0)
+                let remReopen = await reminders.handleTool(arguments: ["action": "uncomplete", "match": "Water all plants"], now: fixedNow)
+                precondition(remReopen.event.succeeded && reminders.incompleteCount == 1)
+                let remReloaded = RemindersController(useBuiltInOnly: true, builtInFileURL: reminderFile)
+                precondition(remReloaded.incompleteCount == 1 && remReloaded.reminders[0].title == "Water all plants" && remReloaded.reminders[0].priority == 9)
+                let remSecond = await reminders.handleTool(arguments: ["action": "create", "title": "Call dentist", "date": "2026-12-19", "time": "10:00", "priority": "medium"], now: fixedNow)
+                precondition(remSecond.event.succeeded && reminders.incompleteCount == 2)
+                let remDelete = await reminders.handleTool(arguments: ["action": "delete", "match": "Call dentist"], now: fixedNow)
+                precondition(remDelete.event.succeeded && reminders.incompleteCount == 1)
+                let remMissing = await reminders.handleTool(arguments: ["action": "update", "match": "Does not exist", "title": "X"], now: fixedNow)
+                precondition(!remMissing.event.succeeded)
+                let remBadDate = await reminders.handleTool(arguments: ["action": "create", "title": "Bad date", "date": "someday maybe"], now: fixedNow)
+                precondition(!remBadDate.event.succeeded && reminders.incompleteCount == 1)
+
+                // Calendar: Apple fallback to built-in; create, list, update, reload, all-day, delete.
+                let calendar = CalendarMeetingController(useBuiltInOnly: true, builtInFileURL: calendarFile)
+                precondition(calendar.usingBuiltIn && !calendar.isAuthorized)
+                let calCreate = calendar.handleTool(arguments: [
+                    "action": "create", "title": "Dentist", "date": "2026-12-18", "time": "14:00", "duration_minutes": "45",
+                    "location": "Downtown", "notes": "Bring insurance"
+                ], now: fixedNow)
+                precondition(calCreate.event.succeeded && calCreate.event.toolName == "manage_calendar" && calCreate.output.contains("built-in") && calCreate.output.contains("2:45 PM"))
+                let calList = calendar.handleTool(arguments: ["action": "list"], now: fixedNow)
+                precondition(calList.event.succeeded && calList.output.contains("Dentist") && calList.output.contains("Downtown") && calList.output.contains("2:00 PM") && calList.output.contains("2:45 PM"))
+                let calUpdate = calendar.handleTool(arguments: [
+                    "action": "update", "match": "Dentist", "new_title": "Dentist visit", "date": "2026-12-19", "time": "15:30",
+                    "end_time": "16:15", "location": "Downtown Clinic", "notes": "Bring card"
+                ], now: fixedNow)
+                precondition(calUpdate.event.succeeded)
+                let calReloaded = CalendarMeetingController(useBuiltInOnly: true, builtInFileURL: calendarFile)
+                let calListAfter = calReloaded.handleTool(arguments: ["action": "list"], now: fixedNow)
+                precondition(calListAfter.output.contains("Dentist visit") && calListAfter.output.contains("3:30 PM") && calListAfter.output.contains("4:15 PM"))
+                precondition(calListAfter.output.contains("Downtown Clinic") && calListAfter.output.contains("Bring card"))
+                let calAllDay = calendar.handleTool(arguments: ["action": "create", "title": "Holiday", "date": "2026-12-25", "all_day": "true"], now: fixedNow)
+                precondition(calAllDay.event.succeeded && calAllDay.output.contains("All day"))
+                let calListAll = calendar.handleTool(arguments: ["action": "list"], now: fixedNow)
+                precondition(calListAll.output.contains("Holiday") && calListAll.output.contains("Dentist visit"))
+                let calEndField = calendar.handleTool(arguments: ["action": "create", "title": "Call", "date": "2026-12-21", "time": "10:00", "end": "11:00"], now: fixedNow)
+                precondition(calEndField.event.succeeded && calEndField.output.contains("11:00 AM"))
+                let calDelete = calendar.handleTool(arguments: ["action": "delete", "match": "Dentist visit"], now: fixedNow)
+                precondition(calDelete.event.succeeded)
+                let calDeleteCall = calendar.handleTool(arguments: ["action": "delete", "match": "Call"], now: fixedNow)
+                precondition(calDeleteCall.event.succeeded)
+                let calAfterDelete = calendar.handleTool(arguments: ["action": "list"], now: fixedNow)
+                precondition(!calAfterDelete.output.contains("Dentist visit") && !calAfterDelete.output.contains("Call") && calAfterDelete.output.contains("Holiday"))
+                let calMissing = calendar.handleTool(arguments: ["action": "update", "match": "No such event", "title": "X"], now: fixedNow)
+                precondition(!calMissing.event.succeeded)
+
+                // App tool: list, safe errors, self-close refusal, name resolution. No app is launched or closed.
+                let appList = await AgentTools.execute(ParsedToolCall(id: "app_1", name: "manage_app", arguments: ["action": "list"]), persona: .assistant)
+                precondition(appList.event.succeeded && appList.output.contains("Running apps"))
+                let appMissing = await AgentTools.execute(ParsedToolCall(id: "app_2", name: "manage_app", arguments: ["action": "open", "app": "DefinitelyNoSuchAppXYZ"]), persona: .assistant)
+                precondition(!appMissing.event.succeeded && appMissing.output.contains("Could not find"))
+                let appSelfClose = await AgentTools.execute(ParsedToolCall(id: "app_3", name: "manage_app", arguments: ["action": "close", "app": "NotchBuddy"]), persona: .assistant)
+                precondition(!appSelfClose.event.succeeded && appSelfClose.output.contains("won't close NotchBuddy"))
+                precondition(AppControlTools.canonicalTarget(for: "safari")?.bundleID == "com.apple.Safari")
+                precondition(AppControlTools.canonicalTarget(for: "Safari.app")?.bundleID == "com.apple.Safari")
+                precondition(AppControlTools.normalizedQuery("  Google Chrome.app ") == "google chrome")
+                precondition(AppControlTools.isSelfTarget("NotchBuddy") && !AppControlTools.isSelfTarget("Safari"))
+
+                // Optional live open/close check against a hidden temp app. Off by default because
+                // LaunchServices can be slow to answer in a CLI test; run with NOTCHBUDDY_VERIFY_LIVE_APP=1.
+                if ProcessInfo.processInfo.environment["NOTCHBUDDY_VERIFY_LIVE_APP"] == "1" {
+                    let testAppURL = organizerDir.appendingPathComponent("NotchBuddyToolTest.app")
+                    let testMacOS = testAppURL.appendingPathComponent("Contents/MacOS")
+                    try? FileManager.default.createDirectory(at: testMacOS, withIntermediateDirectories: true)
+                    let testPlist = """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                    <plist version="1.0"><dict>
+                    <key>CFBundleExecutable</key><string>NotchBuddyToolTest</string>
+                    <key>CFBundleIdentifier</key><string>local.notchbuddy.tooltest</string>
+                    <key>CFBundleName</key><string>NotchBuddyToolTest</string>
+                    <key>CFBundlePackageType</key><string>APPL</string>
+                    <key>LSUIElement</key><true/>
+                    </dict></plist>
+                    """
+                    try? testPlist.write(to: testAppURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+                    let testExec = testMacOS.appendingPathComponent("NotchBuddyToolTest")
+                    try? "#!/bin/sh\nsleep 30\n".write(to: testExec, atomically: true, encoding: .utf8)
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: testExec.path)
+                    let appOpened = await AppControlTools.handle(arguments: ["action": "open", "app": testAppURL.path])
+                    precondition(appOpened.event.succeeded && appOpened.output.contains("Opened"))
+                    let appClosed = await AppControlTools.handle(arguments: ["action": "close", "app": testAppURL.path, "force": "true"])
+                    precondition(appClosed.event.succeeded, "Temporary test app did not close: \(appClosed.output)")
+                }
+
+                // Harness routing for assistant mode: manage_reminders/calendar reach the connected callback.
+                let routedReminder = await AgentTools.execute(ParsedToolCall(id: "routed_1", name: "manage_reminders", arguments: ["action": "list"]), persona: .assistant, onConnectedTool: { name, _ in
+                    ToolExecutionResult(output: "routed:\(name)", event: ToolEvent(toolName: name, summary: "routed", succeeded: true))
+                })
+                precondition(routedReminder.output == "routed:manage_reminders")
+                let routedCalendar = await AgentTools.execute(ParsedToolCall(id: "routed_2", name: "manage_calendar", arguments: ["action": "list"]), persona: .assistant, onConnectedTool: { name, _ in
+                    ToolExecutionResult(output: "routed:\(name)", event: ToolEvent(toolName: name, summary: "routed", succeeded: true))
+                })
+                precondition(routedCalendar.output == "routed:manage_calendar")
+                organizerDone = true
+            }
+            let organizerDeadline = Date().addingTimeInterval(15)
+            while !organizerDone && Date() < organizerDeadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(organizerDone, "Organizer/app tool checks timed out")
+            print("PASS: Assistant rename and organizer/app tools — built-in reminders + calendar fallback CRUD/persistence, shared date/time fields, app open/close guards, assistant routing")
 
             // Memory, proactive helpers, command palette, spoken text, and new help content
             let memSuite = "nb.verify.memory.\(UUID().uuidString)"
@@ -1478,9 +1641,58 @@ import SwiftUI
             ChatMessage(role: .user, text: "My Coder chat keeps failing when I use a local model. Can you check what is wrong and fix it?", attachmentName: nil, timestamp: Date()),
             ChatMessage(role: .assistant, text: "I found the crash in the streaming parser. An unclosed thinking block built an invalid string range. I fixed the range check and added a prefix test so partial streams are safe.", attachmentName: nil, timestamp: Date()),
             ChatMessage(role: .user, text: "Great. Does the context size still change by mode?", attachmentName: nil, timestamp: Date()),
-            ChatMessage(role: .assistant, text: "Yes. Coder uses the full window, Concise uses half, and Chat uses a quarter. /effort low, med, and high override it for Local and Lapis models.", attachmentName: nil, timestamp: Date())
+            ChatMessage(role: .assistant, text: "Yes. Coder uses the full window, Concise uses half, and Assistant uses a quarter. /effort low, med, and high override it for Local and Lapis models.", attachmentName: nil, timestamp: Date())
         ]
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-chat-conversation.png")
+
+        // v2.3.3 Assistant mode, organizer/app tool chips, and built-in calendar/reminders fallback UI.
+        state.aiChat.sessions = [ChatSession(title: "Plan tomorrow")]
+        state.aiChat.activeSessionID = state.aiChat.sessions[0].id
+        state.aiChat.messages = [
+            ChatMessage(role: .user, text: "Put dentist tomorrow at 2, remind me at 1 to leave, and open Calendar.", attachmentName: nil, timestamp: Date()),
+            ChatMessage(
+                role: .assistant,
+                text: "Done. I added **Dentist** to the built-in calendar for tomorrow at 2:00 PM, added a built-in reminder to leave at 1:00 PM, and opened Calendar.",
+                attachmentName: nil,
+                toolEvents: [
+                    ToolEvent(toolName: "manage_calendar", summary: "Added built-in event \"Dentist\"", succeeded: true),
+                    ToolEvent(toolName: "manage_reminders", summary: "Added built-in reminder \"Leave for dentist\"", succeeded: true),
+                    ToolEvent(toolName: "manage_app", summary: "Opened Calendar", succeeded: true)
+                ],
+                timestamp: Date()
+            )
+        ]
+        snapshot(BuddyChatTabView(state: state).padding(18).background(.black), size: NSSize(width: 820, height: 520), name: "v233-assistant-tools.png")
+
+        state.isExpanded = true
+        state.selectedTab = .calendar
+        state.calendar.isAuthorized = false
+        let builtInMeeting = UpcomingMeeting(
+            id: "builtin-demo",
+            title: "Dentist",
+            startDate: Date().addingTimeInterval(3 * 3600),
+            endDate: Date().addingTimeInterval(3 * 3600 + 45 * 60),
+            calendarColorHex: "#FF453A",
+            joinURL: nil,
+            location: "Downtown Clinic",
+            notes: "Bring insurance card",
+            isAllDay: false,
+            calendarName: "Built-in"
+        )
+        state.calendar.todayEvents = [builtInMeeting]
+        state.calendar.nextTodayMeeting = builtInMeeting
+        state.reminders.isAuthorized = false
+        state.reminders.reminders = [
+            ReminderItem(id: "builtin-r1", title: "Leave for dentist", dueDate: Date().addingTimeInterval(2 * 3600), listName: "Reminders", listColorHex: "#FF9F0A", priority: 1, isCompleted: false),
+            ReminderItem(id: "builtin-r2", title: "Water plants", dueDate: nil, listName: "Home", listColorHex: "#FF9F0A", priority: 0, isCompleted: false)
+        ]
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "v233-built-in-calendar.png")
+
+        state.selectedTab = .home
+        state.showMirror = false
+        state.audio.track = AudioTrackInfo()
+        state.prefs.homeActions = [.calendar, .reminders, .gmail, .github]
+        snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 290), name: "v233-home-built-in.png")
 
         state.stop()
         print("Rendered UI verification snapshots to \(path)")

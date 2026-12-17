@@ -393,13 +393,13 @@ struct ChatToolEventsView: View {
 
     private func kindLabel(_ toolName: String) -> String {
         if toolName.hasPrefix("mcp_") { return "MCP" }
-        if toolName == "manage_automations" || toolName == "design_buddy_style" { return "Skill" }
+        if toolName == "manage_automations" || toolName == "manage_reminders" || toolName == "manage_calendar" || toolName == "manage_app" || toolName == "design_buddy_style" { return "Skill" }
         return "Tool"
     }
 
     private func kindColor(_ toolName: String) -> Color {
         if toolName.hasPrefix("mcp_") { return .cyan }
-        if toolName == "manage_automations" || toolName == "design_buddy_style" { return .purple }
+        if toolName == "manage_automations" || toolName == "manage_reminders" || toolName == "manage_calendar" || toolName == "manage_app" || toolName == "design_buddy_style" { return .purple }
         return tint
     }
 
@@ -412,6 +412,9 @@ struct ChatToolEventsView: View {
         case "edit_file", "write_file": return "pencil"
         case "read_file", "list_dir", "grep_search": return "doc.text.magnifyingglass"
         case "manage_automations": return "clock.badge.checkmark"
+        case "manage_reminders": return "checklist"
+        case "manage_calendar": return "calendar"
+        case "manage_app": return "app.badge"
         case "run_chat_command": return "terminal"
         case "design_buddy_style": return "paintpalette.fill"
         case "get_calendar_events": return "calendar"

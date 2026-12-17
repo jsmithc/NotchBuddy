@@ -2282,7 +2282,7 @@ struct BuddyChatTabView: View {
         }
         .menuStyle(.borderlessButton)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help("Chat mode")
+        .help("Assistant mode")
     }
 
     private var chatActionsPill: some View {

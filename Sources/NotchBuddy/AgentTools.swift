@@ -75,7 +75,7 @@ enum PromptBuilder {
         let personaDirective: String = {
             switch persona {
             case .assistant:
-                return "You are \(name), the user's friendly NotchBuddy companion in Chat mode. Focus primarily on talking naturally with the user and helping with quick everyday tasks. Format answers in clean Markdown made for a compact panel: short headings, tight bullet lists, bold key facts, and fenced code blocks with a language tag (```lang) for code or multiline commands. Keep the structure easy to scan and avoid raw walls of text. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`), but ONLY call a tool when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, a Buddy style change, or creating/editing a scheduled automation — for normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
+                return "You are \(name), the user's friendly NotchBuddy assistant in Assistant mode. Focus primarily on talking naturally with the user and helping with everyday tasks with tools. Format answers in clean Markdown made for a compact panel: short headings, tight bullet lists, bold key facts, and fenced code blocks with a language tag (```lang) for code or multiline commands. Keep the structure easy to scan and avoid raw walls of text. You have tools (`web_search`, `fetch_url`, `calculate`, `get_current_time`, `get_clipboard`, `capture_screen`, `run_macos_action`, `run_chat_command`, `manage_reminders`, `manage_calendar`, `manage_app`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`). Use `manage_reminders` to list, add, change, complete, reopen, or delete reminders; it uses Apple Reminders when connected and built-in reminders otherwise. Use `manage_calendar` to list, add, change, or delete calendar events; it uses Apple Calendar when connected and the built-in calendar otherwise. Use `manage_app` to open, close, or list Mac apps. Call the needed tool when the user asks for one of these actions, or when the prompt clearly needs live web facts, viewing the user's screen, exact math, a quick Mac action, a Buddy style change, or a scheduled automation. For normal conversation, brainstorming, writing, or explanations, reply directly without unnecessary tool calls."
             case .coder, .concise:
                 return ""
             }
@@ -93,7 +93,7 @@ enum PromptBuilder {
             1. For regular conversation, opinions, brainstorming, or general help, reply directly and warmly without calling tools.
             2. NEVER guess or hallucinate real-world facts, winners, dates, software versions, prices, specs, people, or news.
             3. Follow this exact 4-step reasoning loop (keep internal thoughts brief, 2–4 short lines):
-               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Asked to create, change, pause, or remove a scheduled task, reminder prompt, or recurring briefing? Call `manage_automations`. Asked to remember, list, or forget a personal fact? Call `remember_fact`, `list_memories`, or `forget_fact`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`. Asked to run a slash command or do a chat command action (/help, /new, /clear, /effort <low|med|high>, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills)? Call `run_chat_command`.
+               - STEP 1 (DECIDE): Can you answer conversationally right now? Reply directly. Otherwise: asked to add, list, reschedule, rename, complete, or delete a reminder? Call `manage_reminders`. Asked to list, add, move, or delete a calendar event or appointment? Call `manage_calendar`. Asked to open, close, quit, or list an app? Call `manage_app`. Asked about what's on the user's screen ("look at this", "what's this error")? Call `capture_screen`. Need a real-world fact/current info? Call `web_search`. Need exact math? Call `calculate`. Need full page details from a result? Call `fetch_url`. Asked to change your look/design a custom pet style/theme? Call `design_buddy_style`. Asked to create, change, pause, or remove a scheduled task, prompt, or recurring briefing? Call `manage_automations`. Asked to remember, list, or forget a personal fact? Call `remember_fact`, `list_memories`, or `forget_fact`. Need time, clipboard, or Mac action? Call `get_current_time`, `get_clipboard`, or `run_macos_action`. Asked to run a slash command or do a chat command action (/help, /new, /clear, /effort <low|med|high>, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills)? Call `run_chat_command`.
                - STEP 2 (ACT): When a tool is needed, invoke it right away with a clean, specific query/expression. Do not write a guessed answer before calling the tool.
                - STEP 3 (VERIFY): Read the tool result carefully. Every number, name, date, and fact in your answer MUST come from the tool output.
                - STEP 4 (ANSWER): Write a direct, helpful answer citing the source domain/title when using web search. If unverified, say so explicitly.\(xmlFallbackNote)
@@ -108,6 +108,7 @@ enum PromptBuilder {
             Today: \(currentDateString).
             \(styleGuide)
             \(searchBias)
+            Use `manage_reminders` (add/change/complete/list/delete reminders), `manage_calendar` (add/change/delete/list events), and `manage_app` (open/close/list apps) when asked. Reminders and calendar tools use Apple apps when connected and built-in storage otherwise.
             Keep reasoning brief, reply directly for normal conversation, verify factual claims against tool results, and never fabricate facts.\(xmlFallbackNote)
             """
 
@@ -116,7 +117,7 @@ enum PromptBuilder {
             \(personaDirective)
             Today: \(currentDateString).
             \(styleGuide)
-            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`, `window_left`, `window_right`, `window_max`), `design_buddy_style` when asked to style yourself, `manage_automations` when asked to create or edit a scheduled automation, prompt, or recurring briefing, and `remember_fact` / `list_memories` / `forget_fact` when asked about personal memories. Use `run_chat_command` when the user asks to run a slash command such as /help, /effort <low|med|high>, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills, /new, or /clear. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
+            Use `capture_screen` whenever the user asks about something visible on their Mac screen, `web_search` → `fetch_url` when live accuracy matters, `manage_reminders` to set, reschedule, complete, list, or delete reminders (Apple Reminders when connected, built-in reminders otherwise), `manage_calendar` to add, move, list, or delete calendar events (Apple Calendar when connected, built-in calendar otherwise), `manage_app` to open or close Mac apps, `run_macos_action` for quick Mac tasks (`mute`, `unmute`, `start_timer:<min>`, `open_url:<https://...>`, `copy_text:<text>`, `window_left`, `window_right`, `window_max`), `design_buddy_style` when asked to style yourself, `manage_automations` when asked to create or edit a scheduled automation, prompt, or recurring briefing, and `remember_fact` / `list_memories` / `forget_fact` when asked about personal memories. Use `run_chat_command` when the user asks to run a slash command such as /help, /effort <low|med|high>, /time, /clipboard, /search, /fetch, /screen, /calc, /timer, /mute, /unmute, /automations, /meeting, /remind, /snap, /remember, /memory, /skills, /new, or /clear. Keep replies warm, crisp, and natural for a compact macOS notch panel.\(xmlFallbackNote)
             """
         }
     }
@@ -129,7 +130,7 @@ enum PromptBuilder {
         xmlFallbackNote: String,
         concise: Bool
     ) -> String {
-        let toolList = "`list_dir`, `glob_search`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `todo_write`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
+        let toolList = "`list_dir`, `glob_search`, `grep_search`, `read_file`, `edit_file`, `write_file`, `run_shell`, `todo_write`, `capture_screen`, `web_search`, `fetch_url`, `calculate`, `get_clipboard`, `run_chat_command`, `manage_reminders`, `manage_calendar`, `manage_app`, `design_buddy_style`, `manage_automations`, `remember_fact`, `list_memories`, `forget_fact`"
         let roleDescription = concise
             ? "\(name) (NotchBuddy Coder — Concise), an autonomous macOS software engineering agent with the full Coder workflow and tools. Match Coder mode's engineering depth and autonomy when a task needs files, commands, or code changes, but keep every user-facing reply extremely concise: at most 3 short sentences total, or at most 3 tight bullets with no heading, intro line, or closing summary. Never add extra sections or filler. For simple explanations, rewrites, or summaries, answer directly without tool calls."
             : "\(name) (NotchBuddy Coder), an autonomous macOS software engineering agent modeled on Claude Code and OpenCode."
@@ -280,6 +281,9 @@ enum AgentTools {
                 required: ["action"]
             ),
             runChatCommandToolDef,
+            manageRemindersToolDef,
+            manageCalendarToolDef,
+            manageAppToolDef,
             manageAutomationsToolDef,
             designBuddyToolDef,
             rememberFactToolDef,
@@ -376,7 +380,7 @@ enum AgentTools {
     private static var runChatCommandToolDef: [String: Any] {
         toolDef(
             name: "run_chat_command",
-            description: "Run a built-in NotchBuddy chat slash command so you can do the same actions as the user's / commands: help, new, clear, effort <low|med|high>, time, clipboard, search <query>, fetch <url>, screen, calc <expr>, timer <minutes>, mute, unmute, automations, meeting, remind <text>, snap <left|right|max>, remember <fact>, memory, or skills. Put the full slash command in 'command' (for example '/search cats' or '/calc 2+2').",
+            description: "Run a built-in NotchBuddy slash command so you can do the same actions as the user's / commands: help, new, clear, effort <low|med|high>, time, clipboard, search <query>, fetch <url>, screen, calc <expr>, timer <minutes>, mute, unmute, automations, meeting, remind <text> (Apple Reminders if connected, built-in reminders otherwise), snap <left|right|max>, remember <fact>, memory, or skills. Put the full slash command in 'command' (for example '/search cats' or '/calc 2+2').",
             params: [
                 "command": ["type": "string", "description": "Slash command text such as '/help', '/effort high', '/time', '/clipboard', '/search cats', '/fetch apple.com', '/screen', '/calc 2+2', '/timer 10', '/mute', '/unmute', '/automations', '/meeting', '/remind call mom', '/snap left', '/remember I like tea', '/memory', '/skills', '/new', or '/clear'"]
             ],
@@ -412,6 +416,67 @@ enum AgentTools {
                 "query": ["type": "string", "description": "Words that identify the memory to forget"]
             ],
             required: ["query"]
+        )
+    }
+
+    private static var manageRemindersToolDef: [String: Any] {
+        toolDef(
+            name: "manage_reminders",
+            description: "List, add, change, reschedule, rename, complete, reopen, or delete reminders. Uses Apple Reminders when connected; uses built-in reminders when Apple Reminders is not connected. Dates accept YYYY-MM-DD, today, tomorrow, or a weekday; times accept 24-hour HH:MM or 12-hour like 9:30 AM.",
+            params: [
+                "action": ["type": "string", "description": "list, create, update, complete, uncomplete, or delete"],
+                "id": ["type": "string", "description": "Reminder id from action=list"],
+                "title": ["type": "string", "description": "Reminder title. For create, the new title. For update/delete/complete with id/match/query, sets the new title; otherwise it finds the reminder."],
+                "new_title": ["type": "string", "description": "New title when renaming an existing reminder"],
+                "match": ["type": "string", "description": "Title or partial title to find a reminder for update, complete, uncomplete, or delete"],
+                "query": ["type": "string", "description": "Same as match: title or partial title to find a reminder"],
+                "date": ["type": "string", "description": "Due date: YYYY-MM-DD, today, tomorrow, weekday, or ISO date/time"],
+                "time": ["type": "string", "description": "Due time: HH:MM (24-hour) or 9:30 AM"],
+                "notes": ["type": "string", "description": "Optional notes. Empty text clears notes on update."],
+                "priority": ["type": "string", "description": "high, medium, low, or none"],
+                "list": ["type": "string", "description": "Optional Reminders list name for Apple Reminders"],
+                "clear_due": ["type": "string", "description": "'true' to remove the due date on update"],
+                "completed": ["type": "string", "description": "'true' or 'false' on update to complete or reopen" ]
+            ],
+            required: ["action"]
+        )
+    }
+
+    private static var manageCalendarToolDef: [String: Any] {
+        toolDef(
+            name: "manage_calendar",
+            description: "List, add, change, move, rename, or delete calendar events. Uses Apple Calendar when connected; uses the built-in calendar when Apple Calendar is not connected. Uses the same action, title, id, match, date, time, notes, and location fields.",
+            params: [
+                "action": ["type": "string", "description": "list, create, update, or delete"],
+                "id": ["type": "string", "description": "Event id from action=list"],
+                "title": ["type": "string", "description": "Event title. For create, the new title. For update with id/match/query, sets the new title; otherwise it finds the event."],
+                "new_title": ["type": "string", "description": "New title when renaming an existing event"],
+                "match": ["type": "string", "description": "Title or partial title to find an event for update or delete"],
+                "query": ["type": "string", "description": "Same as match: title or partial title to find an event"],
+                "date": ["type": "string", "description": "Start date: YYYY-MM-DD, today, tomorrow, weekday, or ISO date/time"],
+                "time": ["type": "string", "description": "Start time: HH:MM (24-hour) or 9:30 AM"],
+                "end_date": ["type": "string", "description": "Optional end date: YYYY-MM-DD or today/tomorrow/weekday"],
+                "end_time": ["type": "string", "description": "Optional end time: HH:MM or 9:30 AM"],
+                "duration_minutes": ["type": "string", "description": "Length in minutes (default 60)"],
+                "all_day": ["type": "string", "description": "'true' for an all-day event"],
+                "notes": ["type": "string", "description": "Optional event notes. Empty text clears notes on update."],
+                "location": ["type": "string", "description": "Optional event location. Empty text clears location on update."],
+                "calendar": ["type": "string", "description": "Optional Apple Calendar name; omitted uses the default calendar" ]
+            ],
+            required: ["action"]
+        )
+    }
+
+    private static var manageAppToolDef: [String: Any] {
+        toolDef(
+            name: "manage_app",
+            description: "Open, close (quit), or list Mac apps. Use app with a name like 'Safari', 'Calendar', 'Notes', or a bundle id like 'com.apple.Safari'. Use force='true' to force quit on close.",
+            params: [
+                "action": ["type": "string", "description": "open, close, or list"],
+                "app": ["type": "string", "description": "App name or bundle id, for example Safari or com.apple.Safari"],
+                "force": ["type": "string", "description": "'true' to force quit when closing a stuck app" ]
+            ],
+            required: ["action"]
         )
     }
 
@@ -641,6 +706,7 @@ enum AgentTools {
     private static let knownToolNames: Set<String> = [
         "web_search", "fetch_url", "capture_screen", "calculate", "get_current_time", "get_clipboard",
         "run_macos_action", "run_chat_command", "design_buddy_style", "manage_automations",
+        "manage_reminders", "manage_calendar", "manage_app",
         "remember_fact", "list_memories", "forget_fact",
         "list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write",
         "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "check_github"
@@ -666,6 +732,11 @@ enum AgentTools {
             }
         }
         sections.append("""
+        Daily organizer and app tools (always available; call with the same tool-call format):
+        - `manage_reminders`: action=list/create/update/complete/uncomplete/delete; title, new_title, id, match, date, time, notes, priority, list, clear_due, completed. Uses Apple Reminders when connected, otherwise built-in reminders. date=YYYY-MM-DD or today/tomorrow/weekday; time=HH:MM or 9:30 AM.
+        - `manage_calendar`: action=list/create/update/delete; title, new_title, id, match, date, time, end_time, duration_minutes, all_day, notes, location, calendar. Uses Apple Calendar when connected, otherwise the built-in calendar. Same date/time/notes fields as reminders.
+        - `manage_app`: action=open/close/list; app='Safari' or a bundle id; optional force='true' to force quit.
+        
         Buddy automation skill (`manage_automations`, call with the same tool-call format): create, edit, list, pause, resume, or delete scheduled automations that run while NotchBuddy is open.
         - list: action="list"
         - create: action="create", title, prompt, schedule_type="daily" with time="HH:MM" (24-hour) or schedule_type="interval" with interval_minutes; optional weekdays_only="true", include_live_context="true"
@@ -862,6 +933,9 @@ enum AgentTools {
                 return ToolExecutionResult(output: "Clipboard is empty (or contains non-text).", event: ToolEvent(toolName: "get_clipboard", summary: "Clipboard empty", succeeded: true))
             }
             return ToolExecutionResult(output: String(text.prefix(3000)), event: ToolEvent(toolName: "get_clipboard", summary: "Read clipboard (\(text.count)c)", succeeded: true))
+
+        case "manage_app":
+            return await AppControlTools.handle(arguments: call.arguments)
 
         case "run_macos_action":
             let action = (call.arguments["action"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

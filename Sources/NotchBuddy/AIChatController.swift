@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 enum AgentPersona: String, CaseIterable, Identifiable, Codable {
-    case assistant = "Chat"
+    case assistant = "Assistant"
     case coder = "Coder"
     case concise = "Concise"
 
@@ -500,10 +500,10 @@ final class AIChatController {
         case "automations":
             return await executeToolForSlashCommand(name: "manage_automations", arguments: ["action": "list"])
         case "meeting":
-            return await executeToolForSlashCommand(name: "get_calendar_events", arguments: [:])
+            return await executeToolForSlashCommand(name: "manage_calendar", arguments: ["action": "list"])
         case "remind":
             guard !trimmedArgs.isEmpty else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
-            return await executeToolForSlashCommand(name: "add_reminder", arguments: ["title": trimmedArgs])
+            return await executeToolForSlashCommand(name: "manage_reminders", arguments: ["action": "create", "title": trimmedArgs])
         case "snap":
             let mode = trimmedArgs.lowercased()
             let action: String
@@ -1934,6 +1934,21 @@ final class AIChatController {
         case "run_chat_command":
             let command = call.arguments["command"] ?? "command"
             return "Running \(command.hasPrefix("/") ? command : "/" + command)…"
+        case "manage_reminders":
+            let action = (call.arguments["action"] ?? "list").lowercased()
+            if action == "list" { return "Checking reminders…" }
+            let title = call.arguments["new_title"] ?? call.arguments["title"] ?? call.arguments["match"] ?? call.arguments["query"] ?? ""
+            return title.isEmpty ? "\(action.capitalized) reminder…" : "\(action.capitalized) reminder \"\(title)\"…"
+        case "manage_calendar":
+            let action = (call.arguments["action"] ?? "list").lowercased()
+            if action == "list" { return "Checking calendar…" }
+            let title = call.arguments["new_title"] ?? call.arguments["title"] ?? call.arguments["match"] ?? call.arguments["query"] ?? ""
+            return title.isEmpty ? "\(action.capitalized) event…" : "\(action.capitalized) event \"\(title)\"…"
+        case "manage_app":
+            let action = (call.arguments["action"] ?? "list").lowercased()
+            let app = call.arguments["app"] ?? call.arguments["name"] ?? call.arguments["bundle_id"] ?? ""
+            if action == "list" { return "Listing running apps…" }
+            return app.isEmpty ? "\(action.capitalized) app…" : "\(action.capitalized) app \(app)…"
         case "get_calendar_events", "calendar_today": return "Checking Calendar…"
         case "list_reminders", "reminders_list": return "Checking Reminders…"
         case "add_reminder", "reminders_add": return "Adding reminder…"
@@ -1955,6 +1970,9 @@ final class AIChatController {
     nonisolated static func toolKindLabel(for name: String) -> String {
         if name.hasPrefix("mcp_") { return "MCP · \(String(name.dropFirst(4)))" }
         if name == "manage_automations" { return "Skill · manage_automations" }
+        if name == "manage_reminders" { return "Skill · manage_reminders" }
+        if name == "manage_calendar" { return "Skill · manage_calendar" }
+        if name == "manage_app" { return "Skill · manage_app" }
         if name == "run_chat_command" { return "Skill · run_chat_command" }
         if name == "design_buddy_style" { return "Skill · design_buddy_style" }
         if name == "remember_fact" || name == "list_memories" || name == "forget_fact" { return "Skill · memory" }
