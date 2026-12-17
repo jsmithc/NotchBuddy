@@ -255,6 +255,92 @@ final class LocalModelScanner {
         return parsed
     }
 
+    /// Read a GGUF model's trained context length from its metadata header.
+    nonisolated static func ggufContextLength(at path: String) -> Int? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 24), header.count == 24,
+              String(data: header.prefix(4), encoding: .ascii) == "GGUF" else { return nil }
+        func le(_ data: Data, _ offset: Int, _ size: Int) -> UInt64? {
+            guard offset >= 0, size > 0, size <= 8, offset + size <= data.count else { return nil }
+            var value: UInt64 = 0
+            for i in 0..<size { value |= UInt64(data[offset + i]) << (8 * UInt64(i)) }
+            return value
+        }
+        guard let version = le(header, 4, 4), version == 2 || version == 3,
+              let kvCount = le(header, 16, 8), kvCount > 0, kvCount < 100_000,
+              let payload = try? handle.read(upToCount: 4_000_000) else { return nil }
+        var data = header
+        data.append(payload)
+        var idx = 24
+        func read(_ size: Int) -> UInt64? {
+            guard size > 0, size <= 8, idx + size <= data.count else { return nil }
+            var value: UInt64 = 0
+            for i in 0..<size { value |= UInt64(data[idx + i]) << (8 * UInt64(i)) }
+            idx += size
+            return value
+        }
+        func readString() -> String? {
+            guard let length = read(8), length < 1_000_000, idx + Int(length) <= data.count else { return nil }
+            let slice = data[idx..<(idx + Int(length))]
+            idx += Int(length)
+            return String(data: slice, encoding: .utf8)
+        }
+        func skip(_ type: UInt32) -> Bool {
+            switch type {
+            case 0, 1, 7: return read(1) != nil
+            case 2, 3: return read(2) != nil
+            case 4, 5, 6: return read(4) != nil
+            case 8: return readString() != nil
+            case 10, 11, 12: return read(8) != nil
+            case 9:
+                guard let elemType = read(4), let count = read(8), count < 100_000_000 else { return false }
+                let element = UInt32(truncatingIfNeeded: elemType)
+                if element == 8 {
+                    for _ in 0..<Int(count) { if readString() == nil { return false } }
+                    return true
+                }
+                let elementSize: Int
+                switch element {
+                case 0, 1, 7: elementSize = 1
+                case 2, 3: elementSize = 2
+                case 4, 5, 6: elementSize = 4
+                case 10, 11, 12: elementSize = 8
+                default: return false
+                }
+                let total = count * UInt64(elementSize)
+                guard total <= UInt64(data.count), idx + Int(total) <= data.count else { return false }
+                idx += Int(total)
+                return true
+            default: return false
+            }
+        }
+        for _ in 0..<kvCount {
+            guard let key = readString(), let rawType = read(4) else { return nil }
+            let type = UInt32(truncatingIfNeeded: rawType)
+            if key == "context_length" || key.hasSuffix(".context_length") {
+                switch type {
+                case 2, 3:
+                    guard let value = read(2) else { return nil }
+                    return Int(value)
+                case 4:
+                    guard let value = read(4) else { return nil }
+                    return Int(UInt32(truncatingIfNeeded: value))
+                case 5:
+                    guard let value = read(4) else { return nil }
+                    return Int(Int32(truncatingIfNeeded: value))
+                case 10, 12:
+                    guard let value = read(8), value > 0, value <= UInt64(Int.max) else { return nil }
+                    return Int(value)
+                default:
+                    return nil
+                }
+            }
+            guard skip(type) else { return nil }
+        }
+        return nil
+    }
+
     nonisolated static func command(_ path: String, _ args: [String]) -> String {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: path); p.arguments = args

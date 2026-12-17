@@ -140,18 +140,47 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             let apprenticeOnly = [sampleCrew[0], sampleCrew[2]]
             precondition(AutomaticBuddyRouter.selectAutoCrewModel(from: apprenticeOnly) == "mimo-v2.6-flash")
 
-            // Context budget by mode and /effort overrides (Local + Lapis API)
-            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .assistant, override: nil) == 8192)
-            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .concise, override: nil) == 16384)
-            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: nil) == 32768)
-            precondition(AgentContextBudget.tokens(maximum: 65536, persona: .coder, override: nil) == 65536)
-            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .assistant, override: .high) == 32768)
-            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: .low) == 8192)
-            precondition(AgentContextBudget.tokens(maximum: 32768, persona: .coder, override: .med) == 16384)
+            // Context effort scales differently by mode; cap by maximum, model metadata, and Lapis name hints.
+            let newMax = AgentContextBudget.defaultMaximumTokens
+            precondition(newMax == 204800)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .assistant, override: nil) == 8192)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .assistant, override: .med) == 16384)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .assistant, override: .high) == 32768)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .concise, override: nil) == 65536)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .concise, override: .low) == 32768)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .concise, override: .high) == 102400)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .coder, override: nil) == 204800)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .coder, override: .low) == 32768)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .coder, override: .med) == 102400)
+            precondition(AgentContextBudget.tokens(maximum: 65536, persona: .coder, override: .high) == 65536)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .coder, override: .high, modelLimit: 262144) == 204800)
+            precondition(AgentContextBudget.tokens(maximum: newMax, persona: .coder, override: .high, modelLimit: 65536) == 65536)
+            precondition(AgentContextBudget.nameHintLimit(for: "ornith-1.5-9b-64k") == 65536)
+            precondition(AgentContextBudget.nameHintLimit(for: "big-model-128k") == 131072)
+            precondition(AgentContextBudget.nameHintLimit(for: "ornith-1.5-9b") == nil)
             precondition(AgentEffort.parse("low") == .low && AgentEffort.parse("medium") == .med && AgentEffort.parse("full") == .high)
-            precondition(AgentContextBudget.summary(maximum: 32768, persona: .assistant, override: nil) == "Low · 8K of 32K")
-            precondition(AgentContextBudget.summary(maximum: 32768, persona: .concise, override: nil) == "Med · 16K of 32K")
-            precondition(AgentContextBudget.summary(maximum: 32768, persona: .coder, override: nil) == "High · 32K of 32K")
+            precondition(AgentContextBudget.summary(maximum: newMax, persona: .assistant, override: nil) == "Low · 8K of 200K")
+            precondition(AgentContextBudget.summary(maximum: newMax, persona: .concise, override: nil) == "Med · 64K of 200K")
+            precondition(AgentContextBudget.summary(maximum: newMax, persona: .coder, override: nil) == "High · 200K of 200K")
+            precondition(AgentContextBudget.summary(maximum: newMax, persona: .coder, override: .high, modelLimit: 65536) == "High · 64K of 64K")
+            // GGUF metadata context length parser fixture.
+            var ggufFixture = Data("GGUF".utf8)
+            func appendLE(_ value: UInt64, _ bytes: Int) {
+                for i in 0..<bytes { ggufFixture.append(UInt8((value >> (8 * UInt64(i))) & 0xFF)) }
+            }
+            appendLE(3, 4); appendLE(0, 8); appendLE(1, 8)
+            let key = "demo.context_length"
+            appendLE(UInt64(key.utf8.count), 8); ggufFixture.append(Data(key.utf8))
+            appendLE(4, 4); appendLE(262144, 4)
+            let ggufURL = FileManager.default.temporaryDirectory.appendingPathComponent("nb-context-\(UUID().uuidString).gguf")
+            try! ggufFixture.write(to: ggufURL)
+            precondition(LocalModelScanner.ggufContextLength(at: ggufURL.path) == 262144)
+            try? FileManager.default.removeItem(at: ggufURL)
+            precondition(LocalModelScanner.ggufContextLength(at: "/tmp/no-such-model.gguf") == nil)
+            let model54GB: Int64 = Int64(5.4 * 1_073_741_824)
+            precondition(AgentContextBudget.localSafeContextLimit(modelSizeBytes: model54GB, physicalMemoryBytes: 16 * 1_073_741_824, trainedLimit: 262144) == 102400)
+            precondition(AgentContextBudget.localSafeContextLimit(modelSizeBytes: model54GB, physicalMemoryBytes: 32 * 1_073_741_824, trainedLimit: 262144) == 204800)
+            precondition(AgentContextBudget.localSafeContextLimit(modelSizeBytes: model54GB, physicalMemoryBytes: 16 * 1_073_741_824, trainedLimit: 65536) == 65536)
 
             // Local-stream crash hardening: every partial prefix must parse without crashing.
             let lt = "\u{003C}"
@@ -1777,7 +1806,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             ChatMessage(role: .user, text: "My Coder chat keeps failing when I use a local model. Can you check what is wrong and fix it?", attachmentName: nil, timestamp: Date()),
             ChatMessage(role: .assistant, text: "I found the crash in the streaming parser. An unclosed thinking block built an invalid string range. I fixed the range check and added a prefix test so partial streams are safe.", attachmentName: nil, timestamp: Date()),
             ChatMessage(role: .user, text: "Great. Does the context size still change by mode?", attachmentName: nil, timestamp: Date()),
-            ChatMessage(role: .assistant, text: "Yes. Coder uses the full window, Concise uses half, and Assistant uses a quarter. /effort low, med, and high override it for Local and Lapis models.", attachmentName: nil, timestamp: Date())
+            ChatMessage(role: .assistant, text: "Yes. Assistant uses 8K to 32K, Concise uses 32K to 100K, and Coder uses 32K to 200K as effort rises. /effort low, med, and high override it for Local and Lapis models.", attachmentName: nil, timestamp: Date())
         ]
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-chat-conversation.png")
 
@@ -2232,7 +2261,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         prefs.aiProvider = .local
         prefs.aiEndpoint = "http://127.0.0.1:0/v1/chat/completions"
         prefs.aiModel = URL(fileURLWithPath: modelPath).deletingPathExtension().lastPathComponent
-        prefs.localContext = 32768
+        prefs.localContext = AgentContextBudget.defaultMaximumTokens
         return true
     }
 
@@ -2270,8 +2299,9 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         if let idx = state.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
             state.aiChat.sessions[idx].effort = nil
         }
-        let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .assistant, override: nil)
-        print("Local model chat: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), marker=\(marker)")
+        let modelLimit = AgentContextBudget.modelLimit(provider: prefs.aiProvider, localModelPath: prefs.localModelPath, modelName: prefs.aiModel)
+        let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .assistant, override: nil, modelLimit: modelLimit)
+        print("Local model chat: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), modelLimit=\(modelLimit.map { AgentContextBudget.label(tokens: $0) } ?? "none"), marker=\(marker)")
         print("Reminders status: \(state.reminders.statusMessage)")
         print("Calendar status: \(state.calendar.statusMessage)")
 
@@ -2389,8 +2419,9 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         if let idx = state.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
             state.aiChat.sessions[idx].effort = nil
         }
-        let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .coder, override: nil)
-        print("Coder benchmark: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), workspace=\(workspace.path)")
+        let modelLimit = AgentContextBudget.modelLimit(provider: prefs.aiProvider, localModelPath: prefs.localModelPath, modelName: prefs.aiModel)
+        let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .coder, override: nil, modelLimit: modelLimit)
+        print("Coder benchmark: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), modelLimit=\(modelLimit.map { AgentContextBudget.label(tokens: $0) } ?? "none"), workspace=\(workspace.path)")
 
         func sendAndWait(_ prompt: String, label: String, timeout: TimeInterval = 600) async -> (text: String, events: [ToolEvent], error: String?)? {
             print("\n[\(label)] USER: \(prompt)")

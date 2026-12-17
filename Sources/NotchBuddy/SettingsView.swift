@@ -464,9 +464,9 @@ struct CustomizeTabView: View {
             }.font(.system(size: 11))
             field("Server endpoint", text: Binding(get: { state.prefs.aiEndpoint }, set: { state.prefs.aiEndpoint = $0 }))
             Picker("Maximum context", selection: Binding(get: { state.prefs.localContext }, set: { state.prefs.localContext = $0 })) {
-                Text("32K").tag(32768); Text("64K").tag(65536)
+                Text("32K").tag(32768); Text("64K").tag(65536); Text("100K").tag(102400); Text("200K").tag(204800)
             }.font(.system(size: 11))
-            note("Coder uses the full window, Assistant uses 1/4, and Concise uses 1/2. /effort low, med, or high overrides this per conversation for Local and Lapis API models.")
+            note("Context effort by mode (low / med / high): Assistant 8K / 16K / 32K, Concise 32K / 64K / 100K, Coder 32K / 100K / 200K. /effort overrides this per conversation for Local and Lapis API models. Local models are capped by the model's context length and available RAM.")
             Picker("Release local memory after", selection: Binding(get: { state.prefs.localIdleSeconds }, set: { state.prefs.localIdleSeconds = $0 })) {
                 Text("1 minute idle").tag(60.0); Text("5 minutes idle").tag(300.0); Text("15 minutes idle").tag(900.0)
             }.font(.system(size: 11))

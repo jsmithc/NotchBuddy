@@ -385,7 +385,7 @@ final class BuddyPreferences {
     var localServerPath: String = UserDefaults.standard.string(forKey: "nb.localServerPath") ?? "" {
         didSet { UserDefaults.standard.set(localServerPath, forKey: "nb.localServerPath") }
     }
-    var localContext: Int = UserDefaults.standard.integer(forKey: "nb.localContext") == 0 ? 32768 : UserDefaults.standard.integer(forKey: "nb.localContext") {
+    var localContext: Int = UserDefaults.standard.integer(forKey: "nb.localContext") == 0 ? AgentContextBudget.defaultMaximumTokens : UserDefaults.standard.integer(forKey: "nb.localContext") {
         didSet { UserDefaults.standard.set(localContext, forKey: "nb.localContext") }
     }
     var localIdleSeconds: Double = UserDefaults.standard.object(forKey: "nb.localIdleSeconds") as? Double ?? 300 {

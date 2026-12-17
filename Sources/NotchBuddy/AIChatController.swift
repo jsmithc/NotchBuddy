@@ -456,9 +456,12 @@ final class AIChatController {
             guard let effortIdx = sessions.firstIndex(where: { $0.id == sessionID }) else {
                 return ToolExecutionResult(output: "This conversation is no longer available.", event: ToolEvent(toolName: "run_chat_command", summary: "Missing conversation", succeeded: false))
             }
+            let effortModelLimit: Int? = (prefs.aiProvider == .local || prefs.aiProvider == .lapis)
+                ? AgentContextBudget.modelLimit(provider: prefs.aiProvider, localModelPath: prefs.localModelPath, modelName: prefs.aiModel)
+                : nil
             if trimmedArgs.isEmpty {
                 let current = sessions[effortIdx]
-                let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: current.effort)
+                let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: current.effort, modelLimit: effortModelLimit)
                 let origin = current.effort == nil ? "mode default" : "manual override"
                 return ToolExecutionResult(
                     output: "Context effort: **\(summary)** (\(origin)). Use `/effort low`, `/effort med`, `/effort high`, or `/effort auto` for mode defaults.",
@@ -468,7 +471,7 @@ final class AIChatController {
             if ["auto", "default"].contains(trimmedArgs.lowercased()) {
                 sessions[effortIdx].effort = nil
                 let current = sessions[effortIdx]
-                let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: nil)
+                let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: nil, modelLimit: effortModelLimit)
                 return ToolExecutionResult(
                     output: "Restored **\(current.persona.rawValue)** mode defaults: **\(summary)** for Local and Lapis API models. Applies on your next message.",
                     event: ToolEvent(toolName: "run_chat_command", summary: "Restored mode context", succeeded: true)
@@ -477,7 +480,7 @@ final class AIChatController {
             guard let selected = AgentEffort.parse(trimmedArgs) else { return slashUsageResult(for: command ?? SlashCommands.all[0]) }
             sessions[effortIdx].effort = selected
             let current = sessions[effortIdx]
-            let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: selected)
+            let summary = AgentContextBudget.summary(maximum: prefs.localContext, persona: current.persona, override: selected, modelLimit: effortModelLimit)
             return ToolExecutionResult(
                 output: "Context effort set to **\(summary)** for Local and Lapis API models. Applies on your next message; changing a running local model's context reloads it.",
                 event: ToolEvent(toolName: "run_chat_command", summary: "Set \(selected.displayName) context", succeeded: true)
@@ -776,7 +779,10 @@ final class AIChatController {
                 let useChatGPT = provider == .openAICompatible && OpenAIAccount.isConnected && configuredKey.isEmpty
                 let localPath = prefs.localModelPath
                 let serverPath = prefs.localServerPath
-                let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: currentPersona, override: currentEffort)
+                let contextModelLimit: Int? = (provider == .local || provider == .lapis)
+                    ? AgentContextBudget.modelLimit(provider: provider, localModelPath: localPath, modelName: model)
+                    : nil
+                let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: currentPersona, override: currentEffort, modelLimit: contextModelLimit)
                 self.mutateSession(targetSessionID) { $0.loadingStatus = provider == .local ? "Preparing local model · \(AgentContextBudget.label(tokens: context)) context…" : "Connecting to \(provider.rawValue)…" }
                 submittedProvider = provider
                 let apiKey = useChatGPT ? try await OpenAIAccount.accessToken() : configuredKey

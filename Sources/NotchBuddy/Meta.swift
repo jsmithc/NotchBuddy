@@ -34,8 +34,9 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.5"
+    static let version = "2.3.6"
     static let highlights: [(title: String, detail: String)] = [
+        ("Mode-aware context effort", "Assistant uses 8K, 16K, or 32K context for low, med, and high effort. Concise uses 32K, 64K, or 100K. Coder uses 32K, 100K, or 200K. Local and Lapis models use this scale, capped by the model's real context limit and local RAM."),
         ("Reliable multi-step tools", "Buddy chat now replays real assistant tool calls and results in history, keeps the latest trace inside local context, and retries a tool request that returns no call instead of claiming it was done."),
         ("Organizer search", "Calendar list and query actions filter by title, notes, location, or id, so follow-up rename and delete commands find the right Apple or built-in item."),
         ("Assistant everywhere", "The mode picker, sidebar, settings, tool descriptions, and empty states now say Assistant. Old saved default-mode selections open as Assistant."),

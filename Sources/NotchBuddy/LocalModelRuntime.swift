@@ -23,7 +23,8 @@ final class LocalModelRuntime {
         while isLoading {
             try await Task.sleep(for: .milliseconds(150))
         }
-        let requestedContext = max(AgentContextBudget.minimumTokens, context)
+        let modelContextLimit = AgentContextBudget.modelLimit(provider: .local, localModelPath: path, modelName: "")
+        let requestedContext = max(AgentContextBudget.minimumTokens, modelContextLimit.map { min(context, max(AgentContextBudget.minimumTokens, $0)) } ?? context)
         if activeModelPath == path, activeServerPath == serverPath, activeContext == requestedContext, process?.isRunning == true {
             activeRequests += 1
             status = "Resuming local model · \(AgentContextBudget.label(tokens: requestedContext)) context"
