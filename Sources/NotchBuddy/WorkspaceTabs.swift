@@ -1798,6 +1798,9 @@ struct BuddyChatTabView: View {
                 if state.prefs.hasNamedBuddy {
                     sessionPickerMenu
                     personaPickerMenu
+                    if state.aiChat.persona.isCoderFamily {
+                        projectFolderControl
+                    }
                     ProviderModelSwitchers(state: state, compact: true, vertical: true)
                 }
 
@@ -2283,6 +2286,71 @@ struct BuddyChatTabView: View {
         .menuStyle(.borderlessButton)
         .frame(maxWidth: .infinity, alignment: .leading)
         .help("Assistant mode")
+    }
+
+    private var projectFolderControl: some View {
+        let folder = state.aiChat.projectFolder ?? ""
+        let label = folder.isEmpty ? "Project folder" : URL(fileURLWithPath: folder).lastPathComponent
+        return HStack(spacing: 2) {
+            Button {
+                chooseProjectFolder()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(label)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(folder.isEmpty ? "Choose the project folder for this chat" : "Project folder: \(folder)")
+            .contextMenu {
+                Button("Choose Folder…") { chooseProjectFolder() }
+                if !folder.isEmpty {
+                    Button("Use Home Folder") { state.aiChat.projectFolder = nil }
+                }
+            }
+            if !folder.isEmpty {
+                Button {
+                    state.aiChat.projectFolder = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9))
+                        .frame(width: 12, height: 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white.opacity(0.48))
+                .help("Use home folder instead")
+            }
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.08), in: Capsule())
+    }
+
+    private func chooseProjectFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use Folder"
+        panel.message = "Choose the folder where file tools and shell commands start for this chat."
+        if let current = state.aiChat.projectFolder {
+            panel.directoryURL = URL(fileURLWithPath: current)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            state.aiChat.projectFolder = url.standardizedFileURL.path
+        }
     }
 
     private var chatActionsPill: some View {

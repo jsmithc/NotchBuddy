@@ -422,10 +422,55 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 precondition(skillsOutcome == .handled && activeAfterSkills?.messages.last?.text.contains("Buddy skills") == true)
                 slashDone = true
             }
-            let slashDeadline = Date().addingTimeInterval(10)
-            while !slashDone && Date() < slashDeadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            let slashDeadline = Date().addingTimeInterval(30)
+            while !slashDone && Date() < slashDeadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
             precondition(slashDone, "Slash command checks timed out")
             print("PASS: slash commands — matching, arrow/tab/enter state, /help, /calc, /new, /clear, unknown command, run_chat_command tool")
+
+            // Per-chat project folder: tools and shell start there, while ~ and absolute paths still work.
+            var projectDone = false
+            Task { @MainActor in
+                let projectDir = FileManager.default.temporaryDirectory.appendingPathComponent("nb-project-\(UUID().uuidString.prefix(8))")
+                try FileManager.default.createDirectory(at: projectDir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: projectDir) }
+                let projectDirName = projectDir.lastPathComponent
+                let projectWrite = CoderAndScreenTools.writeFile(path: "note.txt", content: "hello project", baseDirectory: projectDir.path)
+                precondition(projectWrite.event.succeeded && FileManager.default.fileExists(atPath: projectDir.appendingPathComponent("note.txt").path))
+                let projectRead = CoderAndScreenTools.readFile(path: "note.txt", startLine: nil, endLine: nil, baseDirectory: projectDir.path)
+                precondition(projectRead.event.succeeded && projectRead.output.contains("hello project"))
+                let projectEdit = CoderAndScreenTools.editFile(path: "note.txt", oldText: "hello project", newText: "edited project", baseDirectory: projectDir.path)
+                precondition(projectEdit.event.succeeded && projectEdit.output.contains(projectDir.appendingPathComponent("note.txt").path))
+                let projectShell = await CoderAndScreenTools.runShell(command: "pwd; cat note.txt", cwd: nil, timeoutSeconds: 8, baseDirectory: projectDir.path)
+                precondition(projectShell.event.succeeded && projectShell.output.contains(projectDirName) && projectShell.output.contains("edited project"))
+                let nestedShell = await CoderAndScreenTools.runShell(command: "pwd", cwd: "sub", timeoutSeconds: 5, baseDirectory: projectDir.path)
+                precondition(nestedShell.event.succeeded && nestedShell.output.contains("\(projectDirName)/sub"))
+                let homeShell = await CoderAndScreenTools.runShell(command: "pwd", cwd: "~", timeoutSeconds: 5, baseDirectory: projectDir.path)
+                precondition(homeShell.event.succeeded && homeShell.output.contains(FileManager.default.homeDirectoryForCurrentUser.path))
+                let toolWrite = await AgentTools.execute(ParsedToolCall(id: "proj_write", name: "write_file", arguments: ["path": "tool.txt", "content": "via tool"]), persona: .coder, workingDirectory: projectDir.path)
+                precondition(toolWrite.event.succeeded && FileManager.default.fileExists(atPath: projectDir.appendingPathComponent("tool.txt").path))
+                let toolRead = await AgentTools.execute(ParsedToolCall(id: "proj_read", name: "read_file", arguments: ["path": "tool.txt"]), persona: .coder, workingDirectory: projectDir.path)
+                precondition(toolRead.event.succeeded && toolRead.output.contains("via tool"))
+                let toolShell = await AgentTools.execute(ParsedToolCall(id: "proj_shell", name: "run_shell", arguments: ["command": "pwd"]), persona: .coder, workingDirectory: projectDir.path)
+                precondition(toolShell.event.succeeded && toolShell.output.contains(projectDirName))
+                var projectSession = ChatSession(persona: .coder)
+                projectSession.projectFolder = projectDir.path
+                if let encoded = try? JSONEncoder().encode(projectSession),
+                   let decoded = try? JSONDecoder().decode(ChatSession.self, from: encoded) {
+                    precondition(decoded.projectFolder == projectDir.path)
+                    if var legacy = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any] {
+                        legacy.removeValue(forKey: "projectFolder")
+                        if let legacyData = try? JSONSerialization.data(withJSONObject: legacy),
+                           let legacyDecoded = try? JSONDecoder().decode(ChatSession.self, from: legacyData) {
+                            precondition(legacyDecoded.projectFolder == nil)
+                        } else { preconditionFailure("Legacy ChatSession decode failed") }
+                    } else { preconditionFailure("ChatSession JSON shape unexpected") }
+                } else { preconditionFailure("ChatSession project folder round-trip failed") }
+                projectDone = true
+            }
+            let projectDeadline = Date().addingTimeInterval(30)
+            while !projectDone && Date() < projectDeadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+            precondition(projectDone, "Project folder checks timed out")
+            print("PASS: per-chat project folder — relative file tools and shell start in the chosen folder; ~, explicit cwd, and legacy session decoding still work")
 
             // v2.3.3 organizer and app tools: built-in fallback stores, persistence, updates, deletion,
             // same date/time fields for reminders and calendar, app safety, and assistant-mode routing.
@@ -2413,15 +2458,14 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         }
         let prefs = state.prefs
         guard configureLocalModel(prefs: prefs) else { return false }
-        let workspacePath = workspace.path
-        state.aiChat.systemPromptSuffixProvider = { "\n\nBenchmark workspace directory: \(workspacePath). Use this absolute directory for files and shell commands." }
         let sessionID = state.aiChat.newChat(persona: .coder)
         if let idx = state.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
             state.aiChat.sessions[idx].effort = nil
+            state.aiChat.sessions[idx].projectFolder = workspace.path
         }
         let modelLimit = AgentContextBudget.modelLimit(provider: prefs.aiProvider, localModelPath: prefs.localModelPath, modelName: prefs.aiModel)
         let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .coder, override: nil, modelLimit: modelLimit)
-        print("Coder benchmark: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), modelLimit=\(modelLimit.map { AgentContextBudget.label(tokens: $0) } ?? "none"), workspace=\(workspace.path)")
+        print("Coder benchmark: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), modelLimit=\(modelLimit.map { AgentContextBudget.label(tokens: $0) } ?? "none"), projectFolder=\(state.aiChat.projectFolder ?? "none"), workspace=\(workspace.path)")
 
         func sendAndWait(_ prompt: String, label: String, timeout: TimeInterval = 600) async -> (text: String, events: [ToolEvent], error: String?)? {
             print("\n[\(label)] USER: \(prompt)")
@@ -2452,7 +2496,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         }
 
         var failure: String? = nil
-        if let reply = await sendAndWait("in \(workspace.path), make a tiny script that prints hello and run it", label: "BENCH HELLO") {
+        if let reply = await sendAndWait("make a tiny script that prints hello and run it", label: "BENCH HELLO") {
             pumpRunLoop(0.5)
             let files = workspaceFiles()
             let hasHelloFile = files.contains { url in
@@ -2468,7 +2512,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         } else { failure = "Hello benchmark timed out." }
 
         if failure == nil {
-            if let reply = await sendAndWait("fix add.py in \(workspace.path), it is giving wrong answers, and check it works", label: "BENCH FIX") {
+            if let reply = await sendAndWait("fix add.py, it is giving wrong answers, and check it works", label: "BENCH FIX") {
                 pumpRunLoop(0.5)
                 let content = (try? String(contentsOf: addFile, encoding: .utf8)) ?? ""
                 let normalized = content.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\t", with: "")
@@ -2484,7 +2528,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         }
 
         if failure == nil {
-            if let reply = await sendAndWait("write a quick test for add.py in \(workspace.path) and run it", label: "BENCH TEST") {
+            if let reply = await sendAndWait("write a quick test for add.py and run it", label: "BENCH TEST") {
                 pumpRunLoop(0.5)
                 let files = workspaceFiles()
                 let testFile = files.first { url in

@@ -125,18 +125,27 @@ enum CoderAndScreenTools {
 
     // MARK: - Coding Agent Tools (OpenCode / Claude Code-Class Harness)
 
-    private static func resolvePath(_ raw: String) -> String {
+    private static func resolvePath(_ raw: String, baseDirectory: String? = nil) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let home = FileManager.default.homeDirectoryForCurrentUser
-        if trimmed.isEmpty { return home.path }
+        let base: URL = {
+            if let baseDirectory {
+                let trimmedBase = baseDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedBase.isEmpty {
+                    return URL(fileURLWithPath: (trimmedBase as NSString).expandingTildeInPath).standardizedFileURL
+                }
+            }
+            return home
+        }()
+        if trimmed.isEmpty { return base.path }
         let expanded = (trimmed as NSString).expandingTildeInPath
         if expanded.hasPrefix("/") { return (expanded as NSString).standardizingPath }
         // Match run_shell's default cwd so relative paths behave consistently across tools.
-        return home.appendingPathComponent(expanded).standardizedFileURL.path
+        return base.appendingPathComponent(expanded).standardizedFileURL.path
     }
 
-    static func listDir(path rawPath: String, maxDepth: Int) -> ToolExecutionResult {
-        let base = resolvePath(rawPath)
+    static func listDir(path rawPath: String, maxDepth: Int, baseDirectory: String? = nil) -> ToolExecutionResult {
+        let base = resolvePath(rawPath, baseDirectory: baseDirectory)
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: base, isDirectory: &isDir), isDir.boolValue else {
@@ -179,9 +188,9 @@ enum CoderAndScreenTools {
         )
     }
 
-    static func globSearch(pattern: String, path rawPath: String) -> ToolExecutionResult {
+    static func globSearch(pattern: String, path rawPath: String, baseDirectory: String? = nil) -> ToolExecutionResult {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = resolvePath(rawPath)
+        let base = resolvePath(rawPath, baseDirectory: baseDirectory)
         guard !trimmed.isEmpty, let regex = globRegex(trimmed) else {
             return ToolExecutionResult(output: "Error: empty or invalid glob pattern.", event: ToolEvent(toolName: "glob_search", summary: "Invalid glob", succeeded: false))
         }
@@ -244,8 +253,8 @@ enum CoderAndScreenTools {
         return try? NSRegularExpression(pattern: pattern)
     }
 
-    static func readFile(path rawPath: String, startLine: Int?, endLine: Int?) -> ToolExecutionResult {
-        let path = resolvePath(rawPath)
+    static func readFile(path rawPath: String, startLine: Int?, endLine: Int?, baseDirectory: String? = nil) -> ToolExecutionResult {
+        let path = resolvePath(rawPath, baseDirectory: baseDirectory)
         guard FileManager.default.isReadableFile(atPath: path) else {
             return ToolExecutionResult(
                 output: "Error: file not found or unreadable at '\(path)'.",
@@ -280,8 +289,8 @@ enum CoderAndScreenTools {
         )
     }
 
-    static func editFile(path rawPath: String, oldText: String, newText: String) -> ToolExecutionResult {
-        let path = resolvePath(rawPath)
+    static func editFile(path rawPath: String, oldText: String, newText: String, baseDirectory: String? = nil) -> ToolExecutionResult {
+        let path = resolvePath(rawPath, baseDirectory: baseDirectory)
         let name = URL(fileURLWithPath: path).lastPathComponent
         guard !oldText.isEmpty else {
             return ToolExecutionResult(
@@ -332,8 +341,8 @@ enum CoderAndScreenTools {
         }
     }
 
-    static func writeFile(path rawPath: String, content: String) -> ToolExecutionResult {
-        let path = resolvePath(rawPath)
+    static func writeFile(path rawPath: String, content: String, baseDirectory: String? = nil) -> ToolExecutionResult {
+        let path = resolvePath(rawPath, baseDirectory: baseDirectory)
         let url = URL(fileURLWithPath: path)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -351,8 +360,8 @@ enum CoderAndScreenTools {
         }
     }
 
-    static func grepSearch(pattern: String, path rawPath: String, glob: String?) async -> ToolExecutionResult {
-        let base = resolvePath(rawPath)
+    static func grepSearch(pattern: String, path rawPath: String, glob: String?, baseDirectory: String? = nil) async -> ToolExecutionResult {
+        let base = resolvePath(rawPath, baseDirectory: baseDirectory)
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return ToolExecutionResult(
@@ -407,7 +416,7 @@ enum CoderAndScreenTools {
         )
     }
 
-    static func runShell(command: String, cwd: String?, timeoutSeconds: Int? = nil) async -> ToolExecutionResult {
+    static func runShell(command: String, cwd: String?, timeoutSeconds: Int? = nil, baseDirectory: String? = nil) async -> ToolExecutionResult {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return ToolExecutionResult(
@@ -426,8 +435,12 @@ enum CoderAndScreenTools {
             )
         }
 
-        var dirPath = FileManager.default.homeDirectoryForCurrentUser.path
-        if let cwd { dirPath = resolvePath(cwd) }
+        let dirPath: String
+        if let cwd, !cwd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            dirPath = resolvePath(cwd, baseDirectory: baseDirectory)
+        } else {
+            dirPath = resolvePath("", baseDirectory: baseDirectory)
+        }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dirPath, isDirectory: &isDirectory), isDirectory.boolValue else {
             return ToolExecutionResult(

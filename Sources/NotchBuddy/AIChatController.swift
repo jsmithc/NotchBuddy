@@ -57,6 +57,8 @@ struct ChatSession: Identifiable, Codable {
     var persona: AgentPersona = .assistant
     /// Optional per-session override. Nil follows the current persona's context default.
     var effort: AgentEffort?
+    /// Optional folder where Coder file tools and shell commands start. Nil uses the home folder.
+    var projectFolder: String?
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     var isSending: Bool = false
@@ -66,7 +68,7 @@ struct ChatSession: Identifiable, Codable {
     var activeToolKind: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, messages, draft, pendingAttachment, persona, effort, createdAt, updatedAt
+        case id, title, messages, draft, pendingAttachment, persona, effort, projectFolder, createdAt, updatedAt
     }
 
     init(id: UUID = UUID(), title: String = ChatSession.defaultTitle, persona: AgentPersona = .assistant) {
@@ -258,6 +260,15 @@ final class AIChatController {
         set {
             guard sessions.indices.contains(activeIndex) else { return }
             sessions[activeIndex].effort = newValue
+        }
+    }
+
+    var projectFolder: String? {
+        get { sessions.indices.contains(activeIndex) ? sessions[activeIndex].projectFolder : nil }
+        set {
+            guard sessions.indices.contains(activeIndex) else { return }
+            sessions[activeIndex].projectFolder = newValue
+            sessions[activeIndex].updatedAt = Date()
         }
     }
 
@@ -751,6 +762,16 @@ final class AIChatController {
         let history = sessions[sessionIdx].messages.filter { $0.role != .error && $0.id != targetID }
         let currentPersona = sessions[sessionIdx].persona
         let currentEffort = sessions[sessionIdx].effort
+        let rawProjectFolder = currentPersona.isCoderFamily
+            ? (sessions[sessionIdx].projectFolder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : ""
+        var workingDirectory: String? = nil
+        if !rawProjectFolder.isEmpty {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: rawProjectFolder, isDirectory: &isDir), isDir.boolValue {
+                workingDirectory = URL(fileURLWithPath: rawProjectFolder).standardizedFileURL.path
+            }
+        }
         let buddyName = prefs.buddyName
         let timerCallback = onStartTimerMinutes
         let styleCallback = onApplyCustomStyle
@@ -804,6 +825,7 @@ final class AIChatController {
                     latestAttachment: attachment,
                     contextTokens: context,
                     systemSuffix: systemPromptSuffix,
+                    workingDirectory: workingDirectory,
                     onMacAction: { action in
                         await MainActor.run {
                             if action.lowercased().hasPrefix("start_timer:") {
@@ -979,6 +1001,7 @@ final class AIChatController {
         latestAttachment: ChatAttachment?,
         contextTokens: Int? = nil,
         systemSuffix: String = "",
+        workingDirectory: String? = nil,
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
         extraOpenAIToolsData: Data? = nil,
@@ -993,6 +1016,10 @@ final class AIChatController {
         let tier = ModelSizeTier.classify(modelName: resolvedModel, provider: provider)
         let df = DateFormatter()
         df.dateFormat = "EEEE, MMM d, yyyy h:mm a zzz"
+        let projectDirectoryNote: String = {
+            guard let workingDirectory, !workingDirectory.isEmpty else { return "" }
+            return "\n\nProject folder for this chat: \(workingDirectory). File tools and shell commands start in this folder. Use relative paths inside it unless the user gives an absolute path."
+        }()
         let systemPrompt = PromptBuilder.systemPrompt(
             persona: persona,
             buddyName: buddyName,
@@ -1000,7 +1027,7 @@ final class AIChatController {
             isLocalOrCluster: (provider == .local || provider == .lapis),
             currentDateString: df.string(from: Date()),
             useXMLToolFallback: provider == .lapisCrew
-        ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData) + systemSuffix
+        ) + AgentTools.connectedToolsPromptNote(from: extraOpenAIToolsData) + systemSuffix + projectDirectoryNote
 
         switch provider {
         case .local, .lapis, .lapisCrew, .openAICompatible:
@@ -1017,6 +1044,7 @@ final class AIChatController {
                 latestAttachment: latestAttachment,
                 contextTokens: contextTokens,
                 systemSuffix: systemSuffix,
+                workingDirectory: workingDirectory,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
@@ -1036,6 +1064,7 @@ final class AIChatController {
                 systemPrompt: systemPrompt,
                 history: history,
                 latestAttachment: latestAttachment,
+                workingDirectory: workingDirectory,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
@@ -1055,6 +1084,7 @@ final class AIChatController {
                 systemPrompt: systemPrompt,
                 history: history,
                 latestAttachment: latestAttachment,
+                workingDirectory: workingDirectory,
                 onMacAction: onMacAction,
                 onDesignStyle: onDesignStyle,
                 extraOpenAIToolsData: extraOpenAIToolsData,
@@ -1336,6 +1366,7 @@ final class AIChatController {
         latestAttachment: ChatAttachment?,
         contextTokens: Int? = nil,
         systemSuffix: String = "",
+        workingDirectory: String? = nil,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
@@ -1478,7 +1509,7 @@ final class AIChatController {
                     let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
+                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
                     await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                     observationBlocks.append("Tool `\(tc.name)` result:\n\(exec.output)")
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
@@ -1525,7 +1556,7 @@ final class AIChatController {
                     let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
-                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
+                    }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
                     await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                     apiMessages.append([
@@ -1888,6 +1919,7 @@ final class AIChatController {
         systemPrompt: String,
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
+        workingDirectory: String? = nil,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
@@ -2007,7 +2039,7 @@ final class AIChatController {
                 let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
+                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
                 await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                 if let img = exec.attachedImageJPEG {
                     toolResults.append([
@@ -2042,6 +2074,7 @@ final class AIChatController {
         systemPrompt: String,
         history: [ChatMessage],
         latestAttachment: ChatAttachment?,
+        workingDirectory: String? = nil,
         onMacAction: (@Sendable (String) async -> String)?,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)?,
         extraOpenAIToolsData: Data?,
@@ -2158,7 +2191,7 @@ final class AIChatController {
                 let exec = await AgentTools.execute(tc, persona: persona, onMacAction: { act in
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
-                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
+                }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool, workingDirectory: workingDirectory)
                 await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                 responseParts.append([
                     "functionResponse": [

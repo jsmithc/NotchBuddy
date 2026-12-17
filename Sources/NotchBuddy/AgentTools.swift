@@ -829,7 +829,8 @@ enum AgentTools {
         persona: AgentPersona,
         onMacAction: (@Sendable (String) async -> String)? = nil,
         onDesignStyle: (@Sendable (CustomBuddyStyle) async -> String)? = nil,
-        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil
+        onConnectedTool: (@Sendable (String, [String: String]) async -> ToolExecutionResult?)? = nil,
+        workingDirectory: String? = nil
     ) async -> ToolExecutionResult {
         let codingTools: Set<String> = ["list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write"]
         if codingTools.contains(call.name), !persona.isCoderFamily {
@@ -860,39 +861,39 @@ enum AgentTools {
             return await CoderAndScreenTools.captureScreen(mode: mode)
 
         case "list_dir":
-            let path = call.arguments["path"] ?? "~"
+            let path = call.arguments["path"] ?? ""
             let depth = Int(call.arguments["max_depth"] ?? "") ?? 2
-            return CoderAndScreenTools.listDir(path: path, maxDepth: depth)
+            return CoderAndScreenTools.listDir(path: path, maxDepth: depth, baseDirectory: workingDirectory)
 
         case "glob_search":
-            return CoderAndScreenTools.globSearch(pattern: call.arguments["pattern"] ?? "", path: call.arguments["path"] ?? "~")
+            return CoderAndScreenTools.globSearch(pattern: call.arguments["pattern"] ?? "", path: call.arguments["path"] ?? "", baseDirectory: workingDirectory)
 
         case "grep_search":
             let pattern = call.arguments["pattern"] ?? ""
-            let path = call.arguments["path"] ?? "."
-            return await CoderAndScreenTools.grepSearch(pattern: pattern, path: path, glob: call.arguments["glob"])
+            let path = call.arguments["path"] ?? ""
+            return await CoderAndScreenTools.grepSearch(pattern: pattern, path: path, glob: call.arguments["glob"], baseDirectory: workingDirectory)
 
         case "read_file":
             let path = call.arguments["path"] ?? ""
             let sLine = Int(call.arguments["start_line"] ?? "")
             let eLine = Int(call.arguments["end_line"] ?? "")
-            return CoderAndScreenTools.readFile(path: path, startLine: sLine, endLine: eLine)
+            return CoderAndScreenTools.readFile(path: path, startLine: sLine, endLine: eLine, baseDirectory: workingDirectory)
 
         case "edit_file":
             let path = call.arguments["path"] ?? ""
             let oldText = call.arguments["old_text"] ?? ""
             let newText = call.arguments["new_text"] ?? ""
-            return CoderAndScreenTools.editFile(path: path, oldText: oldText, newText: newText)
+            return CoderAndScreenTools.editFile(path: path, oldText: oldText, newText: newText, baseDirectory: workingDirectory)
 
         case "write_file":
             let path = call.arguments["path"] ?? ""
             let content = call.arguments["content"] ?? ""
-            return CoderAndScreenTools.writeFile(path: path, content: content)
+            return CoderAndScreenTools.writeFile(path: path, content: content, baseDirectory: workingDirectory)
 
         case "run_shell":
             let command = call.arguments["command"] ?? ""
             let timeout = Int(call.arguments["timeout_seconds"] ?? "") ?? 120
-            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"], timeoutSeconds: timeout)
+            return await CoderAndScreenTools.runShell(command: command, cwd: call.arguments["cwd"], timeoutSeconds: timeout, baseDirectory: workingDirectory)
 
         case "todo_write":
             let items = parseTodos(call.arguments["todos"] ?? "")
