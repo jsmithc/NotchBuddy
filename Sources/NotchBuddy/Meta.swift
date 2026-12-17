@@ -34,8 +34,10 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.4"
+    static let version = "2.3.5"
     static let highlights: [(title: String, detail: String)] = [
+        ("Reliable multi-step tools", "Buddy chat now replays real assistant tool calls and results in history, keeps the latest trace inside local context, and retries a tool request that returns no call instead of claiming it was done."),
+        ("Organizer search", "Calendar list and query actions filter by title, notes, location, or id, so follow-up rename and delete commands find the right Apple or built-in item."),
         ("Assistant everywhere", "The mode picker, sidebar, settings, tool descriptions, and empty states now say Assistant. Old saved default-mode selections open as Assistant."),
         ("Assistant mode", "The default mode is now named Assistant. The name shows what Buddy can do: talk, use tools, and finish everyday tasks."),
         ("Reminders with Apple or built-in storage", "Buddy can list, add, change, complete, reopen, and delete reminders. It uses Apple Reminders when connected and built-in reminders when not."),

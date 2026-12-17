@@ -1066,6 +1066,257 @@ final class AIChatController {
 
     // MARK: - OpenAI / Ollama / Lapis / llama.cpp Agent Loop
 
+    nonisolated static func estimatedTokens(_ text: String) -> Int {
+        // Calibrated against llama-server chat-template prompts (~3.5 UTF-8 bytes/token).
+        max(1, (text.utf8.count * 10 + 17) / 35)
+    }
+
+    nonisolated static func compactToolOutput(_ output: String, limit: Int = 700) -> String {
+        let clean = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count > limit else { return clean }
+        let headCount = max(1, limit * 2 / 3)
+        let tailCount = max(1, limit - headCount - 18)
+        let head = String(clean.prefix(headCount))
+        var preserved = ""
+        if let idLabel = clean.range(of: "id:") {
+            let valueStart = clean.index(idLabel.upperBound, offsetBy: 1, limitedBy: clean.endIndex) ?? idLabel.upperBound
+            let searchEnd = clean.index(valueStart, offsetBy: 120, limitedBy: clean.endIndex) ?? clean.endIndex
+            let segment = clean[valueStart..<searchEnd]
+            let stop = segment.firstIndex(where: { $0 == "," || $0 == "\n" || $0 == "·" || $0 == "]" }) ?? segment.endIndex
+            let idValue = String(segment[..<stop]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !idValue.isEmpty && !head.contains(idValue) {
+                preserved = "\n…[id: \(idValue)]…\n"
+            }
+        }
+        return head + preserved + "…[trimmed]…" + String(clean.suffix(tailCount))
+    }
+
+    nonisolated static func toolTraceEvent(_ event: ToolEvent, call: ParsedToolCall, output: String) -> ToolEvent {
+        var traced = event
+        let rawID = call.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        traced.callID = rawID.isEmpty ? "call_\(event.id.uuidString.prefix(8))" : rawID
+        let argJSON = (try? JSONSerialization.data(withJSONObject: call.arguments, options: [.sortedKeys]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        traced.argumentsJSON = argJSON
+        traced.output = String(output.prefix(6000))
+        return traced
+    }
+
+    nonisolated static func openAIHistoryMessages(
+        history: [ChatMessage],
+        latestAttachment: ChatAttachment?,
+        toolsSchema: [[String: Any]],
+        systemPrompt: String,
+        contextTokens: Int?,
+        maxTokens: Int,
+        provider: AIProviderKind
+    ) -> [[String: Any]] {
+        let slice: [ChatMessage]
+        let historyBudget: Int?
+        if let contextTokens, provider == .local || provider == .lapis {
+            slice = Array(history.suffix(40))
+            let toolsText = (try? JSONSerialization.data(withJSONObject: toolsSchema)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let base = estimatedTokens(systemPrompt + toolsText) + 128
+            let reserve = min(maxTokens, 512)
+            historyBudget = max(160, contextTokens - reserve - base)
+        } else {
+            slice = Array(history.suffix(10))
+            historyBudget = nil
+        }
+
+        func apiMessages(for msg: ChatMessage, isLast: Bool, toolLimit: Int = 700, textLimit: Int = 4000, maxToolEvents: Int? = nil) -> [[String: Any]] {
+            var out: [[String: Any]] = []
+            if msg.role == .user {
+                if isLast, let att = latestAttachment {
+                    let combinedPrompt: String = {
+                        if let txt = att.textContent, !txt.isEmpty {
+                            return "\(msg.text)\n\n[\(att.name)]:\n\(txt)"
+                        }
+                        return msg.text
+                    }()
+                    if let png = att.imagePNG {
+                        out.append([
+                            "role": "user",
+                            "content": [
+                                ["type": "text", "text": combinedPrompt],
+                                ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(png.base64EncodedString())"]]
+                            ]
+                        ])
+                    } else if let txt = att.textContent {
+                        out.append(["role": "user", "content": "\(msg.text)\n\n[\(att.name)]:\n\(txt)"])
+                    } else {
+                        out.append(["role": "user", "content": msg.text])
+                    }
+                } else {
+                    out.append(["role": "user", "content": msg.text])
+                }
+                return out
+            }
+            // Replay real assistant tool calls and their matching tool results.
+            let tracedAll = msg.toolEvents.filter { !($0.output ?? "").isEmpty }
+            let traced = maxToolEvents.map { Array(tracedAll.suffix($0)) } ?? tracedAll
+            if !traced.isEmpty {
+                for event in traced {
+                    let callID = (event.callID?.isEmpty == false ? event.callID! : "call_\(event.id.uuidString.prefix(8))")
+                    let args = (event.argumentsJSON?.isEmpty == false ? event.argumentsJSON! : "{}")
+                    out.append([
+                        "role": "assistant",
+                        "content": NSNull(),
+                        "tool_calls": [[
+                            "id": callID,
+                            "type": "function",
+                            "function": ["name": event.toolName, "arguments": args]
+                        ]]
+                    ])
+                    out.append([
+                        "role": "tool",
+                        "tool_call_id": callID,
+                        "name": event.toolName,
+                        "content": compactToolOutput(event.output ?? event.summary, limit: toolLimit)
+                    ])
+                }
+            }
+            if !msg.text.isEmpty {
+                let text = msg.text.count > textLimit ? String(msg.text.prefix(textLimit)) + "…" : msg.text
+                out.append(["role": "assistant", "content": text])
+            } else if traced.isEmpty {
+                out.append(["role": "assistant", "content": ""])
+            }
+            return out
+        }
+
+        let groups = slice.enumerated().map { idx, msg in
+            apiMessages(for: msg, isLast: idx == slice.count - 1)
+        }
+        guard let budget = historyBudget else { return groups.flatMap { $0 } }
+
+        func groupTokens(_ group: [[String: Any]]) -> Int {
+            guard let data = try? JSONSerialization.data(withJSONObject: group), let text = String(data: data, encoding: .utf8) else { return 32 }
+            return estimatedTokens(text) + 8 * group.count
+        }
+
+        var kept: [[[String: Any]]] = []
+        var used = 0
+        for (offset, group) in groups.reversed().enumerated() {
+            var candidate = group
+            var cost = groupTokens(candidate)
+            if offset != 0 && used + cost > budget {
+                // Compress the nearest older turn (especially tool call/result traces) before dropping it.
+                let original = slice[slice.count - 1 - offset]
+                let compressed = apiMessages(for: original, isLast: false, toolLimit: 320, textLimit: 260)
+                let compressedCost = groupTokens(compressed)
+                if used + compressedCost <= budget {
+                    candidate = compressed
+                    cost = compressedCost
+                } else {
+                    let paired = apiMessages(for: original, isLast: false, toolLimit: 260, textLimit: 200, maxToolEvents: 2)
+                    let pairedCost = groupTokens(paired)
+                    if used + pairedCost <= budget {
+                        candidate = paired
+                        cost = pairedCost
+                    } else {
+                        let ultra = apiMessages(for: original, isLast: false, toolLimit: 190, textLimit: 130, maxToolEvents: 2)
+                        let ultraCost = groupTokens(ultra)
+                        if used + ultraCost <= budget {
+                            candidate = ultra
+                            cost = ultraCost
+                        } else {
+                            break
+                        }
+                    }
+                }
+            }
+            if offset == 0 || used + cost <= budget {
+                kept.append(candidate)
+                used += cost
+            } else {
+                break
+            }
+        }
+        return kept.reversed().flatMap { $0 }
+    }
+
+    nonisolated static func trimOpenAIMessagesForContext(
+        _ messages: inout [[String: Any]],
+        toolsSchema: [[String: Any]],
+        contextTokens: Int?,
+        maxTokens: Int,
+        provider: AIProviderKind
+    ) {
+        guard let contextTokens, provider == .local || provider == .lapis, messages.count > 1 else { return }
+        let toolsText = (try? JSONSerialization.data(withJSONObject: toolsSchema)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let toolsEstimate = estimatedTokens(toolsText)
+        let budget = max(1024, contextTokens - min(maxTokens, 512))
+        func estimate() -> Int {
+            guard let data = try? JSONSerialization.data(withJSONObject: messages), let text = String(data: data, encoding: .utf8) else { return 64 }
+            return estimatedTokens(text) + toolsEstimate + 8 * messages.count
+        }
+        guard estimate() > budget else { return }
+
+        // Drop older conversation groups before the current user turn first.
+        let realUserIdx = messages.indices.last { idx in
+            guard (messages[idx]["role"] as? String) == "user", let content = messages[idx]["content"] as? String else { return false }
+            return !content.hasPrefix("Tool check:") && !content.hasPrefix("The tool-step budget is exhausted.")
+        } ?? (messages.count - 1)
+        if realUserIdx > 1 {
+            messages.removeSubrange(1..<realUserIdx)
+        }
+
+        func compactTools(limit: Int) {
+            for idx in messages.indices where (messages[idx]["role"] as? String) == "tool" {
+                if let content = messages[idx]["content"] as? String {
+                    messages[idx]["content"] = compactToolOutput(content, limit: limit)
+                }
+            }
+        }
+        compactTools(limit: 700)
+        if estimate() <= budget { return }
+        compactTools(limit: 320)
+        if estimate() <= budget { return }
+
+        // Keep the latest user turn and the newest tool exchange; drop older exchanges.
+        let currentUserIdx = messages.indices.last { ($0 > 0) && (messages[$0]["role"] as? String) == "user" } ?? 1
+        while estimate() > budget {
+            guard let firstCallIdx = messages.indices.first(where: { idx in
+                idx > currentUserIdx && (messages[idx]["role"] as? String) == "assistant" && messages[idx]["tool_calls"] != nil
+            }) else { break }
+            let hasLaterCall = messages.indices.contains { idx in
+                idx > firstCallIdx && (messages[idx]["role"] as? String) == "assistant" && messages[idx]["tool_calls"] != nil
+            }
+            guard hasLaterCall else { break }
+            var end = firstCallIdx + 1
+            while end < messages.count && (messages[end]["role"] as? String) == "tool" { end += 1 }
+            messages.removeSubrange(firstCallIdx..<end)
+        }
+    }
+
+    nonisolated static func shouldRetryWithoutToolCall(history: [ChatMessage], persona: AgentPersona, response: String) -> Bool {
+        guard let latestUser = history.last(where: { $0.role == .user }) else { return false }
+        let latest = latestUser.text.lowercased()
+        let recent = history.suffix(5).flatMap { msg -> [String] in
+            var parts = [msg.text]
+            for event in msg.toolEvents { parts.append("\(event.toolName) \(event.summary)") }
+            return parts
+        }.joined(separator: " ").lowercased()
+        func matches(_ text: String, _ patterns: [String]) -> Bool {
+            patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
+        }
+        let organizerContext = matches(recent, ["\\b(reminder|reminders|calendar|event|events|appointment|appointments|manage_reminders|manage_calendar)\\b"])
+        let actionVerbs = ["\\b(add|create|make|set|put|schedule|remind|update|change|rename|move|reschedule|complete|reopen|delete|remove|cancel|clear|list|show|check|mark)\\b"]
+        let organizerRequest = organizerContext && matches(latest, actionVerbs)
+        let explicitTool = matches(latest, ["\\b(manage_reminders|manage_calendar|run_shell|write_file|edit_file|read_file|list_dir|glob_search|grep_search|web_search|fetch_url|manage_app)\\b"])
+        let codingContext = matches(recent, ["\\b(script|file|files|code|function|test|tests|unittest|pytest|bug|error|compile|build|project|repo|directory|folder|shell|terminal|command|hello|python|swift|javascript)\\b|\\.(py|swift|js|ts|sh|json|md)\\b"])
+        let codingVerbs = ["\\b(write|create|make|add|fix|run|execute|test|build|debug|implement|refactor|edit|modify|update|delete|remove|check|verify|find|search|inspect|open|read|compile)\\b"]
+        let codingRequest = persona.isCoderFamily && codingContext && matches(latest, codingVerbs)
+        guard organizerRequest || explicitTool || codingRequest else { return false }
+        let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let lower = trimmed.lowercased()
+        let claims = matches(lower, ["\\b(done|created|added|updated|changed|renamed|deleted|removed|scheduled|saved|completed|moved|fixed|wrote|ran|executed|passed|success|successful|set)\\b"])
+        if lower.contains("?") && !claims { return false }
+        return true
+    }
+
     nonisolated private static func runOpenAIAgentLoop(
         provider: AIProviderKind,
         endpoint: String,
@@ -1093,36 +1344,6 @@ final class AIChatController {
             throw URLError(.badURL)
         }
 
-        var apiMessages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
-        let slice = Array(history.suffix(10))
-        for (idx, msg) in slice.enumerated() {
-            let isLast = (idx == slice.count - 1)
-            let role = msg.role == .user ? "user" : "assistant"
-            if isLast, let att = latestAttachment {
-                let combinedPrompt: String = {
-                    if let txt = att.textContent, !txt.isEmpty {
-                        return "\(msg.text)\n\n[\(att.name)]:\n\(txt)"
-                    }
-                    return msg.text
-                }()
-                if let png = att.imagePNG {
-                    apiMessages.append([
-                        "role": role,
-                        "content": [
-                            ["type": "text", "text": combinedPrompt],
-                            ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(png.base64EncodedString())"]]
-                        ]
-                    ])
-                } else if let txt = att.textContent {
-                    apiMessages.append(["role": role, "content": "\(msg.text)\n\n[\(att.name)]:\n\(txt)"])
-                } else {
-                    apiMessages.append(["role": role, "content": msg.text])
-                }
-            } else {
-                apiMessages.append(["role": role, "content": msg.text])
-            }
-        }
-
         // Coder gets enough observe → act → verify steps for multi-file work. The last
         // step always removes tools and asks for a handoff, matching OpenCode's step cap.
         let maxRounds = persona == .coder ? 40 : (persona == .concise ? 20 : 6)
@@ -1135,12 +1356,26 @@ final class AIChatController {
         }
         let configuredMaxTokens = Self.maxOutputTokens(for: persona, tier: tier)
         let maxTokens = contextTokens.map { min(configuredMaxTokens, max(512, $0 / 2)) } ?? configuredMaxTokens
+        var apiMessages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
+        apiMessages.append(contentsOf: Self.openAIHistoryMessages(
+            history: history,
+            latestAttachment: latestAttachment,
+            toolsSchema: toolsSchema,
+            systemPrompt: systemPrompt,
+            contextTokens: contextTokens,
+            maxTokens: maxTokens,
+            provider: provider
+        ))
+        var toolCallRetries = 0
+        let maxToolCallRetries = 2
+        var executedAnyTool = false
 
         for round in 0..<maxRounds {
             let finalStep = round == maxRounds - 1
             if finalStep {
                 apiMessages.append(["role": "user", "content": "The tool-step budget is exhausted. Do not call another tool. Give the user a concise handoff now: what you changed or learned, the verification you actually ran, and any remaining blocker."])
             }
+            Self.trimOpenAIMessagesForContext(&apiMessages, toolsSchema: toolsSchema, contextTokens: contextTokens, maxTokens: maxTokens, provider: provider)
             let result = try await streamOpenAITurn(
                 url: url,
                 model: model,
@@ -1148,7 +1383,7 @@ final class AIChatController {
                 messages: apiMessages,
                 includeTools: useNativeTools && !finalStep,
                 toolsSchema: toolsSchema,
-                temperature: persona.isCoderFamily ? 0.15 : (tier == .small ? 0.2 : 0.5),
+                temperature: toolCallRetries > 0 ? 0 : (persona.isCoderFamily ? 0.15 : (tier == .small ? 0.2 : 0.5)),
                 maxTokens: maxTokens,
                 contextTokens: contextTokens,
                 applyContextWindow: provider == .local || provider == .lapis,
@@ -1200,13 +1435,30 @@ final class AIChatController {
                 usedTextFallback = false
             }
 
+            let missingToolAction = !executedAnyTool && toolCalls.isEmpty && !finalStep && Self.shouldRetryWithoutToolCall(history: history, persona: persona, response: result.rawContent)
+            if missingToolAction && useNativeTools && toolCallRetries < maxToolCallRetries {
+                toolCallRetries += 1
+                await onResetAnswerText()
+                await onToolStatus("Checking tool call…")
+                let previous = result.rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                apiMessages.append(["role": "assistant", "content": previous.isEmpty ? "(empty reply)" : previous])
+                apiMessages.append(["role": "user", "content": "Tool check: that reply did not call a tool, but this request needs real action. Call the required tool now and wait for its result. Do not claim the action is done until the tool succeeds."])
+                continue
+            }
+
             if toolCalls.isEmpty || finalStep {
+                if missingToolAction && toolCallRetries >= maxToolCallRetries {
+                    await onResetAnswerText()
+                    await onTextUpdate("I could not complete that action because the model did not call a tool. Please try again.")
+                    return
+                }
                 let finalClean = AgentTools.stripToolCallMarkup(from: result.rawContent)
                 await onTextUpdate(finalClean)
                 return
             }
 
             // Execute tool calls and feed observations back
+            executedAnyTool = true
             await onResetAnswerText()
             let maxCallsPerRound = persona == .coder ? 6 : (persona == .concise ? 4 : 3)
 
@@ -1221,7 +1473,7 @@ final class AIChatController {
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
-                    await onToolEvent(exec.event)
+                    await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                     observationBlocks.append("Tool `\(tc.name)` result:\n\(exec.output)")
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                 }
@@ -1268,7 +1520,7 @@ final class AIChatController {
                         if let onMacAction { return await onMacAction(act) }
                         return await AgentTools.defaultMacAction(act)
                     }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
-                    await onToolEvent(exec.event)
+                    await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                     if allowVisionPayloads, let jpeg = exec.attachedImageJPEG { capturedImages.append(jpeg) }
                     apiMessages.append([
                         "role": "tool",
@@ -1750,7 +2002,7 @@ final class AIChatController {
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
-                await onToolEvent(exec.event)
+                await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                 if let img = exec.attachedImageJPEG {
                     toolResults.append([
                         "type": "tool_result",
@@ -1901,7 +2153,7 @@ final class AIChatController {
                     if let onMacAction { return await onMacAction(act) }
                     return await AgentTools.defaultMacAction(act)
                 }, onDesignStyle: onDesignStyle, onConnectedTool: onConnectedTool)
-                await onToolEvent(exec.event)
+                await onToolEvent(Self.toolTraceEvent(exec.event, call: tc, output: exec.output))
                 responseParts.append([
                     "functionResponse": [
                         "name": tc.name,

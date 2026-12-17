@@ -39,6 +39,38 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             precondition(liveOK, "Apple organizer live checks failed")
             return true
         }
+        if args.contains("--verify-apple-organizers-chat") {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            var done = false
+            var ok = false
+            Task { @MainActor in
+                ok = await verifyAppleOrganizersChat()
+                done = true
+            }
+            let deadline = Date().addingTimeInterval(900)
+            while !done && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            precondition(done, "Apple organizer chat verification timed out")
+            precondition(ok, "Apple organizer chat verification failed")
+            return true
+        }
+        if args.contains("--verify-coder-benchmark") {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            var done = false
+            var ok = false
+            Task { @MainActor in
+                ok = await verifyCoderBenchmarks()
+                done = true
+            }
+            let deadline = Date().addingTimeInterval(1800)
+            while !done && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            precondition(done, "Coder benchmark verification timed out")
+            precondition(ok, "Coder benchmark verification failed")
+            return true
+        }
         if args.contains("--verify-refinements") {
             setenv("NOTCHBUDDY_VERIFY", "1", 1)
             let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
@@ -208,6 +240,41 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             precondition(organizerTools.allSatisfy(xmlPrompt.contains))
             let xmlOrganizerCalls = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_reminders","arguments":{"action":"create","title":"Call mom","date":"tomorrow","time":"18:00"}}</tool_call>"#)
             precondition(xmlOrganizerCalls.count == 1 && xmlOrganizerCalls[0].name == "manage_reminders")
+            // Conversation history must replay real assistant tool calls and tool results.
+            let tracedCall = ParsedToolCall(id: "call_test_1", name: "manage_reminders", arguments: ["action": "create", "title": "Test item"])
+            let tracedEvent = AIChatController.toolTraceEvent(ToolEvent(toolName: "manage_reminders", summary: "Added reminder", succeeded: true), call: tracedCall, output: "Added reminder 'Test item' to Apple Reminders")
+            precondition(tracedEvent.callID == "call_test_1" && tracedEvent.argumentsJSON?.contains("Test item") == true && tracedEvent.output?.contains("Added reminder") == true)
+            let decodedTraceEvent = try! JSONDecoder().decode(ToolEvent.self, from: JSONEncoder().encode(tracedEvent))
+            precondition(decodedTraceEvent == tracedEvent)
+            let legacyEvent = try! JSONDecoder().decode(ToolEvent.self, from: Data(#"{"id":"A6C4D54A-4D9E-4A83-941D-3B9F92621B8D","toolName":"manage_calendar","summary":"Added event","succeeded":true}"#.utf8))
+            precondition(legacyEvent.output == nil && legacyEvent.toolName == "manage_calendar")
+            let traceHistory = [
+                ChatMessage(role: .user, text: "add a reminder to test", attachmentName: nil, timestamp: Date()),
+                ChatMessage(role: .assistant, text: "Done.", attachmentName: nil, toolEvents: [tracedEvent], timestamp: Date()),
+                ChatMessage(role: .user, text: "actually rename those", attachmentName: nil, timestamp: Date())
+            ]
+            let traceSchema = AgentTools.openAIToolsSchema(for: .assistant)
+            let tracePrompt = PromptBuilder.systemPrompt(persona: .assistant, tier: .small, isLocalOrCluster: true, currentDateString: "test")
+            let rebuiltHistory = AIChatController.openAIHistoryMessages(history: traceHistory, latestAttachment: nil, toolsSchema: traceSchema, systemPrompt: tracePrompt, contextTokens: 32768, maxTokens: 1024, provider: .local)
+            let rebuiltCalls = rebuiltHistory.compactMap { $0["tool_calls"] as? [[String: Any]] }
+            let rebuiltToolResults = rebuiltHistory.filter { ($0["role"] as? String) == "tool" }
+            precondition(rebuiltCalls.count == 1 && rebuiltCalls[0].first?["id"] as? String == "call_test_1")
+            precondition(rebuiltToolResults.count == 1 && rebuiltToolResults[0]["tool_call_id"] as? String == "call_test_1" && (rebuiltToolResults[0]["content"] as? String)?.contains("Added reminder") == true)
+            precondition(rebuiltHistory.last?["role"] as? String == "user" && rebuiltHistory.last?["content"] as? String == "actually rename those")
+            var longHistory: [ChatMessage] = []
+            for i in 0..<14 {
+                longHistory.append(ChatMessage(role: .user, text: "old filler request \(i) " + String(repeating: "detail ", count: 20), attachmentName: nil, timestamp: Date()))
+                longHistory.append(ChatMessage(role: .assistant, text: "old filler reply \(i) " + String(repeating: "answer ", count: 20), attachmentName: nil, timestamp: Date()))
+            }
+            longHistory.append(ChatMessage(role: .user, text: "latest request", attachmentName: nil, timestamp: Date()))
+            let trimmedHistory = AIChatController.openAIHistoryMessages(history: longHistory, latestAttachment: nil, toolsSchema: traceSchema, systemPrompt: tracePrompt, contextTokens: 8192, maxTokens: 1024, provider: .local)
+            precondition(trimmedHistory.count < longHistory.count && trimmedHistory.last?["content"] as? String == "latest request")
+            let followUpHistory = [traceHistory[0], traceHistory[1], ChatMessage(role: .user, text: "ok delete them now", attachmentName: nil, timestamp: Date())]
+            precondition(AIChatController.shouldRetryWithoutToolCall(history: followUpHistory, persona: .assistant, response: "Done! Both deleted successfully."))
+            precondition(AIChatController.shouldRetryWithoutToolCall(history: [ChatMessage(role: .user, text: "add a reminder to call mom", attachmentName: nil, timestamp: Date())], persona: .assistant, response: "I did it."))
+            precondition(!AIChatController.shouldRetryWithoutToolCall(history: [ChatMessage(role: .user, text: "what's a good local model to try?", attachmentName: nil, timestamp: Date())], persona: .assistant, response: "Try Ornith 1.5 9B for 16 GB Macs."))
+            precondition(!AIChatController.shouldRetryWithoutToolCall(history: [ChatMessage(role: .user, text: "add a reminder", attachmentName: nil, timestamp: Date())], persona: .assistant, response: "What should the reminder say?"))
+            print("PASS: tool history replay and missing-tool retry classification — real calls/results replay, context history trims, action claims retry, normal chat and clarification do not")
             let fallbackNote = AgentTools.connectedToolsPromptNote(from: nil)
             precondition(organizerTools.allSatisfy(fallbackNote.contains))
             // Shared date/time parsing for reminders and calendar tools.
@@ -402,6 +469,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 precondition(calAllDay.event.succeeded && calAllDay.output.contains("All day"))
                 let calListAll = calendar.handleTool(arguments: ["action": "list"], now: fixedNow)
                 precondition(calListAll.output.contains("Holiday") && calListAll.output.contains("Dentist visit"))
+                let calQuery = calendar.handleTool(arguments: ["action": "query", "query": "Dentist"], now: fixedNow)
+                precondition(calQuery.event.succeeded && calQuery.output.contains("Dentist visit") && !calQuery.output.contains("Holiday"))
+                let calListQuery = calendar.handleTool(arguments: ["action": "list", "match": "Holiday"], now: fixedNow)
+                precondition(calListQuery.event.succeeded && calListQuery.output.contains("Holiday") && !calListQuery.output.contains("Dentist visit"))
                 let calEndField = calendar.handleTool(arguments: ["action": "create", "title": "Call", "date": "2026-12-21", "time": "10:00", "end": "11:00"], now: fixedNow)
                 precondition(calEndField.event.succeeded && calEndField.output.contains("11:00 AM"))
                 let calDelete = calendar.handleTool(arguments: ["action": "delete", "match": "Dentist visit"], now: fixedNow)
@@ -2147,6 +2218,269 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             return false
         }
         print("PASS: Apple Reminders and Apple Calendar real tool path — created, listed, modified, listed, deleted \(marker); databases match baseline (\(remindersAfter.count) reminders, \(eventsAfter.count) events in window).")
+        return true
+    }
+
+    private static func configureLocalModel(prefs: BuddyPreferences) -> Bool {
+        let modelPath = prefs.localModelPath
+        let serverPath = prefs.localServerPath
+        guard !modelPath.isEmpty, FileManager.default.fileExists(atPath: modelPath),
+              !serverPath.isEmpty, FileManager.default.isExecutableFile(atPath: serverPath) else {
+            print("FAIL: Local model or llama-server is not configured. model=\(modelPath) server=\(serverPath)")
+            return false
+        }
+        prefs.aiProvider = .local
+        prefs.aiEndpoint = "http://127.0.0.1:0/v1/chat/completions"
+        prefs.aiModel = URL(fileURLWithPath: modelPath).deletingPathExtension().lastPathComponent
+        prefs.localContext = 32768
+        return true
+    }
+
+    private static func verifyAppleOrganizersChat() async -> Bool {
+        let reminderStatus = EKEventStore.authorizationStatus(for: .reminder)
+        let calendarStatus = EKEventStore.authorizationStatus(for: .event)
+        print("Apple authorization before chat: Reminders=\(appleAuthLabel(reminderStatus)), Calendar=\(appleAuthLabel(calendarStatus))")
+        guard appleAccessGranted(reminderStatus), appleAccessGranted(calendarStatus) else {
+            print("FAIL: Apple access is not granted (Reminders=\(appleAuthLabel(reminderStatus)), Calendar=\(appleAuthLabel(calendarStatus))).")
+            return false
+        }
+        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let saved = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+        let marker = "NotchBuddy Chat Verify \(UUID().uuidString.prefix(8))"
+        let reminderTitle = "\(marker) Reminder"
+        let reminderTitleUpdated = "\(marker) Reminder Updated"
+        let eventTitle = "\(marker) Event"
+        let eventTitleUpdated = "\(marker) Event Updated"
+        let now = Date()
+        let eventWindowStart = now.addingTimeInterval(-7 * 86400)
+        let eventWindowEnd = now.addingTimeInterval(35 * 86400)
+        let remindersBefore = await fetchAllAppleReminders()
+        let eventsBefore = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+        print("Baseline: \(remindersBefore.count) reminders, \(eventsBefore.count) calendar events in window.")
+
+        let state = BuddyState()
+        defer {
+            state.stop()
+            LocalModelRuntime.shared.shutdown()
+            UserDefaults.standard.setPersistentDomain(saved, forName: domain)
+        }
+        let prefs = state.prefs
+        guard configureLocalModel(prefs: prefs) else { return false }
+        let sessionID = state.aiChat.newChat(persona: .assistant)
+        if let idx = state.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
+            state.aiChat.sessions[idx].effort = nil
+        }
+        let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .assistant, override: nil)
+        print("Local model chat: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), marker=\(marker)")
+        print("Reminders status: \(state.reminders.statusMessage)")
+        print("Calendar status: \(state.calendar.statusMessage)")
+
+        func sendAndWait(_ prompt: String, label: String, timeout: TimeInterval = 300) async -> (text: String, events: [ToolEvent], error: String?)? {
+            print("\n[\(label)] USER: \(prompt)")
+            state.aiChat.send(prompt: prompt, using: prefs, in: sessionID)
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if let session = state.aiChat.session(withID: sessionID), !session.isSending { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard let session = state.aiChat.session(withID: sessionID), !session.isSending, let message = session.messages.last else {
+                print("[\(label)] TIMEOUT after \(Int(timeout))s")
+                state.aiChat.cancel(sessionID: sessionID)
+                return nil
+            }
+            let role = message.role == .error ? "ERROR" : "BUDDY"
+            print("[\(label)] \(role): \(message.text)")
+            for event in message.toolEvents {
+                print("[\(label)] TOOL: \(event.toolName) \(event.succeeded ? "OK" : "FAIL") — \(event.summary)")
+            }
+            return (message.text, message.toolEvents, message.role == .error ? message.text : nil)
+        }
+
+        func toolOK(_ events: [ToolEvent], _ name: String, _ keyword: String) -> Bool {
+            events.contains { $0.toolName == name && $0.succeeded && $0.summary.localizedCaseInsensitiveContains(keyword) }
+        }
+
+        var failure: String? = nil
+        if let reply = await sendAndWait("add a reminder called '\(reminderTitle)' for tomorrow at 9:15 AM and add '\(eventTitle)' to my calendar tomorrow at 11 AM for 30 minutes too. mark both as temporary test items safe to delete", label: "CREATE") {
+            pumpRunLoop(0.6)
+            let rems = await fetchAllAppleReminders()
+            let evs = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+            let reminderTool = toolOK(reply.events, "manage_reminders", "added reminder")
+            let calendarTool = toolOK(reply.events, "manage_calendar", "added event")
+            let reminderSaved = rems.contains { $0.title == reminderTitle }
+            let eventSaved = evs.contains { $0.title == eventTitle }
+            if !(reminderTool && calendarTool && reminderSaved && eventSaved) {
+                failure = "Create failed: reminderTool=\(reminderTool), calendarTool=\(calendarTool), appleReminder=\(reminderSaved), appleEvent=\(eventSaved), error=\(reply.error ?? "none")"
+            } else {
+                print("CREATE check: OK — compound prompt created both Apple items through real tools.")
+            }
+        } else { failure = "Create timed out." }
+
+        if failure == nil {
+            if let reply = await sendAndWait("actually rename those two test items to '\(reminderTitleUpdated)' and '\(eventTitleUpdated)'", label: "CHANGE") {
+                pumpRunLoop(0.6)
+                let rems = await fetchAllAppleReminders()
+                let evs = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+                let reminderTool = toolOK(reply.events, "manage_reminders", "updated reminder")
+                let calendarTool = toolOK(reply.events, "manage_calendar", "updated event")
+                let reminderUpdated = rems.contains { $0.title == reminderTitleUpdated } && !rems.contains { $0.title == reminderTitle }
+                let eventUpdated = evs.contains { $0.title == eventTitleUpdated } && !evs.contains { $0.title == eventTitle }
+                if !(reminderTool && calendarTool && reminderUpdated && eventUpdated) {
+                    failure = "Change failed: reminderTool=\(reminderTool), calendarTool=\(calendarTool), reminderUpdated=\(reminderUpdated), eventUpdated=\(eventUpdated), error=\(reply.error ?? "none")"
+                } else {
+                    print("CHANGE check: OK — follow-up prompt renamed both Apple items through real tools.")
+                }
+            } else { failure = "Change timed out." }
+        }
+
+        if failure == nil {
+            if let reply = await sendAndWait("ok delete both of those test items now", label: "DELETE") {
+                pumpRunLoop(0.6)
+                let rems = await fetchAllAppleReminders()
+                let evs = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+                let reminderTool = toolOK(reply.events, "manage_reminders", "deleted reminder")
+                let calendarTool = toolOK(reply.events, "manage_calendar", "deleted event")
+                let reminderGone = !rems.contains { $0.title.contains(marker) }
+                let eventGone = !evs.contains { $0.title.contains(marker) }
+                if !(reminderTool && calendarTool && reminderGone && eventGone) {
+                    failure = "Delete failed: reminderTool=\(reminderTool), calendarTool=\(calendarTool), reminderGone=\(reminderGone), eventGone=\(eventGone), error=\(reply.error ?? "none")"
+                } else {
+                    print("DELETE check: OK — follow-up prompt deleted both Apple items through real tools.")
+                }
+            } else { failure = "Delete timed out." }
+        }
+
+        let leftovers = await removeAppleTestItems(containing: marker)
+        if leftovers > 0 { print("Safety cleanup removed \(leftovers) leftover item(s).") }
+        pumpRunLoop(0.4)
+        let remindersAfter = await fetchAllAppleReminders()
+        let eventsAfter = fetchAppleEvents(start: eventWindowStart, end: eventWindowEnd)
+        let remindersMatch = Set(remindersBefore) == Set(remindersAfter)
+        let eventsMatch = Set(eventsBefore) == Set(eventsAfter)
+        if failure == nil && !remindersMatch { failure = "Apple Reminders did not return to baseline." }
+        if failure == nil && !eventsMatch { failure = "Apple Calendar did not return to baseline." }
+        if let failure {
+            print("FAIL: Local model organizer chat — \(failure)")
+            return false
+        }
+        print("PASS: Local model organizer chat — one Assistant chat with casual compound/follow-up prompts called real tools for create, change, delete \(marker); databases match baseline (\(remindersAfter.count) reminders, \(eventsAfter.count) events in window).")
+        return true
+    }
+
+    private static func verifyCoderBenchmarks() async -> Bool {
+        let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let saved = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("nb-coder-bench-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let addFile = workspace.appendingPathComponent("add.py")
+        try? "def add(a, b):\n    return a - b\n".write(to: addFile, atomically: true, encoding: .utf8)
+        let state = BuddyState()
+        defer {
+            state.stop()
+            LocalModelRuntime.shared.shutdown()
+            UserDefaults.standard.setPersistentDomain(saved, forName: domain)
+            try? FileManager.default.removeItem(at: workspace)
+        }
+        let prefs = state.prefs
+        guard configureLocalModel(prefs: prefs) else { return false }
+        let workspacePath = workspace.path
+        state.aiChat.systemPromptSuffixProvider = { "\n\nBenchmark workspace directory: \(workspacePath). Use this absolute directory for files and shell commands." }
+        let sessionID = state.aiChat.newChat(persona: .coder)
+        if let idx = state.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
+            state.aiChat.sessions[idx].effort = nil
+        }
+        let context = AgentContextBudget.tokens(maximum: prefs.localContext, persona: .coder, override: nil)
+        print("Coder benchmark: provider=\(prefs.aiProvider.rawValue), model=\(prefs.aiModel), context=\(AgentContextBudget.label(tokens: context)), workspace=\(workspace.path)")
+
+        func sendAndWait(_ prompt: String, label: String, timeout: TimeInterval = 600) async -> (text: String, events: [ToolEvent], error: String?)? {
+            print("\n[\(label)] USER: \(prompt)")
+            state.aiChat.send(prompt: prompt, using: prefs, in: sessionID)
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if let session = state.aiChat.session(withID: sessionID), !session.isSending { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard let session = state.aiChat.session(withID: sessionID), !session.isSending, let message = session.messages.last else {
+                print("[\(label)] TIMEOUT after \(Int(timeout))s")
+                state.aiChat.cancel(sessionID: sessionID)
+                return nil
+            }
+            let role = message.role == .error ? "ERROR" : "BUDDY"
+            print("[\(label)] \(role): \(message.text)")
+            for event in message.toolEvents {
+                print("[\(label)] TOOL: \(event.toolName) \(event.succeeded ? "OK" : "FAIL") — \(event.summary)")
+            }
+            return (message.text, message.toolEvents, message.role == .error ? message.text : nil)
+        }
+
+        func hasOK(_ events: [ToolEvent], _ name: String) -> Bool {
+            events.contains { $0.toolName == name && $0.succeeded }
+        }
+        func workspaceFiles() -> [URL] {
+            ((try? FileManager.default.contentsOfDirectory(at: workspace, includingPropertiesForKeys: nil)) ?? []).filter { !$0.lastPathComponent.hasPrefix(".") }
+        }
+
+        var failure: String? = nil
+        if let reply = await sendAndWait("in \(workspace.path), make a tiny script that prints hello and run it", label: "BENCH HELLO") {
+            pumpRunLoop(0.5)
+            let files = workspaceFiles()
+            let hasHelloFile = files.contains { url in
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
+                return text.lowercased().contains("hello")
+            }
+            let shellHello = reply.events.contains { $0.toolName == "run_shell" && $0.succeeded && ($0.output ?? "").lowercased().contains("hello") }
+            if !(hasHelloFile && shellHello) {
+                failure = "Hello benchmark failed: file=\(hasHelloFile), shellHello=\(shellHello), files=\(files.map(\.lastPathComponent)), error=\(reply.error ?? "none")"
+            } else {
+                print("BENCH HELLO check: OK — wrote and ran a hello script.")
+            }
+        } else { failure = "Hello benchmark timed out." }
+
+        if failure == nil {
+            if let reply = await sendAndWait("fix add.py in \(workspace.path), it is giving wrong answers, and check it works", label: "BENCH FIX") {
+                pumpRunLoop(0.5)
+                let content = (try? String(contentsOf: addFile, encoding: .utf8)) ?? ""
+                let normalized = content.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "\t", with: "")
+                let fixed = normalized.contains("returna+b")
+                let edited = hasOK(reply.events, "edit_file") || hasOK(reply.events, "write_file")
+                let verified = hasOK(reply.events, "run_shell")
+                if !(fixed && edited && verified) {
+                    failure = "Fix benchmark failed: fixed=\(fixed), edited=\(edited), verified=\(verified), content=\(content), events=\(reply.events.map { "\($0.toolName):\($0.succeeded)" }), error=\(reply.error ?? "none")"
+                } else {
+                    print("BENCH FIX check: OK — read/fixed add.py and ran a check.")
+                }
+            } else { failure = "Fix benchmark timed out." }
+        }
+
+        if failure == nil {
+            if let reply = await sendAndWait("write a quick test for add.py in \(workspace.path) and run it", label: "BENCH TEST") {
+                pumpRunLoop(0.5)
+                let files = workspaceFiles()
+                let testFile = files.first { url in
+                    let lower = url.lastPathComponent.lowercased()
+                    guard lower.contains("test") && lower.hasSuffix(".py") else { return false }
+                    let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                    return text.contains("add")
+                }
+                let wroteTest = hasOK(reply.events, "write_file") || hasOK(reply.events, "edit_file")
+                let ranTest = reply.events.contains { event in
+                    guard event.toolName == "run_shell" && event.succeeded else { return false }
+                    let output = (event.output ?? "").lowercased()
+                    return output.contains("ok") || output.contains("pass") || output.contains("ran ")
+                }
+                if !(testFile != nil && wroteTest && ranTest) {
+                    failure = "Test benchmark failed: testFile=\(testFile?.lastPathComponent ?? "none"), wrote=\(wroteTest), ran=\(ranTest), events=\(reply.events.map { "\($0.toolName):\($0.succeeded)" }), error=\(reply.error ?? "none")"
+                } else {
+                    print("BENCH TEST check: OK — wrote and ran a passing test for add.py.")
+                }
+            } else { failure = "Test benchmark timed out." }
+        }
+
+        if let failure {
+            print("FAIL: Coder casual benchmark — \(failure)")
+            return false
+        }
+        print("PASS: Coder casual benchmark — hello script, add.py fix, and add.py test all passed through local-model tool calls in one chat.")
         return true
     }
 }

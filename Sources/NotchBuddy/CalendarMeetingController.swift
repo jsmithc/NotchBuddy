@@ -398,15 +398,20 @@ final class CalendarMeetingController {
         }
 
         switch action {
-        case "list", "open":
+        case "list", "open", "query":
             let start = now.addingTimeInterval(-86400)
             let end = now.addingTimeInterval(30 * 86400)
+            let listQuery = targetQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if useApple {
-                let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+                let allEvents = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
                     .filter { $0.endDate > start && $0.startDate < end }
                     .sorted { $0.startDate < $1.startDate }
-                    .prefix(30)
-                if events.isEmpty { return success("Apple Calendar has no events in the next 30 days.", "Listed calendar events (0)") }
+                let filtered = listQuery.isEmpty ? allEvents : allEvents.filter { ev in
+                    let hay = [ev.title ?? "", ev.location ?? "", ev.notes ?? "", ev.calendar.title, ev.eventIdentifier ?? ""].joined(separator: " ").lowercased()
+                    return hay.contains(listQuery)
+                }
+                let events = Array(filtered.prefix(30))
+                if events.isEmpty { return success(listQuery.isEmpty ? "Apple Calendar has no events in the next 30 days." : "Apple Calendar has no events matching '\(targetQuery)' in the next 30 days.", "Listed calendar events (0)") }
                 let lines = events.map { ev in
                     eventListLine(
                         id: ev.eventIdentifier ?? "",
@@ -421,11 +426,14 @@ final class CalendarMeetingController {
                 }
                 return success("Apple Calendar — \(events.count) event\(events.count == 1 ? "" : "s") in the next 30 days:\n" + lines.joined(separator: "\n"), "Listed calendar events (\(events.count))")
             }
-            let events = builtInEvents
+            let allBuiltIn = builtInEvents
                 .filter { $0.endDate > start && $0.startDate < end }
                 .sorted { $0.startDate < $1.startDate }
-                .prefix(30)
-            if events.isEmpty { return success("The built-in calendar has no events in the next 30 days. Ask me to add one.", "Listed calendar events (0)") }
+            let filteredBuiltIn = listQuery.isEmpty ? allBuiltIn : allBuiltIn.filter { ev in
+                [ev.title, ev.location ?? "", ev.notes ?? "", ev.id].joined(separator: " ").lowercased().contains(listQuery)
+            }
+            let events = Array(filteredBuiltIn.prefix(30))
+            if events.isEmpty { return success(listQuery.isEmpty ? "The built-in calendar has no events in the next 30 days. Ask me to add one." : "The built-in calendar has no events matching '\(targetQuery)' in the next 30 days.", "Listed calendar events (0)") }
             let lines = events.map { ev in
                 eventListLine(id: ev.id, title: ev.title, start: ev.startDate, end: ev.endDate, isAllDay: ev.isAllDay, location: ev.location, notes: ev.notes, source: "Built-in")
             }

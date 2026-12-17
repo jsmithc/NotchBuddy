@@ -437,7 +437,7 @@ final class RemindersController {
         }
 
         switch action {
-        case "list", "open":
+        case "list", "open", "query":
             if useApple {
                 let items = await fetchOpenReminders()
                 return success(reminderListText(items, source: source, emptyMessage: "Apple Reminders has no open reminders."), "Listed reminders (\(items.count))")

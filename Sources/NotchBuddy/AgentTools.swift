@@ -219,6 +219,10 @@ struct ToolEvent: Identifiable, Equatable, Sendable, Codable {
     let toolName: String
     let summary: String
     let succeeded: Bool
+    /// Real call/result trace used to rebuild OpenAI-format conversation history.
+    var callID: String? = nil
+    var argumentsJSON: String? = nil
+    var output: String? = nil
 }
 
 enum AgentTools {
@@ -424,7 +428,7 @@ enum AgentTools {
             name: "manage_reminders",
             description: "List, add, change, reschedule, rename, complete, reopen, or delete reminders. Uses Apple Reminders when connected; uses built-in reminders when Apple Reminders is not connected. Dates accept YYYY-MM-DD, today, tomorrow, or a weekday; times accept 24-hour HH:MM or 12-hour like 9:30 AM.",
             params: [
-                "action": ["type": "string", "description": "list, create, update, complete, uncomplete, or delete"],
+                "action": ["type": "string", "description": "list (or query with match/query to filter), create, update, complete, uncomplete, or delete"],
                 "id": ["type": "string", "description": "Reminder id from action=list"],
                 "title": ["type": "string", "description": "Reminder title. For create, the new title. For update/delete/complete with id/match/query, sets the new title; otherwise it finds the reminder."],
                 "new_title": ["type": "string", "description": "New title when renaming an existing reminder"],
@@ -447,12 +451,12 @@ enum AgentTools {
             name: "manage_calendar",
             description: "List, add, change, move, rename, or delete calendar events. Uses Apple Calendar when connected; uses the built-in calendar when Apple Calendar is not connected. Uses the same action, title, id, match, date, time, notes, and location fields.",
             params: [
-                "action": ["type": "string", "description": "list, create, update, or delete"],
+                "action": ["type": "string", "description": "list (or query with match/query to filter), create, update, or delete"],
                 "id": ["type": "string", "description": "Event id from action=list"],
                 "title": ["type": "string", "description": "Event title. For create, the new title. For update with id/match/query, sets the new title; otherwise it finds the event."],
                 "new_title": ["type": "string", "description": "New title when renaming an existing event"],
                 "match": ["type": "string", "description": "Title or partial title to find an event for update or delete"],
-                "query": ["type": "string", "description": "Same as match: title or partial title to find an event"],
+                "query": ["type": "string", "description": "Title or partial title filter for list/query, or to find an event for update/delete"],
                 "date": ["type": "string", "description": "Start date: YYYY-MM-DD, today, tomorrow, weekday, or ISO date/time"],
                 "time": ["type": "string", "description": "Start time: HH:MM (24-hour) or 9:30 AM"],
                 "end_date": ["type": "string", "description": "Optional end date: YYYY-MM-DD or today/tomorrow/weekday"],
