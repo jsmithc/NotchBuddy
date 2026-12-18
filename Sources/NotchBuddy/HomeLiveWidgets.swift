@@ -388,38 +388,16 @@ struct HomeLiveWidgetDetailCard: View {
         } else if state.connections.gmailMessages.isEmpty {
             centeredNote("Inbox zero across \(state.connections.gmailAccounts.count) Gmail account\(state.connections.gmailAccounts.count == 1 ? "" : "s").")
         } else {
+            if let note = state.connections.gmailActionNote {
+                Text(note)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(state.connections.gmailMessages.prefix(8)) { msg in
-                        Button {
-                            if let url = URL(string: "https://mail.google.com") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        } label: {
-                            HStack(alignment: .top, spacing: 6) {
-                                Text(msg.accountLabel)
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(Color.red.opacity(0.24), in: Capsule())
-                                    .foregroundStyle(Color(red: 1.0, green: 0.55, blue: 0.52))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(msg.subject)
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Text(msg.from)
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(.white.opacity(0.55))
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4.5)
-                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
+                        GmailTriageRow(state: state, message: msg)
                     }
                 }
             }
@@ -558,5 +536,86 @@ struct HomeLiveWidgetDetailCard: View {
             .foregroundStyle(.white.opacity(0.52))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             .multilineTextAlignment(.center)
+    }
+}
+
+/// One unread email in the Gmail tile: tap to open it in Gmail, or triage it in place.
+/// Archive and Mark read change Gmail only on these explicit taps; syncing never does.
+struct GmailTriageRow: View {
+    let state: BuddyState
+    let message: GmailMessageSummary
+
+    @State private var hovering = false
+
+    private var busy: Bool { state.connections.gmailBusyMessageIDs.contains(message.id) }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            Button {
+                if let url = message.webURL ?? URL(string: "https://mail.google.com") {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(message.accountLabel)
+                        .font(.system(size: 8.5, weight: .bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.red.opacity(0.24), in: Capsule())
+                        .foregroundStyle(Color(red: 1.0, green: 0.55, blue: 0.52))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(message.subject)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(message.from)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open in Gmail")
+
+            if busy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 18, height: 18)
+            } else if message.canTriage {
+                HStack(spacing: 2) {
+                    actionButton("sparkles", help: "Buddy, draft a reply") {
+                        state.draftGmailReply(to: message)
+                    }
+                    actionButton("envelope.open", help: "Mark read") {
+                        Task { await state.connections.markGmailRead(message) }
+                    }
+                    actionButton("archivebox", help: "Archive") {
+                        Task { await state.connections.archiveGmail(message) }
+                    }
+                }
+                .opacity(hovering ? 1 : 0.55)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4.5)
+        .background(Color.white.opacity(hovering ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 8))
+        .onHover { hovering = $0 }
+    }
+
+    private func actionButton(_ icon: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 20, height: 20)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }

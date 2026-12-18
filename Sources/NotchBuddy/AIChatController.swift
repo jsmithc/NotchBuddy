@@ -2390,6 +2390,7 @@ final class AIChatController {
         case "list_memories": return "Reading memory…"
         case "forget_fact": return "Forgetting memory…"
         case "check_gmail", "gmail_unread": return "Checking Gmail…"
+        case "save_gmail_draft": return "Saving Gmail draft…"
         case "check_github", "github_status": return "Checking GitHub…"
         default:
             if call.name.hasPrefix("mcp_") {

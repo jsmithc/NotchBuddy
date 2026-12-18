@@ -103,6 +103,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             precondition(ok, "Coder benchmark verification failed")
             return true
         }
+        if args.contains("--verify-gmail") {
+            setenv("NOTCHBUDDY_VERIFY", "1", 1)
+            return GmailVerification.run()
+        }
         if args.contains("--verify-refinements") {
             setenv("NOTCHBUDDY_VERIFY", "1", 1)
             let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
