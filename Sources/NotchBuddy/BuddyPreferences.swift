@@ -409,13 +409,14 @@ final class BuddyPreferences {
             }
         }
         switch buddyPetKind {
+        case .moon: return "moon"
         case .orb: return "orb"
         case .cat: return "cat"
         case .pup: return "dog"
         case .spirit: return "ghost"
         case .bot: return "robot"
-        case .eva02: return "eva02"
-        case .shinji: return "shinji"
+        case .drake: return "drake"
+        case .owl: return "owl"
         }
     }
     var buddyPetKind: BuddyPetKind {
@@ -643,7 +644,7 @@ final class BuddyPreferences {
             CredentialStore.write(storedKey, account: provider == .lapisCrew ? "Lapis" : provider.rawValue)
             d.removeObject(forKey: "nb.aiApiKey")
         }
-        self.buddyPetKind = BuddyPetKind(rawValue: d.string(forKey: "nb.buddyPetKind") ?? "") ?? .orb
+        self.buddyPetKind = BuddyPetKind.migrated(d.string(forKey: "nb.buddyPetKind") ?? "")
         self.buddyAccessory = BuddyAccessory(rawValue: d.string(forKey: "nb.buddyAccessory") ?? "") ?? .none
         self.buddyPetColor = BuddyPetColor(rawValue: d.string(forKey: "nb.buddyPetColor") ?? "") ?? .matchAccent
         self.buddyName = d.string(forKey: "nb.buddyName") ?? "Buddy"

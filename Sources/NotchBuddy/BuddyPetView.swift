@@ -2,25 +2,27 @@ import AppKit
 import SwiftUI
 
 enum BuddyPetKind: String, CaseIterable, Codable, Identifiable {
+    case moon = "Nightnotch"
     case orb = "Pip"
     case cat = "Mochi"
     case pup = "Biscuit"
     case spirit = "Bloop"
     case bot = "Byte"
-    case eva02 = "Unit-02"
-    case shinji = "Shinji"
+    case drake = "Ember"
+    case owl = "Nox"
 
     var id: String { rawValue }
 
     var subtitle: String {
         switch self {
+        case .moon: return "Moon"
         case .orb: return "Orb"
         case .cat: return "Cat"
         case .pup: return "Pup"
         case .spirit: return "Spirit"
         case .bot: return "Bot"
-        case .eva02: return "EVA-02"
-        case .shinji: return "Pilot"
+        case .drake: return "Drake"
+        case .owl: return "Owl"
         }
     }
 }
@@ -108,6 +110,10 @@ struct BuddyPetView: View {
     @Environment(\.buddyPetOverlayHidden) private var overlayHidden
     @State private var petImpulseAt: Double = -10
     @State private var showHeart = false
+    @State private var reaction: PetReaction = .heart
+    @State private var reactionCount = 0
+    @State private var moodChangedAt: Double = Date().timeIntervalSinceReferenceDate
+    @State private var celebrateAt: Double = -10
 
     private var effectiveMood: BuddyMood {
         showHeart ? .happy : mood
@@ -150,10 +156,22 @@ struct BuddyPetView: View {
             guard interactive else { return }
             triggerPetReaction()
         }
+        .onChange(of: mood) { old, new in
+            let now = Date().timeIntervalSinceReferenceDate
+            moodChangedAt = now
+            // A finished reply (working -> happy/idle) earns a little celebration hop.
+            let wasWorking = old == .thinking || old == .searching || old == .speaking
+            if wasWorking && (new == .happy || new == .idle) { celebrateAt = now }
+        }
     }
 
     private func triggerPetReaction() {
-        petImpulseAt = Date().timeIntervalSinceReferenceDate
+        let now = Date().timeIntervalSinceReferenceDate
+        // Rapid taps make Pip dizzy; otherwise cycle through reactions.
+        if now - petImpulseAt < 0.9 { reactionCount += 1 } else { reactionCount = 0 }
+        let cycle: [PetReaction] = [.heart, .spin, .giggle, .sparkle]
+        reaction = reactionCount >= 3 ? .dizzy : cycle[Int(now * 7).quotientAndRemainder(dividingBy: cycle.count).remainder]
+        petImpulseAt = now
         withAnimation(.spring(response: 0.24, dampingFraction: 0.60)) {
             showHeart = true
         }
@@ -187,9 +205,22 @@ struct BuddyPetView: View {
         let petElapsed = max(0, rawT - petImpulseAt)
         let petSpring = petElapsed < 0.7 ? exp(-petElapsed * 6.5) * sin(petElapsed * 22.0) * 0.18 : 0.0
 
-        let kin = kinematics(t: t, petSpring: petSpring)
+        let live = fixedTime == nil && !overlayHidden && rawT > 1000
+        let gaze = live ? BuddyPetPointer.gaze : .zero
+        let behavior = live ? self.behavior(rawT: rawT, petElapsed: petElapsed) : PetBehavior()
+        let kin = combinedKinematics(t: t, petSpring: petSpring, behavior: behavior, gaze: gaze)
 
         ZStack {
+            // 0. Soft ground shadow for floating Pip: shrinks as it rises.
+            if customStyle == nil && kind == .orb {
+                let lift = max(0, -kin.dy) / max(size, 1)
+                Ellipse()
+                    .fill(Color.black.opacity(0.35 - Double(lift) * 0.6))
+                    .frame(width: size * (0.62 - lift * 0.5), height: size * 0.1)
+                    .blur(radius: size * 0.03)
+                    .offset(y: size * 0.52)
+            }
+
             // 1. Ambient animated aura / particles / hover thruster
             auraLayer(t: t, rawT: rawT)
 
@@ -212,7 +243,7 @@ struct BuddyPetView: View {
                     customPetBody(custom, t: t, rawT: rawT)
                     customPetFace(custom, t: t, isBlinking: isBlinking)
                 } else {
-                    presetPetBody(t: t, rawT: rawT)
+                    presetPetBody(t: t, rawT: rawT, gaze: gaze, expression: behavior.expression)
                     presetPetFace(t: t, isBlinking: isBlinking)
                 }
                 accessoryOverlay(t: t)
@@ -222,8 +253,30 @@ struct BuddyPetView: View {
             .rotationEffect(.degrees(kin.tilt))
             .scaleEffect(x: kin.sx, y: kin.sy)
 
-            // 4. Floating heart burst when petted
-            if showHeart {
+            // 4. Behavior effects: sleepy Zs, celebration and sparkle stars.
+            if behavior.sleeping {
+                ForEach(0..<2, id: \.self) { i in
+                    let p = ((rawT * 0.45) + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                    Text("z")
+                        .font(.system(size: max(7, size * (0.16 + 0.08 * p)), weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85 * (1 - p)))
+                        .offset(x: size * (0.28 + 0.1 * p), y: -size * (0.26 + 0.26 * p))
+                }
+            }
+            if behavior.stars > 0 {
+                ForEach(0..<5, id: \.self) { i in
+                    let ang = Double(i) / 5.0 * .pi * 2 + 0.4
+                    let r = size * (0.3 + 0.24 * behavior.stars)
+                    Image(systemName: "sparkle")
+                        .font(.system(size: max(6, size * 0.16)))
+                        .foregroundStyle(i % 2 == 0 ? Color.yellow : activePrimary)
+                        .opacity(1 - behavior.stars)
+                        .offset(x: CGFloat(cos(ang)) * r, y: CGFloat(sin(ang)) * r - size * 0.1)
+                }
+            }
+
+            // 5. Floating heart burst when petted
+            if showHeart && reaction == .heart {
                 let floatUp = min(petElapsed * 14, 8)
                 Image(systemName: "heart.fill")
                     .font(.system(size: max(9, size * 0.25)))
@@ -233,6 +286,122 @@ struct BuddyPetView: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
+    }
+
+    private func combinedKinematics(t: Double, petSpring: Double, behavior: PetBehavior, gaze: CGVector) -> Kinematics {
+        var kin = kinematics(t: t, petSpring: petSpring)
+        let rigged = customStyle == nil && kind != .orb
+        kin.dx += behavior.dx * size + (rigged ? 0 : gaze.dx * size * 0.03)
+        kin.dy += behavior.dy * size - (rigged ? 0 : gaze.dy * size * 0.02)
+        kin.tilt += behavior.tilt + (rigged ? 0 : Double(gaze.dx) * 4)
+        kin.sx *= behavior.sx
+        kin.sy *= behavior.sy
+        return kin
+    }
+
+    private struct PetBehavior {
+        var dx: CGFloat = 0, dy: CGFloat = 0, tilt: Double = 0
+        var sx: CGFloat = 1, sy: CGFloat = 1
+        var expression: PetExpression = .normal
+        var sleeping = false
+        var stars: Double = 0   // 0...1 progress of a star burst, 0 = none
+    }
+
+    /// Codex-style life: tap reactions, a hop after each finished reply, idle routines
+    /// (hop, look around, stretch, yawn) and dozing off when nothing happens for a while.
+    /// Pure functions of time, so they cost nothing between frames.
+    private func behavior(rawT: Double, petElapsed: Double) -> PetBehavior {
+        var b = PetBehavior()
+        let floating = customStyle == nil ? (kind == .orb || kind == .spirit || kind == .bot) : true
+        let rigged = customStyle == nil && kind != .orb
+        func ease(_ x: Double) -> Double { let c = min(max(x, 0), 1); return c * c * (3 - 2 * c) }
+        func hop(_ e: Double, _ dur: Double, height: CGFloat) {
+            let p = e / dur
+            let arc = sin(p * .pi)
+            b.dy -= CGFloat(arc) * height
+            let squash = CGFloat(max(0, 1 - p * 5)) * 0.12 + CGFloat(max(0, (p - 0.85) * 6.6)) * 0.1
+            b.sx *= 1 + squash
+            b.sy *= 1 - squash + CGFloat(arc) * 0.06
+        }
+
+        // Tap reactions (1.2 s).
+        if petElapsed < 1.2 {
+            switch reaction {
+            case .heart:
+                b.expression = .normal
+            case .spin:
+                b.tilt = 360 * ease(petElapsed / 0.8)
+                if floating { hop(min(petElapsed, 0.8), 0.8, height: 0.12) }
+            case .giggle:
+                b.dx = CGFloat(sin(petElapsed * 38) * exp(-petElapsed * 3)) * 0.06
+                b.tilt = sin(petElapsed * 38) * exp(-petElapsed * 3) * 8
+                b.expression = .wink
+            case .sparkle:
+                if petElapsed < 0.7 { hop(petElapsed, 0.7, height: 0.18) }
+                b.stars = min(1, petElapsed / 1.2)
+                b.expression = .surprised
+            case .dizzy:
+                b.tilt = sin(petElapsed * 9) * 14
+                b.dx = CGFloat(sin(petElapsed * 4.5)) * 0.05
+                b.expression = .dizzy
+            }
+            return b
+        }
+
+        // Celebration after a reply finishes (1.3 s): two hops and a star burst.
+        let ce = rawT - celebrateAt
+        if ce >= 0 && ce < 1.3 {
+            if ce < 0.5 { hop(ce, 0.5, height: floating ? 0.16 : 0.08) }
+            else if ce < 0.9 { hop(ce - 0.5, 0.4, height: floating ? 0.09 : 0.05) }
+            b.stars = min(1, ce / 1.3)
+            return b
+        }
+
+        guard effectiveMood == .idle else { return b }
+
+        // Doze off after 75 s with no mood change, no tap, and a still cursor.
+        let quietFor = rawT - max(moodChangedAt, petImpulseAt, BuddyPetPointer.lastMoveAt)
+        if quietFor > 75 {
+            b.sleeping = true
+            b.expression = .sleep
+            let breath = CGFloat(sin(rawT * 1.4)) * 0.035
+            b.sx *= 1 + breath
+            b.sy *= 1 - breath * 0.6
+            b.dy += floating ? 0.05 : 0.02
+            b.tilt = -6
+            return b
+        }
+
+        // Rigged styles perform their own scheduled idle clips inside the artwork.
+        if rigged { return b }
+
+        // Idle routine, a 24 s loop; offset per pet kind so several pets don't sync up.
+        let phase = (rawT + Double(kind.rawValue.count) * 3.1).truncatingRemainder(dividingBy: 24)
+        switch phase {
+        case 5.0..<5.9:
+            if floating { hop(phase - 5.0, 0.45, height: 0.1); if phase >= 5.45 { hop(phase - 5.45, 0.45, height: 0.07) } }
+            else { b.tilt = sin((phase - 5) * .pi * 2.2) * 6 }
+        case 11.0..<12.6:
+            // Look around: lean left, then right.
+            let e = (phase - 11) / 1.6
+            b.tilt = sin(e * .pi * 2) * 7
+            b.dx = CGFloat(sin(e * .pi * 2)) * 0.04
+        case 17.0..<18.2:
+            // Stretch: tall then squat.
+            let e = (phase - 17) / 1.2
+            let st = CGFloat(sin(e * .pi)) * 0.1
+            b.sy *= 1 + st
+            b.sx *= 1 - st * 0.6
+        case 21.0..<22.4 where quietFor > 30:
+            // Yawn once things have been quiet for a while.
+            b.expression = .yawn
+            let e = (phase - 21) / 1.4
+            b.sy *= 1 + CGFloat(sin(e * .pi)) * 0.05
+            b.tilt = -sin(e * .pi) * 5
+        default:
+            break
+        }
+        return b
     }
 
     private struct Kinematics {
@@ -284,36 +453,16 @@ struct BuddyPetView: View {
                 // Pip: subtle weightless orbital drift (plasma arcs & morphing run inside Canvas)
                 k.dx = CGFloat(sin(t * 1.1)) * size * 0.028
                 k.dy = CGFloat(cos(t * 1.6)) * size * 0.032
-            case .cat:
-                // Mochi: grounded seated stance — tail swish, asymmetric ear flicks & kneading paws run internally
-                k.dy = 0
-                k.tilt = 0
-            case .pup:
-                // Biscuit: grounded stance — fast wagging tail, lagged floppy ears & paw tippy-taps run internally
-                k.dy = 0
-                k.tilt = 0
-            case .spirit:
-                // Bloop: buoyant lateral Lissajous underwater glide (tentacles undulate internally)
-                k.dx = CGFloat(sin(t * 1.3)) * size * 0.055
-                k.dy = CGFloat(sin(t * 2.1)) * size * 0.045
-                k.tilt = cos(t * 1.3) * 4.5
-            case .bot:
-                // Byte: crisp gyro-stabilized lateral drift (thrusters & radar antenna articulate internally)
-                k.dx = CGFloat(sin(t * 1.2)) * size * 0.035
-                k.dy = CGFloat(sin(t * 2.4)) * size * 0.025
-            case .eva02:
-                // Unit-02: planted heavy mecha stance — neck pivot, pylon vents, optics & shoulder Asuka animate internally
-                k.dy = 0
-                k.tilt = 0
-            case .shinji:
-                // Full-body Shinji: firmly planted sneakers — weight shift, breathing, arms, SDAT & hair animate internally
+            default:
+                // Every other style is skeletally rigged inside its artwork: no outer sway, drift or tilt.
+                k.dx = 0
                 k.dy = 0
                 k.tilt = 0
             }
         }
 
         // Restrained mood overlays (grounded styles express mood through skeletal limbs, head, eyes, and jaw — never floating bob!)
-        let isGroundedPreset = (customStyle == nil) && (kind == .eva02 || kind == .shinji || kind == .cat || kind == .pup)
+        let isGroundedPreset = (customStyle == nil) && kind != .orb
         switch effectiveMood {
         case .listening:
             if !isGroundedPreset {
@@ -450,37 +599,32 @@ struct BuddyPetView: View {
                             .offset(x: xOff + CGFloat(sin(phase * 6)) * 2, y: size * (0.28 - CGFloat(phase) * 0.78))
                     }
                 case .bot:
-                    Ellipse()
-                        .fill(RadialGradient(colors: [Color.cyan.opacity(0.52 + 0.20 * sin(t * 6)), Color.cyan.opacity(0)], center: .center, startRadius: 0, endRadius: size * 0.28))
-                        .frame(width: size * 0.54, height: size * 0.15)
-                        .offset(y: size * 0.45)
-                case .eva02:
-                    if effectiveMood == .thinking || effectiveMood == .searching || effectiveMood == .speaking || effectiveMood == .happy {
-                        let pulse = 0.90 + 0.12 * sin(t * 4.5)
-                        PetHexShape()
-                            .stroke(Color(red: 1.0, green: 0.48, blue: 0.18).opacity(0.52), lineWidth: max(1, size * 0.026))
-                            .frame(width: size * 1.08, height: size * 1.08)
-                            .scaleEffect(pulse)
-                            .rotationEffect(.degrees((rawT * 26).truncatingRemainder(dividingBy: 360)))
-                    }
-                case .shinji:
-                    if effectiveMood == .speaking || effectiveMood == .thinking || effectiveMood == .happy {
-                        let phase = (t * 0.50).truncatingRemainder(dividingBy: 1.0)
+                    EmptyView()
+                case .drake:
+                    if effectiveMood == .thinking || effectiveMood == .speaking || effectiveMood == .happy {
+                        let pulse = 0.5 + 0.5 * sin(t * 3.2)
                         Circle()
-                            .stroke(Color(red: 0.45, green: 0.78, blue: 1.0).opacity((1.0 - phase) * 0.48), lineWidth: max(1, size * 0.022))
-                            .frame(width: size * CGFloat(0.84 + phase * 0.36), height: size * CGFloat(0.84 + phase * 0.36))
+                            .fill(RadialGradient(colors: [Color(red: 1.0, green: 0.55, blue: 0.15).opacity(0.28 * pulse), .clear], center: .center, startRadius: 0, endRadius: size * 0.55))
+                            .frame(width: size * 1.1, height: size * 1.1)
                     }
-                case .cat, .pup:
+                case .owl:
+                    if effectiveMood == .thinking || effectiveMood == .listening {
+                        Circle()
+                            .stroke(Color(red: 1.0, green: 0.85, blue: 0.4).opacity(0.22 + 0.12 * sin(t * 2)), lineWidth: max(1, size * 0.02))
+                            .frame(width: size * 1.02, height: size * 1.02)
+                    }
+                case .cat, .pup, .moon:
                     EmptyView()
                 }
             }
         }
     }
 
-    private func presetPetBody(t: Double, rawT: Double) -> some View {
+    private func presetPetBody(t: Double, rawT: Double, gaze: CGVector = .zero, expression: PetExpression = .normal) -> some View {
         let phase = rawT.truncatingRemainder(dividingBy: 3.7)
         return DefaultBuddyArtwork(kind: kind, color: color, mood: effectiveMood,
-            blinking: phase > 3.54 && phase < 3.68 && effectiveMood != .happy, time: t)
+            blinking: phase > 3.54 && phase < 3.68 && effectiveMood != .happy, time: t,
+            gaze: gaze, expression: expression)
             .frame(width: size, height: size)
     }
 
@@ -1283,7 +1427,18 @@ private struct BuddyPetLayerAnimator: NSViewRepresentable {
     }
 }
 
+enum PetReaction: Equatable { case heart, spin, giggle, sparkle, dizzy }
+
+/// Where the cursor is relative to the pet being drawn, for eyes that follow it.
+/// Updated by the layer view right before each frame; main thread only.
+@MainActor enum BuddyPetPointer {
+    static var gaze = CGVector.zero
+    static var lastMoveAt: Double = Date().timeIntervalSinceReferenceDate
+    static var lastLocation = NSPoint.zero
+}
+
 final class BuddyPetLayerView: NSView {
+    private var gaze = CGVector.zero
     private static let frameInterval: TimeInterval = 1.0 / 24.0
     private var side: CGFloat = 46
     private var paused = false
@@ -1291,11 +1446,22 @@ final class BuddyPetLayerView: NSView {
     private var timer: Timer?
     private let renderer = ImageRenderer(content: AnyView(EmptyView()))
 
+    private var lastImage: CGImage?
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        // Never let AppKit redraw the backing layer (e.g. while the panel animates its size):
+        // a redraw would replace the pet image with a blank frame and make it flicker.
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
         layer?.contentsGravity = .resizeAspect
         layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.contents = lastImage
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -1330,10 +1496,12 @@ final class BuddyPetLayerView: NSView {
     private func updateTimer() {
         let shouldRun = window != nil && !paused
         if shouldRun, timer == nil {
-            let timer = Timer(timeInterval: Self.frameInterval, repeats: true) { [weak self] _ in
+            // Tiny wing pets (24pt) look the same at 12 fps and cost half as much.
+            let interval = side < 40 ? Self.frameInterval * 2 : Self.frameInterval
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
-            timer.tolerance = Self.frameInterval * 0.2
+            timer.tolerance = interval * 0.2
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } else if !shouldRun {
@@ -1349,10 +1517,26 @@ final class BuddyPetLayerView: NSView {
     private func drawFrame() {
         guard let render, let window else { return }
         let time = paused ? 0 : Date().timeIntervalSinceReferenceDate
+        if !paused {
+            let mouse = NSEvent.mouseLocation
+            if mouse != BuddyPetPointer.lastLocation {
+                BuddyPetPointer.lastLocation = mouse
+                BuddyPetPointer.lastMoveAt = time
+            }
+            let center = window.convertToScreen(convert(bounds, to: nil))
+            let dx = mouse.x - center.midX, dy = mouse.y - center.midY
+            let dist = max(1, hypot(dx, dy))
+            let reach = min(1, dist / 240)
+            let target = CGVector(dx: dx / dist * reach, dy: dy / dist * reach)
+            // Ease toward the target so the eyes glide instead of snapping.
+            gaze = CGVector(dx: gaze.dx + (target.dx - gaze.dx) * 0.3, dy: gaze.dy + (target.dy - gaze.dy) * 0.3)
+        }
+        BuddyPetPointer.gaze = gaze
         renderer.content = AnyView(render(time).frame(width: side, height: side))
         renderer.proposedSize = ProposedViewSize(width: side, height: side)
         renderer.scale = window.backingScaleFactor
         guard let image = renderer.cgImage else { return }
+        lastImage = image
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.contents = image
