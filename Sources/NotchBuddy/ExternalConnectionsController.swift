@@ -252,62 +252,29 @@ final class ExternalConnectionsController {
         }
     }
 
-    /// Zero-dependency IMAPS unread count + top unread message headers via built-in macOS `/usr/bin/curl`.
+    /// Unread count + top unread message headers over IMAPS. Strictly read-only: see `GmailIMAPClient`
+    /// (EXAMINE + BODY.PEEK), so syncing never marks mail as read in Gmail.
     nonisolated private static func fetchGmailUnreadIMAP(
         account: GmailAccountConfig,
         password: String
     ) async -> (unreadCount: Int, messages: [GmailMessageSummary], error: String?) {
-        await Task.detached(priority: .utility) {
-            func runCurl(_ args: [String]) -> (code: Int32, out: String, err: String) {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-                proc.arguments = ["--silent", "--show-error", "--max-time", "12", "--user", "\(account.email):\(password)"] + args
-                let outPipe = Pipe()
-                let errPipe = Pipe()
-                proc.standardOutput = outPipe
-                proc.standardError = errPipe
-                do {
-                    try proc.run()
-                    proc.waitUntilExit()
-                    let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                    let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                    return (proc.terminationStatus, out, err)
-                } catch {
-                    return (-1, "", error.localizedDescription)
-                }
-            }
-
-            let search = runCurl(["imaps://imap.gmail.com:993/INBOX", "-X", "SEARCH UNSEEN"])
-            guard search.code == 0 else {
-                let msg = search.err.lowercased().contains("login") || search.code == 67
-                    ? "Check Gmail App Password (2-Step Verification required)"
-                    : (search.err.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "IMAP connection failed" : search.err.trimmingCharacters(in: .whitespacesAndNewlines))
-                return (0, [], msg)
-            }
-
-            // Parse `* SEARCH 120 124 129`
-            let uids = search.out
-                .components(separatedBy: CharacterSet.whitespacesAndNewlines)
-                .compactMap { Int($0) }
-            let unreadCount = uids.count
-            let recentUIDs = Array(uids.suffix(4).reversed())
-            var summaries: [GmailMessageSummary] = []
-
-            for uid in recentUIDs {
-                let fetch = runCurl(["imaps://imap.gmail.com:993/INBOX;MAILINDEX=\(uid);SECTION=HEADER.FIELDS%20(FROM%20SUBJECT%20DATE)"])
-                guard fetch.code == 0 else { continue }
-                let parsed = parseEmailHeaders(fetch.out)
-                summaries.append(GmailMessageSummary(
-                    id: "\(account.email)#\(uid)",
+        do {
+            let result = try await GmailIMAPClient().fetchUnread(email: account.email, password: password, headerLimit: 4)
+            let summaries = result.headers.map { block -> GmailMessageSummary in
+                let parsed = parseEmailHeaders(block.raw)
+                return GmailMessageSummary(
+                    id: "\(account.email)#\(block.sequence)",
                     accountLabel: account.label,
                     accountEmail: account.email,
                     from: parsed.from,
                     subject: parsed.subject,
                     dateText: parsed.date
-                ))
+                )
             }
-            return (unreadCount, summaries, nil)
-        }.value
+            return (result.unreadSequenceNumbers.count, summaries, nil)
+        } catch {
+            return (0, [], error.localizedDescription)
+        }
     }
 
     nonisolated private static func parseEmailHeaders(_ raw: String) -> (from: String, subject: String, date: String) {
