@@ -112,8 +112,21 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             state.prefs.widthPreset = .standard
             for tab in BuddyTab.allCases {
                 state.selectedTab = tab
-                precondition(state.currentExpandedHeight == 234)
+                if tab == .buddy {
+                    precondition(state.currentExpandedHeight == 278)
+                } else {
+                    precondition(state.currentExpandedHeight == 234)
+                }
             }
+            // Buddy needs extra panel height at every width preset so its compact sidebar
+            // and composer fit inside the notch shape without top or bottom clipping.
+            state.selectedTab = .buddy
+            state.prefs.widthPreset = .compact
+            precondition(state.currentExpandedHeight == 272)
+            state.prefs.widthPreset = .wide
+            precondition(state.currentExpandedHeight == 288)
+            state.prefs.widthPreset = .standard
+            state.selectedTab = .home
             state.showMirror = true
             precondition(state.currentExpandedHeight == 234)
             // Idle return to Home: resume the last tab only within the 30-second window.
@@ -921,7 +934,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             let indicator = E(role: "AXButton", title: "", detail: "Mute This Tab", value: "", identifier: "UnifiedField._audioIndicator")
             let youtube = AccessibilityMediaReader.track(bundle: "com.apple.Safari", elements: [indicator, tab])
             precondition(youtube?.title == "Video" && youtube?.isYouTube == true)
-            print("PASS: uniform Standard height, style + icon schema for all tiers, legacy style migration, native paused/playing state, idle/muted Safari, independent wing geometry and YouTube artwork URLs")
+            print("PASS: Standard height with Buddy composer clearance, style + icon schema for all tiers, legacy style migration, native paused/playing state, idle/muted Safari, independent wing geometry and YouTube artwork URLs")
             return true
         }
         if args.contains("--verify-crew-transport") {

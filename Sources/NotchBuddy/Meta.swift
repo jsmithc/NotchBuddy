@@ -34,8 +34,9 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.10"
+    static let version = "2.3.11"
     static let highlights: [(title: String, detail: String)] = [
+        ("Buddy composer fully visible", "The Buddy panel now gets the height its compact sidebar needs at Compact, Standard, and Wide sizes. The attach and voice buttons, message field, send control, and confirmation cards sit fully inside the panel with no bottom cutoff."),
         ("Canceled commands stay canceled", "After Cancel on a destructive command card, Buddy stops the command, tells the model not to retry, and acknowledges the cancellation in chat without opening another card. Other tool calls after a cancel are skipped."),
         ("Shell safety for Coder", "Destructive Coder shell actions pause for an in-chat confirmation before running: deleting a project folder, recursive deletes outside build/cache folders, Git reset --hard, clean, restore, force push, sudo, and system file changes. Normal builds and tests run directly."),
         ("Verified receipts for reminders and calendar", "After a reminder or calendar create, rename, or delete, Buddy reads the item back from Apple or built-in storage and shows a verified receipt. Silent save or delete failures now return an error and roll back built-in changes."),
