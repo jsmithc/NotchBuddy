@@ -1761,58 +1761,78 @@ struct BuddyChatTabView: View {
         let trimmed = state.prefs.buddyName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Buddy" : trimmed
     }
+    /// The Buddy page uses the same height as the other pages. Standard leaves ~180pt of
+    /// content height, compact ~190pt, wide ~234pt: give the pet whatever the rows leave.
+    private var sidebarPetAreaHeight: CGFloat {
+        switch state.prefs.widthPreset {
+        case .compact: return 92
+        case .standard: return 84
+        case .wide: return 118
+        }
+    }
+
+    private var sidebarPetSize: CGFloat {
+        switch state.prefs.widthPreset {
+        case .compact: return 62
+        case .standard: return 60
+        case .wide: return 82
+        }
+    }
+
     private var liveBuddyMood: BuddyMood {
         state.aiChat.wingMood(voicePhase: state.voice.phase)
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            // LEFT COLUMN: Style button, animated Buddy, then chat sessions/mode/provider/model
-            VStack(spacing: 4) {
-                HStack {
+            // LEFT COLUMN: big animated Buddy (style button and name overlaid), then the
+            // chat session, mode, provider, and model. Sized to fit the standard page height.
+            VStack(spacing: 3) {
+                ZStack {
+                    BuddyPetView(
+                        kind: state.prefs.buddyPetKind,
+                        accessory: state.prefs.buddyAccessory,
+                        color: petColor,
+                        mood: liveBuddyMood,
+                        customStyle: state.prefs.activeCustomStyle,
+                        size: sidebarPetSize,
+                        interactive: true
+                    )
+                    .offset(y: -6)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: sidebarPetAreaHeight)
+                .overlay(alignment: .topLeading) {
                     Button {
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
                             showPetStudio.toggle()
                         }
                     } label: {
                         Image(systemName: showPetStudio ? "bubble.left.fill" : "paintpalette.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(showPetStudio ? .white : .white.opacity(0.85))
-                            .frame(width: 22, height: 22)
+                            .frame(width: 20, height: 20)
                             .background(showPetStudio ? petColor.opacity(0.35) : Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .help(showPetStudio ? "Back to conversation" : "Customize Buddy style")
-                    Spacer(minLength: 0)
                 }
-
-                BuddyPetView(
-                    kind: state.prefs.buddyPetKind,
-                    accessory: state.prefs.buddyAccessory,
-                    color: petColor,
-                    mood: liveBuddyMood,
-                    customStyle: state.prefs.activeCustomStyle,
-                    size: state.prefs.widthPreset == .compact ? 40 : 46,
-                    interactive: true
-                )
-
-                Text(displayName)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+                .overlay(alignment: .bottom) {
+                    Text(displayName)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
 
                 if state.prefs.hasNamedBuddy {
                     sessionPickerMenu
                     personaPickerMenu
-                    if state.aiChat.persona.isCoderFamily {
-                        projectFolderControl
-                    }
                     ProviderModelSwitchers(state: state, compact: true, vertical: true)
                 }
 
                 Spacer(minLength: 0)
             }
-            .padding(8)
+            .padding(6)
             .frame(width: state.prefs.widthPreset == .compact ? 130 : 146)
             .frame(maxHeight: .infinity)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
@@ -2395,12 +2415,10 @@ struct BuddyChatTabView: View {
 
     private var chatPanel: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                chatActionsPill
-            }
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
+                // Room for the floating action pill when scrolled to the top.
+                Color.clear.frame(height: 26)
                 if state.aiChat.messages.isEmpty {
                     VStack(spacing: 4) {
                         Text("Hey! I'm \(displayName) — tap me to pet!")
@@ -2414,7 +2432,10 @@ struct BuddyChatTabView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
+                    // Lazy: only on-screen messages are built and measured. A plain VStack made
+                    // SwiftUI lay out every message of the conversation on every frame of the
+                    // open/close and tab animations (~1 s of main-thread work per open).
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(state.aiChat.messages) { msg in
                             let persona = state.aiChat.persona
                             let isChatAssistant = msg.role == .assistant && persona == .assistant
@@ -2466,6 +2487,23 @@ struct BuddyChatTabView: View {
                 }
             }
             .defaultScrollAnchor(.bottom)
+            // Messages scroll under the floating pill and fade out at the top edge.
+            .mask(
+                LinearGradient(
+                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 6) {
+                    if state.aiChat.persona.isCoderFamily {
+                        projectFolderControl
+                            .frame(maxWidth: 150)
+                            .background(Color.black.opacity(0.55), in: Capsule())
+                    }
+                    chatActionsPill
+                }
+            }
 
             if let att = state.aiChat.pendingAttachment {
                 HStack(spacing: 6) {
