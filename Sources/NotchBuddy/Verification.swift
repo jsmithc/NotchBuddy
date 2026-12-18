@@ -359,10 +359,11 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             let fixedNow = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 10, minute: 0))!
             let parsedDue = OrganizerDateParser.parseDateTime(dateRaw: "2026-12-18", timeRaw: "15:30", now: fixedNow)
             precondition(parsedDue?.hasTime == true && Calendar.current.component(.hour, from: parsedDue!.date) == 15 && Calendar.current.component(.minute, from: parsedDue!.date) == 30)
+            let fixedTomorrow = Calendar.current.date(byAdding: .day, value: 1, to: fixedNow)!
             let naturalDue = OrganizerDateParser.parseDateTime(dateRaw: "tomorrow at 9am", timeRaw: nil, now: fixedNow)
-            precondition(naturalDue?.hasTime == true && Calendar.current.component(.hour, from: naturalDue!.date) == 9 && Calendar.current.isDateInTomorrow(naturalDue!.date))
+            precondition(naturalDue?.hasTime == true && Calendar.current.component(.hour, from: naturalDue!.date) == 9 && Calendar.current.isDate(naturalDue!.date, inSameDayAs: fixedTomorrow))
             let dateOnlyDue = OrganizerDateParser.parseDateTime(dateRaw: "tomorrow", timeRaw: nil, now: fixedNow)
-            precondition(dateOnlyDue?.hasTime == false && Calendar.current.isDateInTomorrow(dateOnlyDue!.date))
+            precondition(dateOnlyDue?.hasTime == false && Calendar.current.isDate(dateOnlyDue!.date, inSameDayAs: fixedTomorrow))
             let parsedAutomationCall = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_automations","arguments":{"action":"create","title":"Daily News","prompt":"Summarize tech news","time":"07:30"}}</tool_call>"#)
             precondition(parsedAutomationCall.count == 1 && parsedAutomationCall[0].name == "manage_automations" && parsedAutomationCall[0].arguments["time"] == "07:30")
             precondition(AIChatController.toolKindLabel(for: "manage_automations") == "Skill · manage_automations")
