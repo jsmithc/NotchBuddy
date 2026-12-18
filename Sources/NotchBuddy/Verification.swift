@@ -112,19 +112,14 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             state.prefs.widthPreset = .standard
             for tab in BuddyTab.allCases {
                 state.selectedTab = tab
-                if tab == .buddy {
-                    precondition(state.currentExpandedHeight == 278)
-                } else {
-                    precondition(state.currentExpandedHeight == 234)
-                }
+                precondition(state.currentExpandedHeight == 234)
             }
-            // Buddy needs extra panel height at every width preset so its compact sidebar
-            // and composer fit inside the notch shape without top or bottom clipping.
+            // Buddy matches the other (non-Home) pages at every width preset.
             state.selectedTab = .buddy
             state.prefs.widthPreset = .compact
-            precondition(state.currentExpandedHeight == 272)
+            precondition(state.currentExpandedHeight == BuddyWidthPreset.compact.height)
             state.prefs.widthPreset = .wide
-            precondition(state.currentExpandedHeight == 288)
+            precondition(state.currentExpandedHeight == BuddyWidthPreset.wide.height)
             state.prefs.widthPreset = .standard
             state.selectedTab = .home
             state.showMirror = true
@@ -353,12 +348,15 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             precondition(organizerTools.allSatisfy(fallbackNote.contains))
             // Shared date/time parsing for reminders and calendar tools.
             let fixedNow = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 10, minute: 0))!
+            // Relative to fixedNow, not the real clock (this check failed once the date moved on).
+            let fixedTomorrow = Calendar.current.date(byAdding: .day, value: 1, to: fixedNow)!
+            func isFixedTomorrow(_ d: Date) -> Bool { Calendar.current.isDate(d, inSameDayAs: fixedTomorrow) }
             let parsedDue = OrganizerDateParser.parseDateTime(dateRaw: "2026-12-18", timeRaw: "15:30", now: fixedNow)
             precondition(parsedDue?.hasTime == true && Calendar.current.component(.hour, from: parsedDue!.date) == 15 && Calendar.current.component(.minute, from: parsedDue!.date) == 30)
             let naturalDue = OrganizerDateParser.parseDateTime(dateRaw: "tomorrow at 9am", timeRaw: nil, now: fixedNow)
-            precondition(naturalDue?.hasTime == true && Calendar.current.component(.hour, from: naturalDue!.date) == 9 && Calendar.current.isDateInTomorrow(naturalDue!.date))
+            precondition(naturalDue?.hasTime == true && Calendar.current.component(.hour, from: naturalDue!.date) == 9 && isFixedTomorrow(naturalDue!.date))
             let dateOnlyDue = OrganizerDateParser.parseDateTime(dateRaw: "tomorrow", timeRaw: nil, now: fixedNow)
-            precondition(dateOnlyDue?.hasTime == false && Calendar.current.isDateInTomorrow(dateOnlyDue!.date))
+            precondition(dateOnlyDue?.hasTime == false && isFixedTomorrow(dateOnlyDue!.date))
             let parsedAutomationCall = AgentTools.parseTextToolCalls(from: #"<tool_call>{"name":"manage_automations","arguments":{"action":"create","title":"Daily News","prompt":"Summarize tech news","time":"07:30"}}</tool_call>"#)
             precondition(parsedAutomationCall.count == 1 && parsedAutomationCall[0].name == "manage_automations" && parsedAutomationCall[0].arguments["time"] == "07:30")
             precondition(AIChatController.toolKindLabel(for: "manage_automations") == "Skill · manage_automations")
@@ -902,7 +900,10 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             precondition(CoderAndScreenTools.readFile(path: fileURL.path, startLine: 1, endLine: 2).output.contains("1: let x = 1"))
             precondition(CoderAndScreenTools.editFile(path: fileURL.path, oldText: "let y = 2", newText: "let y = 42").event.succeeded)
             precondition((try? String(contentsOf: fileURL, encoding: .utf8))?.contains("let y = 42") == true)
-            precondition(BuddyPetColor.allCases.count >= 12 && BuddyPetKind.allCases.count == 7)
+            precondition(BuddyPetColor.allCases.count >= 12 && BuddyPetKind.allCases.count == 8)
+            // Retired styles map to replacements; saved choices that still exist are kept.
+            precondition(BuddyPetKind.migrated("Unit-02") == .drake && BuddyPetKind.migrated("Shinji") == .owl)
+            precondition(BuddyPetKind.allCases.allSatisfy { BuddyPetKind.migrated($0.rawValue) == $0 } && BuddyPetKind.migrated("") == .moon)
             var legacy = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as! [String: Any]
             for key in ["iconShape", "iconFeature", "iconFace", "pattern", "patternHex", "muzzle", "iconPattern", "customLayers"] { legacy.removeValue(forKey: key) }
             let restored = try! JSONDecoder().decode(CustomBuddyStyle.self, from: JSONSerialization.data(withJSONObject: legacy))
@@ -1515,6 +1516,60 @@ private struct AppleEventSnapshot: Hashable, Sendable {
             }
             window.orderOut(nil)
         }
+        // NB_UI_ONLY=buddy: render just Home and the Buddy page (fast layout checks).
+        if ProcessInfo.processInfo.environment["NB_UI_ONLY"] == "buddy" {
+            state.aiChat.sessions = [ChatSession(title: "Weekend ideas")]
+            state.aiChat.activeSessionID = state.aiChat.sessions[0].id
+            state.aiChat.messages = [
+                ChatMessage(role: .user, text: "My Coder chat keeps failing when I use a local model. Can you check what is wrong and fix it?", attachmentName: nil, timestamp: Date()),
+                ChatMessage(role: .assistant, text: "I found the crash in the streaming parser. An unclosed thinking block built an invalid string range. I fixed the range check and added a prefix test so partial streams are safe.", attachmentName: nil, timestamp: Date()),
+                ChatMessage(role: .user, text: "Great. Does the context size still change by mode?", attachmentName: nil, timestamp: Date()),
+                ChatMessage(role: .assistant, text: "Yes. Assistant uses 8K to 32K, Concise uses 32K to 100K, and Coder uses 32K to 200K as effort rises.", attachmentName: nil, timestamp: Date())
+            ]
+            for preset in BuddyWidthPreset.allCases {
+                state.prefs.widthPreset = preset
+                state.selectedTab = .home
+                snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "home-\(preset.rawValue).png")
+                state.selectedTab = .buddy
+                snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-chat-\(preset.rawValue).png")
+                state.aiChat.persona = .coder
+                snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()), size: NSSize(width: 740, height: 340), name: "buddy-coder-\(preset.rawValue).png")
+                state.aiChat.persona = .assistant
+            }
+            let pipCases: [(String, BuddyMood, PetExpression, CGVector)] = [
+                ("Idle", .idle, .normal, .zero), ("Look right", .idle, .normal, CGVector(dx: 1, dy: 0.3)),
+                ("Look down-left", .idle, .normal, CGVector(dx: -0.8, dy: -0.8)), ("Listening", .listening, .normal, .zero),
+                ("Thinking", .thinking, .normal, .zero), ("Talking", .speaking, .normal, .zero),
+                ("Happy", .happy, .normal, .zero), ("Wink", .idle, .wink, .zero),
+                ("Surprised", .idle, .surprised, .zero), ("Dizzy", .idle, .dizzy, .zero),
+                ("Yawn", .idle, .yawn, .zero), ("Asleep", .idle, .sleep, .zero)
+            ]
+            snapshot(
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(110)), count: 6), spacing: 10) {
+                    ForEach(pipCases.indices, id: \.self) { i in
+                        let c = pipCases[i]
+                        VStack(spacing: 4) {
+                            DefaultBuddyArtwork(kind: .orb, color: .purple, mood: c.1, blinking: false, time: 1.3, gaze: c.3, expression: c.2)
+                                .frame(width: 90, height: 90)
+                            Text(c.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                        }
+                    }
+                }
+                .padding(14).background(.black),
+                size: NSSize(width: 720, height: 250), name: "pip-expressions.png")
+            let petMoods: [(BuddyMood, Double)] = [(.idle, 0.9), (.listening, 1.3), (.thinking, 1.7), (.searching, 2.1), (.speaking, 2.5), (.happy, 2.9)]
+            snapshot(VStack(spacing: 6) {
+                ForEach(BuddyPetKind.allCases) { kind in
+                    HStack(spacing: 6) {
+                        Text(kind.rawValue).font(.system(size: 11, weight: .bold)).foregroundStyle(.white).frame(width: 76, alignment: .leading)
+                        ForEach(petMoods.indices, id: \.self) { i in
+                            BuddyPetView(kind: kind, accessory: .none, color: .purple, mood: petMoods[i].0, size: 80, interactive: false, fixedTime: petMoods[i].1)
+                        }
+                    }
+                }
+            }.padding(14).background(.black), size: NSSize(width: 760, height: 900), name: "pets.png")
+            return
+        }
         for preset in BuddyWidthPreset.allCases {
             state.prefs.widthPreset = preset
             state.selectedTab = .home
@@ -1535,7 +1590,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         snapshot(HStack(spacing: 18) {
             ForEach(BuddyPetKind.allCases) { kind in
                 VStack(spacing: 12) {
-                    BuddyPetView(kind: kind, accessory: .none, color: kind == .eva02 ? BuddyPetColor.crimson.resolvedColor(accent: .red) : .mint, mood: .idle, size: 84, interactive: false, fixedTime: 0.6)
+                    BuddyPetView(kind: kind, accessory: .none, color: kind == .drake ? BuddyPetColor.coral.resolvedColor(accent: .red) : .mint, mood: .idle, size: 84, interactive: false, fixedTime: 0.6)
                     HStack(spacing: 10) {
                         BuddyGlyph(name: kind.glyphName).frame(width: 14, height: 14)
                         BuddyGlyph(name: kind.glyphName).frame(width: 22, height: 22)
@@ -1548,18 +1603,18 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         // Multi-mood showcase specifically for Unit-02 (with Asuka) & Mini Shinji
         let evaMoods: [(String, BuddyMood)] = [("Idle", .idle), ("Thinking", .thinking), ("Searching", .searching), ("Streaming", .speaking), ("Happy", .happy)]
         snapshot(VStack(alignment: .leading, spacing: 14) {
-            ForEach([BuddyPetKind.eva02, BuddyPetKind.shinji]) { kind in
+            ForEach([BuddyPetKind.drake, BuddyPetKind.owl]) { kind in
                 HStack(spacing: 18) {
                     Text(kind.rawValue).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 64, alignment: .leading)
                     ForEach(evaMoods, id: \.0) { label, mood in
                         VStack(spacing: 6) {
-                            BuddyPetView(kind: kind, accessory: .none, color: kind == .eva02 ? BuddyPetColor.crimson.resolvedColor(accent: .red) : BuddyPetColor.sky.resolvedColor(accent: .blue), mood: mood, size: 78, interactive: false, fixedTime: 0.72)
+                            BuddyPetView(kind: kind, accessory: .none, color: kind == .drake ? BuddyPetColor.coral.resolvedColor(accent: .red) : BuddyPetColor.indigo.resolvedColor(accent: .blue), mood: mood, size: 78, interactive: false, fixedTime: 0.72)
                             Text(label).font(.system(size: 10)).foregroundStyle(.white.opacity(0.65))
                         }
                     }
                 }
             }
-        }.padding(22).background(.black), size: NSSize(width: 660, height: 290), name: "eva-shinji-moods.png")
+        }.padding(22).background(.black), size: NSSize(width: 660, height: 290), name: "drake-owl-moods.png")
         let iconStyles = [
             CustomBuddyStyle.from(arguments: [
                 "name": "Savanna Zebra",
@@ -1736,7 +1791,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         state.audio.isMicMuted = true
         state.audio.track = AudioTrackInfo()
         state.prefs.showBuddyInLeftWing = true
-        state.prefs.buddyPetKind = .eva02
+        state.prefs.buddyPetKind = .drake
         state.aiChat.sessions[0].isSending = true
         state.aiChat.sessions[0].activeToolStatus = "Searching web…"
         snapshot(NotchBuddyView(state: state, geometry: NotchGeometry.current()).background(Color(white: 0.14)), size: NSSize(width: 740, height: 100), name: "buddy-wings-searching.png")
@@ -1812,9 +1867,9 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         // v2.1.0 High-resolution Buddy Artwork & Animation Contact Sheets
         let evaShinjiSheet = VStack(spacing: 16) {
             HStack(spacing: 18) {
-                ForEach([(BuddyMood.idle, "Unit-02 · Idle", 0.8), (.listening, "Unit-02 · Listen", 1.2), (.searching, "Unit-02 · Search", 1.6), (.speaking, "Unit-02 · Talk", 2.2)], id: \.1) { mood, title, ft in
+                ForEach([(BuddyMood.idle, "Ember · Idle", 0.8), (.listening, "Ember · Listen", 1.2), (.searching, "Ember · Search", 1.6), (.speaking, "Ember · Talk", 2.2)], id: \.1) { mood, title, ft in
                     VStack(spacing: 6) {
-                        BuddyPetView(kind: .eva02, accessory: .none, color: .red, mood: mood, size: 128, interactive: false, fixedTime: ft)
+                        BuddyPetView(kind: .drake, accessory: .none, color: .red, mood: mood, size: 128, interactive: false, fixedTime: ft)
                         Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                     }
                     .padding(10)
@@ -1822,9 +1877,9 @@ private struct AppleEventSnapshot: Hashable, Sendable {
                 }
             }
             HStack(spacing: 18) {
-                ForEach([(BuddyMood.idle, "Shinji · Idle", 0.8), (.listening, "Shinji · Listen", 1.2), (.thinking, "Shinji · Think", 1.6), (.speaking, "Shinji · Talk", 2.2)], id: \.1) { mood, title, ft in
+                ForEach([(BuddyMood.idle, "Nox · Idle", 0.8), (.listening, "Nox · Listen", 1.2), (.thinking, "Nox · Think", 1.6), (.speaking, "Nox · Talk", 2.2)], id: \.1) { mood, title, ft in
                     VStack(spacing: 6) {
-                        BuddyPetView(kind: .shinji, accessory: .none, color: .blue, mood: mood, size: 128, interactive: false, fixedTime: ft)
+                        BuddyPetView(kind: .owl, accessory: .none, color: .blue, mood: mood, size: 128, interactive: false, fixedTime: ft)
                         Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                     }
                     .padding(10)
@@ -1834,7 +1889,36 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         }
         .padding(20)
         .background(Color(red: 0.05, green: 0.05, blue: 0.07))
-        snapshot(evaShinjiSheet, size: NSSize(width: 820, height: 460), name: "v210-eva02-shinji-closeup.png")
+        snapshot(evaShinjiSheet, size: NSSize(width: 820, height: 460), name: "v210-drake-owl-closeup.png")
+
+        // Motion strips: one PNG per style. Row 0 = idle across its 20 s clip cycle, other rows = each mood over ~3 s.
+        for kind in BuddyPetKind.allCases {
+            let stripMoods: [(String, BuddyMood, Double, Double)] = [("Idle", .idle, 0, 1.3), ("Listen", .listening, 100, 0.2), ("Think", .thinking, 100, 0.2),
+                                                                      ("Search", .searching, 100, 0.2), ("Talk", .speaking, 100, 0.2), ("Happy", .happy, 100, 0.2)]
+            snapshot(VStack(spacing: 2) {
+                ForEach(stripMoods, id: \.0) { label, mood, start, step in
+                    HStack(spacing: 0) {
+                        Text(label).font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 40, alignment: .leading)
+                        ForEach(0..<16, id: \.self) { i in
+                            BuddyPetView(kind: kind, accessory: .none, color: Color(red: 0.68, green: 0.42, blue: 1.0), mood: mood, size: 78, interactive: false, fixedTime: start + Double(i) * step)
+                        }
+                    }
+                }
+            }.padding(6).background(Color(red: 0.05, green: 0.05, blue: 0.07)), size: NSSize(width: 16 * 78 + 52, height: 6 * 80 + 12), name: "strip-\(kind.glyphName).png")
+        }
+
+        // Polish sheet: every style across every mood, large
+        let polishMoods: [(String, BuddyMood, Double)] = [("Idle", .idle, 0.9), ("Listen", .listening, 1.3), ("Think", .thinking, 1.7), ("Search", .searching, 2.1), ("Talk", .speaking, 2.5), ("Happy", .happy, 2.9)]
+        snapshot(VStack(spacing: 6) {
+            ForEach(BuddyPetKind.allCases) { kind in
+                HStack(spacing: 6) {
+                    Text(kind.rawValue).font(.system(size: 11, weight: .bold)).foregroundStyle(.white).frame(width: 76, alignment: .leading)
+                    ForEach(polishMoods, id: \.0) { _, mood, ft in
+                        BuddyPetView(kind: kind, accessory: .none, color: Color(red: 0.68, green: 0.42, blue: 1.0), mood: mood, size: 120, interactive: false, fixedTime: ft)
+                    }
+                }
+            }
+        }.padding(14).background(Color(red: 0.05, green: 0.05, blue: 0.07)), size: NSSize(width: 880, height: CGFloat(BuddyPetKind.allCases.count) * 126 + 28), name: "buddy-polish-sheet.png")
 
         let allSevenSheet = HStack(spacing: 12) {
             ForEach(BuddyPetKind.allCases) { pet in

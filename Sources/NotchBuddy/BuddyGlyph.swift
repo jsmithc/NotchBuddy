@@ -3,13 +3,14 @@ import SwiftUI
 extension BuddyPetKind {
     var glyphName: String {
         switch self {
+        case .moon: return "moon"
         case .orb: return "orb"
         case .cat: return "cat"
         case .pup: return "dog"
         case .spirit: return "ghost"
         case .bot: return "robot"
-        case .eva02: return "eva02"
-        case .shinji: return "shinji"
+        case .drake: return "drake"
+        case .owl: return "owl"
         }
     }
 }
@@ -53,12 +54,14 @@ struct BuddyGlyph: View {
             }
 
             let face = customStyle?.iconFace ?? .dots
-            if customStyle == nil && name == "eva02" {
-                // Iconic 4 optical sensor dots of Evangelion Unit-02
-                for y in [10.4, 13.8] {
-                    for x in [7.8, 14.0] {
-                        context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2.2, height: 2.0)), with: .color(.black.opacity(0.92)))
-                    }
+            if customStyle == nil && name == "moon" {
+                // Little shades across the face
+                context.fill(Path(roundedRect: CGRect(x: 3.4, y: 8.6, width: 3.8, height: 3.2), cornerRadius: 1.4), with: .color(.black.opacity(0.92)))
+                context.fill(Path(roundedRect: CGRect(x: 7.8, y: 8.6, width: 3.8, height: 3.2), cornerRadius: 1.4), with: .color(.black.opacity(0.92)))
+            } else if customStyle == nil && name == "owl" {
+                // Two round owl eyes
+                for x in [7.4, 14.0] {
+                    context.fill(Path(ellipseIn: CGRect(x: x, y: 10.6, width: 3.4, height: 3.4)), with: .color(.black.opacity(0.92)))
                 }
             } else {
                 switch face {
@@ -233,5 +236,16 @@ struct CoffeeWingIcon: View {
             }
         }
         .accessibilityLabel("Keep Awake is on")
+    }
+}
+
+extension BuddyPetKind {
+    /// Resolves a stored raw value, mapping retired style names onto their replacements.
+    static func migrated(_ raw: String) -> BuddyPetKind {
+        switch raw {
+        case "Unit-02": return .drake
+        case "Shinji": return .owl
+        default: return BuddyPetKind(rawValue: raw) ?? .moon
+        }
     }
 }

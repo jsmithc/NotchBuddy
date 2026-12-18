@@ -34,13 +34,15 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.13"
+    static let version = "2.3.14"
     static let highlights: [(title: String, detail: String)] = [
+        ("Smoother Buddy page", "Opening and closing the Buddy page no longer re-measures the whole page and every chat message on each animation frame. The page is now the same height as the others, the black bar is gone, and the New chat and Expand buttons float over the conversation."),
+        ("Pets with more life", "Pip is bigger and redrawn, and follows your cursor, celebrates finished replies, stretches, yawns, and dozes off when things are quiet. Click your pet for different reactions."),
+        ("New mascots", "Meet Nightnotch the moon, Ember the drake, and Nox the owl, plus redrawn Mochi, Biscuit, Bloop, and Byte. Ember and Nox replace the Unit-02 and Shinji styles. Nightnotch is the default for new setups."),
         ("Gmail stays unread", "Checking Gmail no longer marks your mail as read. The old sync opened the newest unread emails to show their senders and subjects, and Gmail counted that as reading them, so each refresh marked more of your inbox read. NotchBuddy now opens your inbox read-only and only peeks at headers, so your read and unread state in Gmail never changes."),
         ("Hide the Calendar tab", "Calendar is now a normal tab you can turn off in Customize → Tabs, and hiding it sticks across relaunches. Only Home is always shown."),
         ("Much faster and smoother", "Fixed the lag. The animated Buddy pet was redrawing the whole notch 120 times a second, which pinned a CPU core on the Buddy tab and even while collapsed. Pets now animate from a lightweight renderer, so the Buddy tab uses a small fraction of the CPU and the collapsed notch is close to idle. Long chats also stream faster, music meters no longer redraw everything, and launch no longer scans all of your Library folder."),
 
-        ("Buddy composer fully visible", "The Buddy panel now gets the height its compact sidebar needs at Compact, Standard, and Wide sizes. The attach and voice buttons, message field, send control, and confirmation cards sit fully inside the panel with no bottom cutoff."),
         ("Canceled commands stay canceled", "After Cancel on a destructive command card, Buddy stops the command, tells the model not to retry, and acknowledges the cancellation in chat without opening another card. Other tool calls after a cancel are skipped."),
         ("Shell safety for Coder", "Destructive Coder shell actions pause for an in-chat confirmation before running: deleting a project folder, recursive deletes outside build/cache folders, Git reset --hard, clean, restore, force push, sudo, and system file changes. Normal builds and tests run directly."),
         ("Verified receipts for reminders and calendar", "After a reminder or calendar create, rename, or delete, Buddy reads the item back from Apple or built-in storage and shows a verified receipt. Silent save or delete failures now return an error and roll back built-in changes."),
@@ -53,7 +55,6 @@ enum WhatsNew {
         ("Reminders with Apple or built-in storage", "Buddy can list, add, change, complete, reopen, and delete reminders. It uses Apple Reminders when connected and built-in reminders when not."),
         ("Calendar with Apple or built-in storage", "Buddy can list, add, move, rename, and delete events with the same date, time, notes, and location fields."),
         ("Open and close apps", "Buddy can open, close, or list Mac apps. Ask for a close with force if an app is stuck."),
-        ("Clear Buddy layout", "The New conversation and Expand pill sits above the conversation. Messages never scroll under it."),
         ("Slash commands everywhere", "Type / in the Home quick conversation or full Buddy conversation. Tab completes the first option, arrows choose, Enter sends what you typed."),
         ("Buddy memory and automations", "Ask Buddy to remember facts or run recurring briefings. Manage them in Customize."),
         ("General settings & updates", "Customize → General has version, update status, automatic checks, install, and release notes.")

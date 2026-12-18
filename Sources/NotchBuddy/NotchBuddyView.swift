@@ -263,7 +263,15 @@ struct NotchBuddyView: View {
                 .overlay(alignment: .top) {
                     // 7. Full Expanded NotchBuddy Workspace
                     if state.isExpanded {
-                        expandedWorkspace
+                        // Hosted separately: the notch outline springs open and closed around it,
+                        // and in a shared hosting view SwiftUI re-measured the whole workspace
+                        // (menus, chat, text) on every frame of that spring, which dropped frames.
+                        IsolatedLayoutHost(content: AnyView(
+                            expandedWorkspace
+                                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.selectedTab)
+                                .animation(.spring(response: 0.28, dampingFraction: 0.86), value: state.showMirror)
+                                .preferredColorScheme(.dark)
+                        ))
                             .frame(width: state.prefs.widthPreset.width, height: state.currentExpandedHeight)
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     }
@@ -939,5 +947,27 @@ struct BuddyWingProgressView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+
+/// Hosts a subtree in its own NSHostingView so the parent's layout treats it as one
+/// fixed-size platform view. The parent never measures the subtree, so animating the
+/// parent's frames costs nothing inside it.
+struct IsolatedLayoutHost: NSViewRepresentable {
+    let content: AnyView
+
+    func makeNSView(context: Context) -> NSHostingView<AnyView> {
+        let view = NSHostingView(rootView: content)
+        view.sizingOptions = []
+        return view
+    }
+
+    func updateNSView(_ nsView: NSHostingView<AnyView>, context: Context) {
+        nsView.rootView = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<AnyView>, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
     }
 }

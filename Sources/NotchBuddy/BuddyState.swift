@@ -102,15 +102,7 @@ final class BuddyState {
     }
 
     var currentExpandedHeight: CGFloat {
-        // Buddy keeps its compact sidebar and floating action pill. Give it enough
-        // height for every sidebar control plus a fully visible composer inside the panel.
-        if selectedTab == .buddy {
-            switch prefs.widthPreset {
-            case .compact: return 272
-            case .standard: return 278
-            case .wide: return 288
-            }
-        }
+        // Buddy uses the same height as the other pages: its sidebar is sized to fit.
         if prefs.widthPreset == .standard { return 234 }
         if selectedTab == .home && !showMirror {
             switch prefs.widthPreset {
