@@ -190,6 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let target = ExternalCodingAgent.allCases.first { $0.rawValue.lowercased() == raw || raw.contains($0.rawValue.lowercased()) } ?? .antigravity
             state.agentMonitor.focusApp(for: target)
 
+        case "brief", "morning-brief":
+            state.runMorningBriefNow()
+
         case "open-chat":
             if let idStr = query("id"), let uuid = UUID(uuidString: idStr) {
                 state.aiChat.selectChat(uuid)

@@ -36,15 +36,26 @@ struct BuddyAutomation: Identifiable, Codable, Equatable, Sendable {
     var isBuiltInMorningBrief: Bool = false
     var lastRunAt: Date?
     var lastSessionID: UUID?
+    /// Speak the result with the system voice when it finishes. Optional so automations saved
+    /// before this setting existed still decode.
+    var readAloud: Bool?
+
+    var speaksResult: Bool { readAloud ?? false }
+
+    /// The built-in brief prompt shipped before v2.4. Saved briefs that still use it are upgraded.
+    static let legacyMorningBriefPrompt = "Prepare my concise, energizing Morning Brief for today. Summarize today's calendar events, priority reminders, important unread emails, and GitHub items if connected. Keep it crisp and scannable with short bullets, and call out my #1 focus first."
+
+    static let morningBriefPrompt = "Prepare my Morning Brief for today as one short rundown. Open with my #1 focus, then cover: today's meetings (times, and which have a join link), reminders that are due today or overdue, the unread email that matters (skip newsletters and notifications), the weather, and GitHub items if connected. Use short bullets under a few headings. Skip any section with nothing in it, and don't invent anything that isn't in the live data below."
 
     static func defaultMorningBrief() -> BuddyAutomation {
         BuddyAutomation(
             title: "Morning Brief",
             enabled: true,
             schedule: .daily(hour: 7, minute: 30, weekdaysOnly: false),
-            prompt: "Prepare my concise, energizing Morning Brief for today. Summarize today's calendar events, priority reminders, important unread emails, and GitHub items if connected. Keep it crisp and scannable with short bullets, and call out my #1 focus first.",
+            prompt: morningBriefPrompt,
             includeLiveContext: true,
-            isBuiltInMorningBrief: true
+            isBuiltInMorningBrief: true,
+            readAloud: false
         )
     }
 }
@@ -90,8 +101,28 @@ final class BuddyAutomationController {
         if let data = try? Data(contentsOf: storeURL),
            let decoded = try? JSONDecoder().decode([BuddyAutomation].self, from: data),
            !decoded.isEmpty {
-            automations = decoded
+            automations = Self.migrated(decoded)
         }
+    }
+
+    /// Upgrades the built-in brief's prompt when the user never edited it.
+    static func migrated(_ items: [BuddyAutomation]) -> [BuddyAutomation] {
+        items.map { item in
+            guard item.isBuiltInMorningBrief, item.prompt == BuddyAutomation.legacyMorningBriefPrompt else { return item }
+            var upgraded = item
+            upgraded.prompt = BuddyAutomation.morningBriefPrompt
+            return upgraded
+        }
+    }
+
+    var morningBrief: BuddyAutomation? {
+        automations.first(where: \.isBuiltInMorningBrief)
+    }
+
+    func setReadAloud(id: UUID, _ on: Bool) {
+        guard let idx = automations.firstIndex(where: { $0.id == id }) else { return }
+        automations[idx].readAloud = on
+        save()
     }
 
     func save() {
@@ -406,7 +437,7 @@ final class BuddyAutomationController {
     }
 
     /// Builds a grounded live context block from all connected services for Morning Brief / scheduled runs.
-    static func buildLiveContextSnapshot(state: BuddyState) -> String {
+    static func buildLiveContextSnapshot(state: BuddyState, weather: String? = nil) -> String {
         var sections: [String] = []
         let calSummary = state.calendar.summaryForBrief()
         if !calSummary.isEmpty { sections.append(calSummary) }
@@ -416,8 +447,11 @@ final class BuddyAutomationController {
         if !gmailSummary.isEmpty { sections.append(gmailSummary) }
         let ghSummary = state.connections.githubSummaryForBrief()
         if !ghSummary.isEmpty { sections.append(ghSummary) }
-        if sections.isEmpty {
-            return "Connected services snapshot: No external accounts (Calendar, Reminders, Gmail, GitHub) are connected yet. Mention briefly that connecting them in Customize → Connections will enrich future Morning Briefs."
+        let hasAccountData = !sections.isEmpty
+        if let weather, !weather.isEmpty { sections.append(weather) }
+        if !hasAccountData {
+            let note = "Connected services snapshot: No external accounts (Calendar, Reminders, Gmail, GitHub) are connected yet. Mention briefly that connecting them in Customize → Connections will enrich future Morning Briefs."
+            return sections.isEmpty ? note : note + "\n\n" + sections.joined(separator: "\n\n")
         }
         return "Live connected data for today:\n\n" + sections.joined(separator: "\n\n")
     }

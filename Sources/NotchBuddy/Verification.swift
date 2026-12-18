@@ -388,6 +388,7 @@ private struct AppleEventSnapshot: Hashable, Sendable {
 
             // Slash commands: matching, inline completion selection, execution and run_chat_command tool
             precondition(SlashCommands.matches(for: "/h").map(\.name) == ["help"])
+            precondition(SlashCommands.matches(for: "/b").map(\.name) == ["brief"])
             precondition(SlashCommands.matches(for: "/c").map(\.name) == ["clear", "clipboard", "calc"])
             precondition(SlashCommands.matches(for: "hello /c").isEmpty)
             precondition(SlashCommands.matches(for: "/search cats").isEmpty)
@@ -1201,6 +1202,34 @@ private struct AppleEventSnapshot: Hashable, Sendable {
         precondition(decoded == message)
         let defaultBrief = BuddyAutomation.defaultMorningBrief()
         precondition(defaultBrief.isBuiltInMorningBrief && defaultBrief.schedule == .daily(hour: 7, minute: 30, weekdaysOnly: false))
+        precondition(defaultBrief.prompt == BuddyAutomation.morningBriefPrompt && !defaultBrief.speaksResult)
+        precondition(defaultBrief.prompt.contains("weather") && defaultBrief.prompt.contains("due today"))
+        // Automations saved before readAloud existed still decode, and an unedited built-in prompt upgrades.
+        var legacyBrief = defaultBrief
+        legacyBrief.prompt = BuddyAutomation.legacyMorningBriefPrompt
+        legacyBrief.readAloud = nil
+        let legacyJSON = String(data: try! JSONEncoder().encode([legacyBrief]), encoding: .utf8)!
+        precondition(!legacyJSON.contains("readAloud"))
+        let legacyDecoded = try! JSONDecoder().decode([BuddyAutomation].self, from: Data(legacyJSON.utf8))
+        precondition(legacyDecoded[0].readAloud == nil && !legacyDecoded[0].speaksResult)
+        var editedBrief = defaultBrief
+        editedBrief.prompt = "My own brief prompt"
+        let migratedBriefs = BuddyAutomationController.migrated(legacyDecoded + [editedBrief])
+        precondition(migratedBriefs[0].prompt == BuddyAutomation.morningBriefPrompt)
+        precondition(migratedBriefs[1].prompt == "My own brief prompt")
+        // Weather: Open-Meteo parsing and the brief line.
+        let geoFixture = Data(#"{"results":[{"name":"Portland","latitude":45.52,"longitude":-122.68,"country":"United States","country_code":"US","admin1":"Oregon"},{"name":"Portland","latitude":43.66,"longitude":-70.26,"country":"United States","country_code":"US","admin1":"Maine"}]}"#.utf8)
+        precondition(WeatherService.parseGeocode(geoFixture, query: "Portland")?.latitude == 45.52)
+        precondition(WeatherService.parseGeocode(geoFixture, query: "Portland, ME")?.latitude == 43.66)
+        precondition(WeatherService.parseGeocode(geoFixture, query: "Portland, Maine")?.latitude == 43.66)
+        precondition(WeatherService.parseGeocode(Data(#"{"generationtime_ms":0.5}"#.utf8), query: "Nowhere") == nil)
+        let forecastFixture = Data(#"{"current":{"time":"2026-12-18T07:30","temperature_2m":3.4,"weather_code":3},"daily":{"time":["2026-12-18"],"weather_code":[61],"temperature_2m_max":[8.6],"temperature_2m_min":[1.2],"precipitation_probability_max":[70]}}"#.utf8)
+        let weather = try! WeatherService.parseForecast(forecastFixture, place: "Portland", useFahrenheit: false)
+        precondition(weather.conditions == "light rain" && weather.precipitationChance == 70)
+        precondition(weather.briefLine == "Weather in Portland: light rain, 3°C now, high 9°C / low 1°C, 70% chance of rain or snow.")
+        precondition((try? WeatherService.parseForecast(Data(#"{"daily":{"temperature_2m_max":[],"temperature_2m_min":[]}}"#.utf8), place: "X", useFahrenheit: true)) == nil)
+        precondition(WeatherService.describe(weatherCode: 0) == "clear skies" && WeatherService.describe(weatherCode: 95) == "thunderstorms")
+        print("PASS: Morning Brief — prompt upgrade, read-aloud setting, weather parsing")
         let mcpTool = MCPDiscoveredTool(serverID: UUID(), serverName: "Linear Workspace", name: "list-issues", description: "List issues", parametersJSON: "{}")
         precondition(mcpTool.buddyToolName == "mcp_linear_workspace_list_issues")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nb-discovery-\(UUID())")

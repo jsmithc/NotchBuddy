@@ -26,6 +26,7 @@ enum SlashCommands {
         SlashCommand(name: "timer", argsHint: "<minutes>", summary: "Start a timer", icon: "timer"),
         SlashCommand(name: "mute", argsHint: "", summary: "Mute system audio", icon: "speaker.slash.fill"),
         SlashCommand(name: "unmute", argsHint: "", summary: "Unmute system audio", icon: "speaker.wave.2.fill"),
+        SlashCommand(name: "brief", argsHint: "", summary: "Run your Morning Brief now", icon: "sun.horizon.fill"),
         SlashCommand(name: "automations", argsHint: "", summary: "List scheduled automations", icon: "clock.badge.checkmark"),
         SlashCommand(name: "meeting", argsHint: "", summary: "Show your next calendar meeting", icon: "calendar.badge.clock"),
         SlashCommand(name: "remind", argsHint: "<text>", summary: "Add a reminder (Apple or built-in)", icon: "checklist"),

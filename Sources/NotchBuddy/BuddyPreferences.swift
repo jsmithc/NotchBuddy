@@ -335,6 +335,10 @@ final class BuddyPreferences {
     var speakReplies: Bool {
         didSet { UserDefaults.standard.set(speakReplies, forKey: "nb.speakReplies") }
     }
+    /// City used for the weather line in the Morning Brief. Empty means no weather.
+    var briefWeatherCity: String {
+        didSet { UserDefaults.standard.set(briefWeatherCity, forKey: "nb.briefWeatherCity") }
+    }
     var followActiveScreen: Bool {
         didSet { UserDefaults.standard.set(followActiveScreen, forKey: "nb.followActiveScreen") }
     }
@@ -567,6 +571,7 @@ final class BuddyPreferences {
         self.proactiveReminderAlert = d.object(forKey: "nb.proactiveReminderAlert") as? Bool ?? false
         self.proactiveBatteryAlert = d.object(forKey: "nb.proactiveBatteryAlert") as? Bool ?? false
         self.speakReplies = d.object(forKey: "nb.speakReplies") as? Bool ?? false
+        self.briefWeatherCity = d.string(forKey: "nb.briefWeatherCity") ?? ""
         self.followActiveScreen = d.object(forKey: "nb.followActiveScreen") as? Bool ?? false
         self.hideInFullscreen = d.object(forKey: "nb.hideInFullscreen") as? Bool ?? true
         if let savedActions = d.stringArray(forKey: "nb.homeActions") {

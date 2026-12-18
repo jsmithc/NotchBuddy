@@ -52,6 +52,8 @@ final class BuddyState {
     let memory = BuddyMemoryStore()
     let proactive = ProactiveHelperController()
     var onOpenBuddyWindow: (() -> Void)?
+    /// Automation chats whose finished reply should be spoken (Morning Brief "Read aloud").
+    @ObservationIgnored var spokenAutomationSessions: Set<UUID> = []
     func openBuddyWindow() { onOpenBuddyWindow?() }
     func scanModels() {
         modelScanner.scan(customEndpoint: prefs.aiEndpoint, provider: prefs.aiProvider, apiKey: prefs.aiApiKey, folders: prefs.modelSearchFolders)
@@ -175,13 +177,18 @@ final class BuddyState {
             guard let self else { return }
             self.executeAutomation(automation)
         }
+        self.aiChat.onRunMorningBrief = { [weak self] in
+            self?.runMorningBriefNow() ?? false
+        }
         self.aiChat.onConnectedToolCall = { [weak self] name, args in
             guard let self else { return nil }
             return await self.executeConnectedTool(name: name, arguments: args)
         }
         self.aiChat.systemPromptSuffixProvider = { [weak self] in self?.memory.promptSection ?? "" }
-        self.aiChat.onAnswerFinished = { [weak self] text in
-            guard let self, self.prefs.speakReplies else { return }
+        self.aiChat.onAnswerFinished = { [weak self] text, sessionID in
+            guard let self else { return }
+            let isSpokenBrief = self.spokenAutomationSessions.remove(sessionID) != nil
+            guard self.prefs.speakReplies || isSpokenBrief else { return }
             self.voice.speak(text)
         }
         self.proactive.onNotice = { [weak self] notice in
@@ -304,8 +311,13 @@ final class BuddyState {
 
             var fullPrompt = automation.prompt
             if automation.includeLiveContext {
-                let ctx = BuddyAutomationController.buildLiveContextSnapshot(state: self)
+                let weather = automation.isBuiltInMorningBrief ? await self.morningBriefWeatherLine() : nil
+                let ctx = BuddyAutomationController.buildLiveContextSnapshot(state: self, weather: weather)
                 fullPrompt += "\n\n\(ctx)"
+            }
+            if automation.speaksResult {
+                self.spokenAutomationSessions.insert(sessionID)
+                fullPrompt += "\n\nThis will also be read aloud, so keep it under about 150 words and write times and numbers the way you'd say them."
             }
 
             self.automations.markRan(id: automation.id, sessionID: sessionID)
@@ -320,6 +332,28 @@ final class BuddyState {
                 duration: 6.5,
                 actionURL: openURL
             )
+        }
+    }
+
+    /// Runs the built-in Morning Brief now. Returns false when it has been deleted.
+    @discardableResult
+    func runMorningBriefNow() -> Bool {
+        guard let brief = automations.morningBrief else { return false }
+        automations.runNow(brief)
+        return true
+    }
+
+    /// The weather line for the Morning Brief, or a hint when no city is set or the fetch fails.
+    func morningBriefWeatherLine() async -> String {
+        let city = prefs.briefWeatherCity.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !city.isEmpty else {
+            return "Weather: no city set. Mention once, briefly, that a city can be added in Customize → Automations."
+        }
+        do {
+            return try await WeatherService.fetchToday(city: city).briefLine
+        } catch {
+            DiagnosticsLog.append("Morning Brief weather failed: \(error.localizedDescription)")
+            return "Weather: unavailable right now (\(error.localizedDescription)). Leave weather out."
         }
     }
 

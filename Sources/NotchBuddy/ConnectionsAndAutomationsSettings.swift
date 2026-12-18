@@ -575,7 +575,7 @@ struct AutomationsSettingsView: View {
 
             HStack(spacing: 6) {
                 if item.includeLiveContext {
-                    Label("Calendar · Reminders · Gmail · GitHub", systemImage: "bolt.horizontal.circle.fill")
+                    Label(item.isBuiltInMorningBrief ? "Calendar · Reminders · Gmail · GitHub · Weather" : "Calendar · Reminders · Gmail · GitHub", systemImage: "bolt.horizontal.circle.fill")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.white.opacity(0.55))
                 }
@@ -593,6 +593,32 @@ struct AutomationsSettingsView: View {
                 }
                 if !item.isBuiltInMorningBrief {
                     Button("Delete") { state.automations.delete(item) }
+                }
+            }
+
+            if item.isBuiltInMorningBrief {
+                HStack(spacing: 8) {
+                    Image(systemName: "cloud.sun.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(accent)
+                    TextField("City for weather (e.g. Austin, TX)", text: Binding(
+                        get: { state.prefs.briefWeatherCity },
+                        set: { state.prefs.briefWeatherCity = $0 }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .padding(6)
+                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                    .focused($fieldFocused)
+
+                    Toggle("Read aloud", isOn: Binding(
+                        get: { item.speaksResult },
+                        set: { state.automations.setReadAloud(id: item.id, $0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 10.5))
+                    .fixedSize()
                 }
             }
 

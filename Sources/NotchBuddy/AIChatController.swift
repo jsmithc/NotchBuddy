@@ -351,7 +351,9 @@ final class AIChatController {
     var onApplyCustomStyle: (@MainActor @Sendable (CustomBuddyStyle) -> Void)?
     var onConnectedToolCall: (@MainActor @Sendable (String, [String: String]) async -> ToolExecutionResult?)?
     var connectedToolSchemasProvider: (@MainActor () -> [[String: Any]])?
-    var onAnswerFinished: (@MainActor (String) -> Void)?
+    var onAnswerFinished: (@MainActor (String, UUID) -> Void)?
+    /// Starts the built-in Morning Brief. Returns false when it has been deleted.
+    var onRunMorningBrief: (@MainActor () -> Bool)?
     var systemPromptSuffixProvider: (@MainActor () -> String)?
 
     init() {
@@ -560,6 +562,17 @@ final class AIChatController {
             return await executeToolForSlashCommand(name: "run_macos_action", arguments: ["action": "mute"])
         case "unmute":
             return await executeToolForSlashCommand(name: "run_macos_action", arguments: ["action": "unmute"])
+        case "brief":
+            guard onRunMorningBrief?() == true else {
+                return ToolExecutionResult(
+                    output: "The Morning Brief isn't set up. Ask me to create one, for example: \"Every weekday at 8:00 send me a morning brief\".",
+                    event: ToolEvent(toolName: "run_chat_command", summary: "No Morning Brief", succeeded: false)
+                )
+            }
+            return ToolExecutionResult(
+                output: "Your Morning Brief is on its way. It opens as its own conversation in a few seconds.",
+                event: ToolEvent(toolName: "run_chat_command", summary: "Started Morning Brief", succeeded: true)
+            )
         case "automations":
             return await executeToolForSlashCommand(name: "manage_automations", arguments: ["action": "list"])
         case "meeting":
@@ -981,7 +994,7 @@ final class AIChatController {
                     self.recentHappyBurst = true
                     self.showTransientCompletion(label: "Done", succeeded: true)
                     let finalText = self.sessions.first(where: { $0.id == targetSessionID })?.messages.first(where: { $0.id == targetID })?.text ?? ""
-                    if !finalText.isEmpty { self.onAnswerFinished?(finalText) }
+                    if !finalText.isEmpty { self.onAnswerFinished?(finalText, targetSessionID) }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
                         self?.recentHappyBurst = false
                     }
