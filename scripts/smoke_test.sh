@@ -9,7 +9,7 @@ if [[ ! -x "${APP_BIN}" ]]; then
   exit 1
 fi
 
-for mode in --verify-core --verify-refinements --verify-audio --verify-routing; do
+for mode in --verify-core --verify-refinements --verify-audio --verify-routing --verify-gmail; do
   echo "== ${mode} =="
   "${APP_BIN}" "${mode}"
 done

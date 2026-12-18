@@ -20,6 +20,27 @@ struct GmailMessageSummary: Identifiable, Equatable, Sendable {
     let from: String
     let subject: String
     let dateText: String
+    /// IMAP identity for triage actions. 0 means unknown (demo data): actions are refused.
+    var uid: Int = 0
+    var uidValidity: UInt32 = 0
+    var fromAddress: String = ""
+    var replyTo: String = ""
+    var messageID: String = ""
+    var references: String = ""
+
+    var canTriage: Bool { uid > 0 && uidValidity > 0 }
+
+    /// Opens this exact message in Gmail on the web, in the right account.
+    var webURL: URL? {
+        var comps = URLComponents(string: "https://mail.google.com/mail/")
+        comps?.queryItems = [URLQueryItem(name: "authuser", value: accountEmail)]
+        let id = messageID.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+        if !id.isEmpty {
+            let encoded = "rfc822msgid:\(id)".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            comps?.fragment = "search/\(encoded)"
+        }
+        return comps?.url
+    }
 }
 
 // MARK: - GitHub Models
@@ -82,6 +103,13 @@ final class ExternalConnectionsController {
     var gmailLastError: String?
     var gmailStatus: String = "Add one or more Gmail accounts with a Google App Password."
     var isRefreshingGmail: Bool = false
+    /// Message ids with a triage action in flight, so their buttons show progress.
+    var gmailBusyMessageIDs: Set<String> = []
+    /// Result of the last triage tap, shown in the Gmail tile ("Archived: …", or why it failed).
+    var gmailActionNote: String?
+    /// Messages Buddy was asked to draft a reply to, by id, so `save_gmail_draft` still finds them
+    /// after a refresh drops them from `gmailMessages`.
+    @ObservationIgnored private var gmailDraftTargets: [String: GmailMessageSummary] = [:]
 
     // GitHub
     var githubConnected: Bool = false
@@ -260,40 +288,110 @@ final class ExternalConnectionsController {
     ) async -> (unreadCount: Int, messages: [GmailMessageSummary], error: String?) {
         do {
             let result = try await GmailIMAPClient().fetchUnread(email: account.email, password: password, headerLimit: 4)
-            let summaries = result.headers.map { block -> GmailMessageSummary in
-                let parsed = parseEmailHeaders(block.raw)
-                return GmailMessageSummary(
-                    id: "\(account.email)#\(block.sequence)",
-                    accountLabel: account.label,
-                    accountEmail: account.email,
-                    from: parsed.from,
-                    subject: parsed.subject,
-                    dateText: parsed.date
-                )
+            let summaries = result.headers.map { block in
+                summary(from: block, account: account, uidValidity: result.uidValidity)
             }
-            return (result.unreadSequenceNumbers.count, summaries, nil)
+            return (result.unreadUIDs.count, summaries, nil)
         } catch {
             return (0, [], error.localizedDescription)
         }
     }
 
-    nonisolated private static func parseEmailHeaders(_ raw: String) -> (from: String, subject: String, date: String) {
-        var from = "Unknown Sender"
-        var subject = "(No subject)"
-        var date = ""
-        for line in raw.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.lowercased().hasPrefix("from:") {
-                let val = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                from = val.components(separatedBy: "<").first?.trimmingCharacters(in: CharacterSet(charactersIn: " \"'")) ?? val
-                if from.isEmpty { from = val }
-            } else if trimmed.lowercased().hasPrefix("subject:") {
-                subject = String(trimmed.dropFirst(8)).trimmingCharacters(in: .whitespaces)
-            } else if trimmed.lowercased().hasPrefix("date:") {
-                date = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-            }
+    nonisolated static func summary(from block: GmailIMAPClient.HeaderBlock, account: GmailAccountConfig, uidValidity: UInt32) -> GmailMessageSummary {
+        let headers = GmailMIME.parseHeaders(block.raw)
+        let from = GmailMIME.parseAddress(headers["from"] ?? "")
+        let replyTo = GmailMIME.parseAddress(headers["reply-to"] ?? "")
+        let subject = GmailMIME.decodeEncodedWords(headers["subject"] ?? "").trimmingCharacters(in: .whitespaces)
+        return GmailMessageSummary(
+            id: "\(account.email)#\(uidValidity)#\(block.uid)",
+            accountLabel: account.label,
+            accountEmail: account.email,
+            from: from.name.isEmpty ? "Unknown Sender" : from.name,
+            subject: subject.isEmpty ? "(No subject)" : subject,
+            dateText: headers["date"] ?? "",
+            uid: block.uid,
+            uidValidity: uidValidity,
+            fromAddress: from.address,
+            replyTo: replyTo.address,
+            messageID: headers["message-id"] ?? "",
+            references: headers["references"] ?? ""
+        )
+    }
+
+    // MARK: - Gmail triage (explicit user actions only)
+
+    /// Archive (remove from Inbox) one message. Read state is left alone.
+    func archiveGmail(_ message: GmailMessageSummary) async {
+        await runGmailAction(.archive, on: message, done: "Archived")
+    }
+
+    /// Mark one message read. This is the only path that marks mail read, and only on a tap.
+    func markGmailRead(_ message: GmailMessageSummary) async {
+        await runGmailAction(.markRead, on: message, done: "Marked read")
+    }
+
+    private func runGmailAction(_ action: GmailIMAPClient.Action, on message: GmailMessageSummary, done: String) async {
+        guard message.canTriage, !gmailBusyMessageIDs.contains(message.id) else { return }
+        guard let account = gmailAccounts.first(where: { $0.email.lowercased() == message.accountEmail.lowercased() }) else { return }
+        let secret = (CredentialStore.read(account.keychainKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !secret.isEmpty else {
+            gmailActionNote = "\(account.label): missing password"
+            return
         }
-        return (from, subject, date)
+        gmailBusyMessageIDs.insert(message.id)
+        defer { gmailBusyMessageIDs.remove(message.id) }
+        do {
+            try await GmailIMAPClient().perform(action, email: account.email, password: secret, uid: message.uid, uidValidity: message.uidValidity)
+            // Every listed message is unread, and both actions take it off the unread list.
+            gmailMessages.removeAll { $0.id == message.id }
+            gmailUnreadCount = max(0, gmailUnreadCount - 1)
+            gmailActionNote = "\(done): \(message.subject)"
+            DiagnosticsLog.append("Gmail \(action.rawValue) uid \(message.uid) in \(account.label)")
+        } catch {
+            gmailActionNote = "Couldn't \(action == .archive ? "archive" : "mark read"): \(error.localizedDescription)"
+            if case GmailIMAPClient.IMAPError.mailboxChanged = error { Task { await refreshAllGmail() } }
+            if case GmailIMAPClient.IMAPError.messageNotFound = error { Task { await refreshAllGmail() } }
+        }
+    }
+
+    /// The readable text of one message. Read-only (EXAMINE + BODY.PEEK): the message stays unread.
+    func gmailMessageText(_ message: GmailMessageSummary) async throws -> String {
+        guard message.canTriage else { return "" }
+        let (account, secret) = try gmailCredentials(for: message)
+        return try await GmailIMAPClient().fetchMessageText(email: account.email, password: secret, uid: message.uid, uidValidity: message.uidValidity)
+    }
+
+    func rememberDraftTarget(_ message: GmailMessageSummary) {
+        gmailDraftTargets[message.id] = message
+    }
+
+    func gmailDraftTarget(ref: String) -> GmailMessageSummary? {
+        let clean = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        return gmailDraftTargets[clean] ?? gmailMessages.first { $0.id == clean }
+    }
+
+    /// Saves a reply to Gmail Drafts, threaded under the original. Never sends.
+    func saveGmailReplyDraft(to message: GmailMessageSummary, body: String) async throws {
+        let (account, secret) = try gmailCredentials(for: message)
+        let ctx = GmailMIME.ReplyContext(
+            fromAccount: account.email,
+            to: message.replyTo.isEmpty ? message.fromAddress : message.replyTo,
+            subject: message.subject,
+            messageID: message.messageID,
+            references: message.references
+        )
+        guard !ctx.to.isEmpty else { throw GmailIMAPClient.IMAPError.unsupported("No reply address on that email") }
+        try await GmailIMAPClient().saveDraft(email: account.email, password: secret, rfc822: GmailMIME.buildReplyDraft(ctx, body: body))
+        DiagnosticsLog.append("Gmail draft saved in \(account.label)")
+    }
+
+    private func gmailCredentials(for message: GmailMessageSummary) throws -> (GmailAccountConfig, String) {
+        guard let account = gmailAccounts.first(where: { $0.email.lowercased() == message.accountEmail.lowercased() }) else {
+            throw GmailIMAPClient.IMAPError.unsupported("That Gmail account is no longer connected")
+        }
+        let secret = (CredentialStore.read(account.keychainKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !secret.isEmpty else { throw GmailIMAPClient.IMAPError.authenticationFailed("missing password") }
+        return (account, secret)
     }
 
     func gmailSummaryForBrief() -> String {
