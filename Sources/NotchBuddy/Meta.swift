@@ -34,8 +34,10 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.14"
+    static let version = "2.4.0"
     static let highlights: [(title: String, detail: String)] = [
+        ("Triage Gmail from the notch", "Each unread email in the Gmail tile now has Archive, Mark read, and Draft a reply buttons. Archive works like Gmail's archive and leaves read state alone. Draft a reply opens a Buddy chat with the email without marking it read, and when you say so Buddy saves the reply to Gmail Drafts in the same thread. Nothing is ever sent. Syncing still never changes your mail. Tapping an email opens that exact message in Gmail."),
+        ("A better Morning Brief", "The brief now covers today's meetings, reminders due or overdue, mail that matters, and the weather, leading with your top focus. Set a city on the Morning Brief card in Customize → Automations for weather, turn on Read aloud to hear it, and run it any time with /brief."),
         ("Smoother Buddy page", "Opening and closing the Buddy page no longer re-measures the whole page and every chat message on each animation frame. The page is now the same height as the others, the black bar is gone, and the New chat and Expand buttons float over the conversation."),
         ("Pets with more life", "Pip is bigger and redrawn, and follows your cursor, celebrates finished replies, stretches, yawns, and dozes off when things are quiet. Click your pet for different reactions."),
         ("New mascots", "Meet Nightnotch the moon, Ember the drake, and Nox the owl, plus redrawn Mochi, Biscuit, Bloop, and Byte. Ember and Nox replace the Unit-02 and Shinji styles. Nightnotch is the default for new setups."),
