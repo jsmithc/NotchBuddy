@@ -265,13 +265,15 @@ final class AudioController {
                                          title: "Audio playing", artist: appNames.isEmpty ? "System audio" : Array(Set(appNames)).sorted().joined(separator: ", "), isPlaying: true, hasTrack: true)
             let next = PlaybackResolver.resolve(candidates: candidates, signal: sound.hasSound, generic: generic)
             let candidateNotes = candidates.map { "\($0.app.rawValue): \($0.isPlaying) \($0.title)" }
+            // TCC automation checks are blocking IPC to tccd (up to ~100 ms each when the
+            // cache expires). Do them here, off the main thread, not inside MainActor.run.
+            let ax = AXIsProcessTrusted()
+            let musicAutomation = Self.canAutomate("com.apple.Music")
+            let safariAutomation = Self.canAutomate("com.apple.Safari")
             await MainActor.run { [next] in
                 self.refreshInProgress = false
                 guard !self.isStopped else { return }
                 if self.track != next { self.track = next }
-                let ax = AXIsProcessTrusted()
-                let musicAutomation = Self.canAutomate("com.apple.Music")
-                let safariAutomation = Self.canAutomate("com.apple.Safari")
                 let signature = "\(Int(getpid()))|\(next.isPlaying)|\(next.title)|\(next.app.rawValue)|\(ax)|\(musicAutomation)|\(safariAutomation)|\(candidateNotes.joined(separator: ","))"
                 if signature != self.lastDiagnosticsSignature {
                     self.lastDiagnosticsSignature = signature

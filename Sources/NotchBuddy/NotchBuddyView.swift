@@ -345,8 +345,7 @@ struct NotchBuddyView: View {
                     mood: state.voice.phase == .listening ? .listening : .thinking,
                     customStyle: state.prefs.activeCustomStyle,
                     size: 24,
-                    interactive: false,
-                    fixedTime: 0.6
+                    interactive: false
                 )
                 .frame(width: 24, height: 24)
 
@@ -458,8 +457,7 @@ struct NotchBuddyView: View {
                                         mood: buddyWingMood,
                                         customStyle: state.prefs.activeCustomStyle,
                                         size: 24,
-                                        interactive: false,
-                                        fixedTime: 0.6
+                                        interactive: false
                                     )
                                     .frame(width: 24, height: 24)
                                 }

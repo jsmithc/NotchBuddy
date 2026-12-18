@@ -511,8 +511,7 @@ struct HomeTabView: View {
                 mood: liveBuddyMood,
                 customStyle: state.prefs.activeCustomStyle,
                 size: compact ? 22 : 28,
-                interactive: false,
-                fixedTime: 0.6
+                interactive: false
             )
             Text(compact ? state.prefs.buddyName : "\(state.prefs.buddyName) (\(model))")
                 .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
@@ -1924,8 +1923,7 @@ struct BuddyChatTabView: View {
                                     color: petColor,
                                     mood: .idle,
                                     size: 24,
-                                    interactive: false,
-                                    fixedTime: 0.6
+                                    interactive: false
                                 )
                                 Text(kind.rawValue)
                                     .font(.system(size: 8.5, weight: .semibold))
@@ -2030,8 +2028,7 @@ struct BuddyChatTabView: View {
                                     color: state.prefs.buddyPetColor.resolvedColor(accent: accent),
                                     mood: .idle,
                                     size: 26,
-                                    interactive: false,
-                                    fixedTime: 0.6
+                                    interactive: false
                                 )
                                 Text(kind.rawValue)
                                     .font(.system(size: 8.5, weight: .semibold))
@@ -2078,8 +2075,7 @@ struct BuddyChatTabView: View {
                                             mood: .idle,
                                             customStyle: custom,
                                             size: 26,
-                                            interactive: false,
-                                            fixedTime: 0.6
+                                            interactive: false
                                         )
                                         HStack(spacing: 3) {
                                             BuddyGlyph(name: "custom", color: selected ? .white : .white.opacity(0.78), customStyle: custom).frame(width: 10, height: 10)

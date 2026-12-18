@@ -132,22 +132,22 @@ struct BuddyPetView: View {
             } else if overlayHidden {
                 renderedPet(at: 0)
             } else {
-                // The pet TimelineView lives in a child window above the main
-                // notch hosting view. Running it inside the main SwiftUI tree made every
-                // pet frame re-layout the entire expanded workspace (~100% CPU).
-                BuddyPetAnimationHost(
-                    reduceMotion: reduceMotion,
-                    size: size,
-                    interactive: interactive,
-                    render: { time in AnyView(renderedPet(at: time)) },
-                    onTap: { triggerPetReaction() }
+                // Animated pets are drawn off-screen with ImageRenderer and pushed straight
+                // into a CALayer. Any SwiftUI-driven animation inside the notch window costs
+                // a full window update every frame (layout pass over every view, and with
+                // plain views a re-layout of the whole chat), which pinned a core on the
+                // Buddy tab. Swapping layer contents touches none of that.
+                BuddyPetLayerAnimator(
+                    side: size * 1.28,
+                    paused: reduceMotion,
+                    render: { time in AnyView(renderedPet(at: time)) }
                 )
             }
         }
         .frame(width: size * 1.28, height: size * 1.28)
         .contentShape(Circle())
         .onTapGesture {
-            guard interactive, fixedTime != nil || overlayHidden else { return }
+            guard interactive else { return }
             triggerPetReaction()
         }
     }
@@ -1249,7 +1249,7 @@ struct BuddyPetView: View {
 // MARK: - Custom Vector Shapes
 
 /// Set by the root view while the notch is suppressed (fullscreen app). Animated pets
-/// render a static frame and detach their overlay window content in that state.
+/// render a static frame instead of running their timeline in that state.
 private struct BuddyPetOverlayHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -1261,258 +1261,103 @@ extension EnvironmentValues {
     }
 }
 
-/// Borderless, click-through child window used to host a single animated pet.
-/// Keeping the pet timeline out of the main window's view hierarchy prevents its
-/// 30fps invalidations from re-laying out the whole notch workspace (~100% CPU).
-private final class BuddyPetOverlayWindow: NSWindow {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
-private struct BuddyPetAnimationHost: NSViewRepresentable {
-    let reduceMotion: Bool
-    let size: CGFloat
-    let interactive: Bool
+/// Plays an animated pet by rendering frames with ImageRenderer into a layer-backed NSView.
+/// Clicks pass through to the SwiftUI view underneath, which owns the tap gesture.
+private struct BuddyPetLayerAnimator: NSViewRepresentable {
+    let side: CGFloat
+    let paused: Bool
     let render: (Double) -> AnyView
-    let onTap: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> BuddyPetPlaceholderView {
-        let view = BuddyPetPlaceholderView()
-        view.update(reduceMotion: reduceMotion, size: size, interactive: interactive, render: render, onTap: onTap)
+    func makeNSView(context: Context) -> BuddyPetLayerView {
+        let view = BuddyPetLayerView()
+        view.configure(side: side, paused: paused, render: render)
         return view
     }
 
-    func updateNSView(_ nsView: BuddyPetPlaceholderView, context: Context) {
-        nsView.update(reduceMotion: reduceMotion, size: size, interactive: interactive, render: render, onTap: onTap)
+    func updateNSView(_ nsView: BuddyPetLayerView, context: Context) {
+        nsView.configure(side: side, paused: paused, render: render)
     }
 
-    static func dismantleNSView(_ nsView: BuddyPetPlaceholderView, coordinator: Coordinator) {
-        nsView.tearDown()
-    }
-
-    final class Coordinator {}
-}
-
-private struct BuddyPetTimelineContent: View {
-    let reduceMotion: Bool
-    let size: CGFloat
-    let render: (Double) -> AnyView
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { context in
-            render(reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate)
-        }
-        .frame(width: size * 1.28, height: size * 1.28)
+    static func dismantleNSView(_ nsView: BuddyPetLayerView, coordinator: ()) {
+        nsView.stop()
     }
 }
 
-/// Click-through placeholder inside the main SwiftUI tree. It keeps the pet's
-/// child window in sync with the placeholder's on-screen frame and forwards taps.
-final class BuddyPetPlaceholderView: NSView {
-    private var reduceMotion = false
-    private var petSize: CGFloat = 46
-    private var interactive = false
+final class BuddyPetLayerView: NSView {
+    private static let frameInterval: TimeInterval = 1.0 / 24.0
+    private var side: CGFloat = 46
+    private var paused = false
     private var render: ((Double) -> AnyView)?
-    private var onTap: (() -> Void)?
-    private var overlayWindow: BuddyPetOverlayWindow?
-    private var overlayHosting: NSHostingView<BuddyPetTimelineContent>?
-    private weak var attachedParentWindow: NSWindow?
-    private var observers: [NSObjectProtocol] = []
+    private var timer: Timer?
+    private let renderer = ImageRenderer(content: AnyView(EmptyView()))
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.contentsGravity = .resizeAspect
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override var isOpaque: Bool { false }
-    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard interactive else { return nil }
-        return super.hitTest(point)
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        guard interactive else { return }
-        let p = convert(event.locationInWindow, from: nil)
-        let c = NSPoint(x: bounds.midX, y: bounds.midY)
-        let r = min(bounds.width, bounds.height) * 0.5
-        if hypot(p.x - c.x, p.y - c.y) <= r {
-            onTap?()
-        }
-    }
-
-    func update(reduceMotion: Bool, size: CGFloat, interactive: Bool,
-                render: @escaping (Double) -> AnyView, onTap: @escaping () -> Void) {
-        self.reduceMotion = reduceMotion
-        self.petSize = size
-        self.interactive = interactive
+    func configure(side: CGFloat, paused: Bool, render: @escaping (Double) -> AnyView) {
+        self.side = side
+        self.paused = paused
         self.render = render
-        self.onTap = onTap
-        observeWindowIfNeeded()
-        attachIfNeeded()
-        updateContent()
-        updateFrame()
-    }
-
-    private func observeWindowIfNeeded() {
-        guard let parent = window else { return }
-        if attachedParentWindow === parent && !observers.isEmpty { return }
-        removeObservers()
-        let center = NotificationCenter.default
-        let names: [Notification.Name] = [
-            NSWindow.didChangeOcclusionStateNotification,
-            NSWindow.didMoveNotification,
-            NSWindow.didResizeNotification,
-            NSWindow.didChangeScreenNotification
-        ]
-        observers = names.map { name in
-            center.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.parentWindowChanged()
-                }
-            }
-        }
-    }
-
-    private func removeObservers() {
-        observers.forEach { NotificationCenter.default.removeObserver($0) }
-        observers.removeAll()
-    }
-
-    private func parentWindowChanged() {
-        attachIfNeeded()
-        if let panel = overlayWindow, let parent = attachedParentWindow, parent.isVisible {
-            if !panel.isVisible { panel.orderFront(nil) }
-            panel.level = parent.level
-        }
-        updateFrame()
-    }
-
-    private func attachIfNeeded() {
-        guard let parent = window else { return }
-        if let panel = overlayWindow, attachedParentWindow === parent {
-            if parent.isVisible && !panel.isVisible {
-                panel.orderFront(nil)
-            }
-            return
-        }
-        detachOverlay()
-        observeWindowIfNeeded()
-
-        let side = petSize * 1.28
-        let panel = BuddyPetOverlayWindow(
-            contentRect: NSRect(x: 0, y: 0, width: side, height: side),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isReleasedWhenClosed = false
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isMovable = false
-        panel.isMovableByWindowBackground = false
-        panel.hidesOnDeactivate = false
-        panel.ignoresMouseEvents = true
-        panel.acceptsMouseMovedEvents = false
-        panel.animationBehavior = .none
-        panel.level = parent.level
-        panel.collectionBehavior = parent.collectionBehavior
-
-        let content = BuddyPetTimelineContent(
-            reduceMotion: reduceMotion,
-            size: petSize,
-            render: render ?? { _ in AnyView(EmptyView()) }
-        )
-        let hosting = NSHostingView(rootView: content)
-        hosting.frame = NSRect(x: 0, y: 0, width: side, height: side)
-        hosting.autoresizingMask = [.width, .height]
-        hosting.wantsLayer = true
-        hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        if #available(macOS 13.0, *) {
-            hosting.sizingOptions = []
-        }
-        panel.contentView = hosting
-
-        overlayWindow = panel
-        overlayHosting = hosting
-        attachedParentWindow = parent
-        parent.addChildWindow(panel, ordered: .above)
-        if parent.isVisible {
-            panel.orderFront(nil)
-        }
-        updateFrame()
-    }
-
-    private func updateContent() {
-        overlayHosting?.rootView = BuddyPetTimelineContent(
-            reduceMotion: reduceMotion,
-            size: petSize,
-            render: render ?? { _ in AnyView(EmptyView()) }
-        )
-    }
-
-    private func updateFrame() {
-        guard let panel = overlayWindow,
-              let parent = attachedParentWindow,
-              window === parent else { return }
-        let rectInWindow = convert(bounds, to: nil)
-        let rectOnScreen = parent.convertToScreen(rectInWindow)
-        if panel.frame != rectOnScreen {
-            panel.setFrame(rectOnScreen, display: true)
-        }
-    }
-
-    override func layout() {
-        super.layout()
-        updateFrame()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        updateFrame()
-    }
-
-    override func setFrameOrigin(_ newOrigin: NSPoint) {
-        super.setFrameOrigin(newOrigin)
-        updateFrame()
+        drawFrame()
+        updateTimer()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil {
-            removeObservers()
-            detachOverlay()
-        } else {
-            observeWindowIfNeeded()
-            attachIfNeeded()
-            updateContent()
-            updateFrame()
-        }
+        drawFrame()
+        updateTimer()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        updateFrame()
+        drawFrame()
     }
 
-    func tearDown() {
-        removeObservers()
-        detachOverlay()
+    func stop() {
+        timer?.invalidate()
+        timer = nil
     }
 
-    private func detachOverlay() {
-        if let panel = overlayWindow {
-            attachedParentWindow?.removeChildWindow(panel)
-            panel.orderOut(nil)
-            panel.contentView = nil
-            panel.close()
+    private func updateTimer() {
+        let shouldRun = window != nil && !paused
+        if shouldRun, timer == nil {
+            let timer = Timer(timeInterval: Self.frameInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            timer.tolerance = Self.frameInterval * 0.2
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        } else if !shouldRun {
+            stop()
         }
-        overlayWindow = nil
-        overlayHosting = nil
-        attachedParentWindow = nil
     }
 
+    private func tick() {
+        guard let window, window.isVisible, window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return }
+        drawFrame()
+    }
+
+    private func drawFrame() {
+        guard let render, let window else { return }
+        let time = paused ? 0 : Date().timeIntervalSinceReferenceDate
+        renderer.content = AnyView(render(time).frame(width: side, height: side))
+        renderer.proposedSize = ProposedViewSize(width: side, height: side)
+        renderer.scale = window.backingScaleFactor
+        guard let image = renderer.cgImage else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contents = image
+        CATransaction.commit()
+    }
 }
 
 private struct PetBodyAnyShape: Shape {
