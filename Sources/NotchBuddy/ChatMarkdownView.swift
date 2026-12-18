@@ -438,6 +438,7 @@ struct ChatToolEventsView: View {
         case "get_calendar_events": return "calendar"
         case "list_reminders", "add_reminder": return "checklist"
         case "check_gmail": return "envelope.fill"
+        case "save_gmail_draft": return "square.and.pencil"
         case "check_github": return "chevron.left.forwardslash.chevron.right"
         default: return "wrench.and.screwdriver.fill"
         }

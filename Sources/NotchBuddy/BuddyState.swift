@@ -279,6 +279,48 @@ final class BuddyState {
         }
     }
 
+    /// "Buddy, draft a reply": reads the email (without marking it read), opens a new Buddy chat with
+    /// it attached, and asks for a draft. Saving to Gmail Drafts happens only when the user asks.
+    func draftGmailReply(to message: GmailMessageSummary) {
+        Task { @MainActor [weak self] in
+            guard let self, message.canTriage else { return }
+            self.connections.gmailBusyMessageIDs.insert(message.id)
+            let text: String
+            do {
+                text = try await self.connections.gmailMessageText(message)
+            } catch {
+                self.connections.gmailBusyMessageIDs.remove(message.id)
+                self.connections.gmailActionNote = "Couldn't open that email: \(error.localizedDescription)"
+                return
+            }
+            self.connections.gmailBusyMessageIDs.remove(message.id)
+            self.connections.rememberDraftTarget(message)
+            let sessionID = self.aiChat.newChat(persona: .assistant)
+            if let idx = self.aiChat.sessions.firstIndex(where: { $0.id == sessionID }) {
+                self.aiChat.sessions[idx].title = "✉️ Re: \(message.subject)"
+            }
+            self.aiChat.attach(ChatAttachment(name: "Email: \(message.subject)", imagePNG: nil, textContent: Self.gmailDraftAttachment(message, text: text)), to: sessionID)
+            self.aiChat.send(prompt: Self.gmailDraftPrompt(message), using: self.prefs, in: sessionID)
+            self.expand(tab: .buddy)
+            self.onRequestKeyFocus?()
+        }
+    }
+
+    nonisolated static func gmailDraftAttachment(_ message: GmailMessageSummary, text: String) -> String {
+        let sender = message.fromAddress.isEmpty ? message.from : "\(message.from) <\(message.fromAddress)>"
+        let body = text.isEmpty ? "(The email has no readable text.)" : String(text.prefix(6000))
+        return "From: \(sender)\nTo: \(message.accountEmail)\nSubject: \(message.subject)\nDate: \(message.dateText)\n\n\(body)"
+    }
+
+    nonisolated static func gmailDraftPrompt(_ message: GmailMessageSummary) -> String {
+        """
+        Draft a reply to the attached email from \(message.from) about "\(message.subject)". \
+        Write only the reply body, in my voice, short and friendly, and sign off without a name placeholder. \
+        Don't save or send anything yet: I'll tell you if I want changes. When I say to save it, call \
+        save_gmail_draft with message_ref "\(message.id)" and the final body.
+        """
+    }
+
     func executeAutomation(_ automation: BuddyAutomation) {
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -336,6 +378,21 @@ final class BuddyState {
                     "parameters": ["type": "object", "properties": [:], "required": []]
                 ]
             ])
+            schemas.append([
+                "type": "function",
+                "function": [
+                    "name": "save_gmail_draft",
+                    "description": "Save a reply to Gmail Drafts, threaded under the email the user asked you to reply to. Never sends anything. Only call it after the user says to save the draft. message_ref is the ref given with that email.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "message_ref": ["type": "string", "description": "The email's ref, exactly as given in the draft request"],
+                            "body": ["type": "string", "description": "The full reply body, plain text, without a subject line or quoted original"]
+                        ],
+                        "required": ["message_ref", "body"]
+                    ]
+                ]
+            ])
         }
         if connections.githubConnected {
             schemas.append([
@@ -390,6 +447,22 @@ final class BuddyState {
             let out = text.isEmpty ? "No Gmail accounts connected yet. Add one in Customize → Connections." : text
             let ok = connections.gmailAccounts.contains(where: \.enabled) && connections.gmailLastError == nil
             return ToolExecutionResult(output: out, event: ToolEvent(toolName: name, summary: ok ? "Checked Gmail (\(connections.gmailUnreadCount) unread)" : "Gmail check failed", succeeded: ok))
+
+        case "save_gmail_draft":
+            let ref = arguments["message_ref"] ?? arguments["ref"] ?? ""
+            let body = (arguments["body"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let target = connections.gmailDraftTarget(ref: ref) else {
+                return ToolExecutionResult(output: "Unknown message_ref. Ask the user to tap Draft reply on the email in the Gmail tile again.", event: ToolEvent(toolName: name, summary: "Draft not saved", succeeded: false))
+            }
+            guard !body.isEmpty else {
+                return ToolExecutionResult(output: "The draft body is empty.", event: ToolEvent(toolName: name, summary: "Draft not saved", succeeded: false))
+            }
+            do {
+                try await connections.saveGmailReplyDraft(to: target, body: body)
+                return ToolExecutionResult(output: "Saved to Gmail Drafts in \(target.accountEmail), threaded under \"\(target.subject)\". It was not sent.", event: ToolEvent(toolName: name, summary: "Saved Gmail draft", succeeded: true))
+            } catch {
+                return ToolExecutionResult(output: "Couldn't save the draft: \(error.localizedDescription)", event: ToolEvent(toolName: name, summary: "Draft not saved", succeeded: false))
+            }
 
         case "check_github":
             await connections.refreshGitHub()

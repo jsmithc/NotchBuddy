@@ -714,7 +714,7 @@ enum AgentTools {
         "manage_reminders", "manage_calendar", "manage_app",
         "remember_fact", "list_memories", "forget_fact",
         "list_dir", "glob_search", "grep_search", "read_file", "edit_file", "write_file", "run_shell", "todo_write",
-        "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "check_github"
+        "get_calendar_events", "list_reminders", "add_reminder", "check_gmail", "save_gmail_draft", "check_github"
     ]
 
     /// Builds a plain-text list of connected tools from the OpenAI tool schema data, so XML

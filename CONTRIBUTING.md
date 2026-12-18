@@ -11,6 +11,7 @@ Thanks for helping. NotchBuddy is a native macOS app written in Swift and SwiftU
 ## Checks
 - `./scripts/smoke_test.sh` runs the main verification modes.
 - `--verify-refinements` covers chat commands, memory, proactive helpers, palette filters, and UI helpers.
+- `--verify-gmail` runs the Gmail client against a local fake IMAP server and checks that sync never changes mail.
 - `--verify-core`, `--verify-audio`, and `--verify-routing` cover other areas.
 
 ## Style
