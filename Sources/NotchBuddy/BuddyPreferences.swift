@@ -44,7 +44,7 @@ enum BuddyTab: String, CaseIterable, Codable, Identifiable {
     }
 
     /// Tabs that are always shown and cannot be hidden.
-    static let permanentTabs: [BuddyTab] = [.home, .calendar]
+    static let permanentTabs: [BuddyTab] = [.home]
 }
 
 enum HomeActionKind: String, CaseIterable, Codable, Identifiable {
@@ -594,14 +594,18 @@ final class BuddyPreferences {
                 d.set(true, forKey: "nb.migratedBuddyTab")
                 d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
             }
-            if !parsed.contains(.calendar) {
+            // Calendar used to be a permanent tab. Turn it on once for existing users,
+            // then respect their choice so it can be hidden like the others.
+            if !d.bool(forKey: "nb.migratedCalendarToggleable") {
                 parsed.insert(.calendar)
+                d.set(true, forKey: "nb.migratedCalendarToggleable")
                 d.set(parsed.map(\.rawValue), forKey: "nb.enabledTabs")
             }
             self.enabledTabs = parsed.isEmpty ? Set(BuddyTab.mainTabs) : parsed
         } else {
             d.set(true, forKey: "nb.migratedHomeTabV2")
             d.set(true, forKey: "nb.migratedBuddyTab")
+            d.set(true, forKey: "nb.migratedCalendarToggleable")
             self.enabledTabs = Set(BuddyTab.mainTabs)
         }
 
