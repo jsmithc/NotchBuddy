@@ -725,7 +725,7 @@ struct CustomizeTabView: View {
     }
     private var tabs: some View {
         VStack(alignment: .leading, spacing: 8) {
-            note("Choose which buttons appear at the top of the notch. Home and Calendar are always shown.")
+            note("Choose which buttons appear at the top of the notch. Home is always shown.")
             ForEach(BuddyTab.mainTabs) { tab in
                 HStack(spacing: 8) {
                     Image(systemName: tab.icon)
