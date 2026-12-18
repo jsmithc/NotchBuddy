@@ -34,8 +34,9 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.12"
+    static let version = "2.3.13"
     static let highlights: [(title: String, detail: String)] = [
+        ("Gmail stays unread", "Checking Gmail no longer marks your mail as read. The old sync opened the newest unread emails to show their senders and subjects, and Gmail counted that as reading them, so each refresh marked more of your inbox read. NotchBuddy now opens your inbox read-only and only peeks at headers, so your read and unread state in Gmail never changes."),
         ("Much faster and smoother", "Fixed the lag. The animated Buddy pet was redrawing the whole notch 120 times a second, which pinned a CPU core on the Buddy tab and even while collapsed. Pets now animate from a lightweight renderer, so the Buddy tab uses a small fraction of the CPU and the collapsed notch is close to idle. Long chats also stream faster, music meters no longer redraw everything, and launch no longer scans all of your Library folder."),
 
         ("Buddy composer fully visible", "The Buddy panel now gets the height its compact sidebar needs at Compact, Standard, and Wide sizes. The attach and voice buttons, message field, send control, and confirmation cards sit fully inside the panel with no bottom cutoff."),
