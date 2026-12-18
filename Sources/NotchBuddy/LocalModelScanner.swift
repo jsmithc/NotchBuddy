@@ -37,10 +37,21 @@ struct ModelInventory: Sendable {
     var inaccessibleFolders = 0
 
     // Inspect filenames and model metadata only. Never read weights or execute discovered scripts.
-    static func scan(roots: [URL]) -> ModelInventory {
+    static func scan(roots: [URL], skipHiddenDirectories: Bool = false) -> ModelInventory {
         var result = ModelInventory()
         let fm = FileManager.default
-        let skipped: Set<String> = [".git", "node_modules", ".Trash", ".venv", "venv", "Pods", ".e2e", ".lapis-mac", "Mail", "Messages", "Photos Library.photoslibrary"]
+        let skipped: Set<String> = [
+            ".git", "node_modules", ".Trash", ".venv", "venv", "Pods", ".e2e", ".lapis-mac",
+            "Mail", "Messages", "Photos Library.photoslibrary",
+            // Keep launch-time scans fast: ~/Library alone is ~90 GB on a dev Mac and
+            // cannot contain model stores beyond the known paths already scanned first.
+            "Library", "Applications", "Pictures", "Music", "Movies", "Public",
+            "Caches", "Containers", "Group Containers", "Developer", "DerivedData",
+            ".build", ".swiftpm", ".gradle", ".m2", ".rustup", ".cargo", "go",
+            ".npm", ".cache", ".local", ".gemini", ".opencode", ".codex", ".docker",
+            ".nvm", ".pyenv", ".rbenv", ".sdkman", ".bun", ".deno", ".volta", ".yarn",
+            ".pnpm-store", ".cocoapods", ".ollama", ".bundle"
+        ]
         var seen = Set<String>()
         for root in roots {
             guard let iterator = fm.enumerator(at: root, includingPropertiesForKeys: [], options: [], errorHandler: { _, _ in
@@ -49,8 +60,8 @@ struct ModelInventory: Sendable {
             }) else { continue }
             while autoreleasepool(invoking: { () -> Bool in
                 guard let url = iterator.nextObject() as? URL else { return false }
-                if skipped.contains(url.lastPathComponent) || ["framework", "sdk", "xctoolchain", "xcassets"].contains(url.pathExtension) { iterator.skipDescendants(); return true }
                 let name = url.lastPathComponent
+                if (skipHiddenDirectories && name.hasPrefix(".")) || skipped.contains(name) || ["framework", "sdk", "xctoolchain", "xcassets"].contains(url.pathExtension) { iterator.skipDescendants(); return true }
                 if name == "llama-server", fm.isExecutableFile(atPath: url.path) {
                     let path = url.resolvingSymlinksInPath().path
                     if !result.servers.contains(path) { result.servers.append(path) }
@@ -122,7 +133,11 @@ final class LocalModelScanner {
             // Publish common hidden model stores first so a full disk scan never delays chat setup.
             let quick = await Task.detached(priority: .utility) {
                 let home = FileManager.default.homeDirectoryForCurrentUser
-                let paths = [".local/share", ".cache/huggingface", ".lmstudio/models", "models", "Library/Application Support/Lapis Training/tools"] + folders
+                let paths = [
+                    ".local/share", ".cache/huggingface", ".cache/lm-studio/models", ".cache/llama.cpp",
+                    ".lmstudio/models", ".ollama/models", "models",
+                    "Library/Application Support/Lapis Training/tools"
+                ] + folders
                 return ModelInventory.scan(roots: paths.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : home.appendingPathComponent($0) })
             }.value
             var earlySeen = Set<String>()
@@ -132,12 +147,17 @@ final class LocalModelScanner {
             onDiscovery?()
             let result = await Task.detached(priority: .utility) {
                 let fm = FileManager.default
-                var roots = [fm.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/opt"), URL(fileURLWithPath: "/usr/local"), URL(fileURLWithPath: "/Users/Shared")]
+                var roots = [
+                    fm.homeDirectoryForCurrentUser,
+                    URL(fileURLWithPath: "/opt/homebrew/bin"),
+                    URL(fileURLWithPath: "/usr/local/bin"),
+                    URL(fileURLWithPath: "/Users/Shared")
+                ]
                 roots += folders.map { URL(fileURLWithPath: $0) }
                 if let volumes = try? fm.contentsOfDirectory(at: URL(fileURLWithPath: "/Volumes"), includingPropertiesForKeys: nil) {
                     roots += volumes.filter { !$0.resolvingSymlinksInPath().path.hasPrefix("/System") && $0.resolvingSymlinksInPath().path != "/" }
                 }
-                return ModelInventory.scan(roots: roots)
+                return ModelInventory.scan(roots: roots, skipHiddenDirectories: true)
             }.value
             serverBinaries = Array(Set(result.servers + ["/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"].filter { FileManager.default.isExecutableFile(atPath: $0) })).sorted()
             var next = LocalRuntimeStatus()

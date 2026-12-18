@@ -60,6 +60,24 @@ enum ChatMarkdownParser {
         let nextIndex: Int
     }
 
+    /// Chat views re-render every message whenever the message list changes (each streamed
+    /// token). Parsing is pure, so reuse results for text that has not changed instead of
+    /// re-parsing the whole conversation on every token.
+    private final class SegmentsBox { let segments: [ChatMarkdownSegment]; init(_ s: [ChatMarkdownSegment]) { segments = s } }
+    nonisolated(unsafe) private static let parseCache: NSCache<NSString, SegmentsBox> = {
+        let cache = NSCache<NSString, SegmentsBox>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    static func cachedParse(_ source: String) -> [ChatMarkdownSegment] {
+        let key = source as NSString
+        if let hit = parseCache.object(forKey: key) { return hit.segments }
+        let segments = parse(source)
+        parseCache.setObject(SegmentsBox(segments), forKey: key)
+        return segments
+    }
+
     static func parse(_ source: String) -> [ChatMarkdownSegment] {
         let normalized = source
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -477,7 +495,7 @@ struct ChatMarkdownView: View {
     private var codeSize: CGFloat { isCompact ? 8.8 : 9.6 }
 
     var body: some View {
-        let segments = ChatMarkdownParser.parse(text)
+        let segments = ChatMarkdownParser.cachedParse(text)
         VStack(alignment: .leading, spacing: isCompact ? 4 : 6) {
             ForEach(segments) { segment in
                 switch segment.content {
@@ -651,7 +669,24 @@ struct ChatMarkdownView: View {
         .background(isHeader ? Color.white.opacity(0.055) : Color.clear)
     }
 
+    private final class AttributedBox { let value: AttributedString; init(_ v: AttributedString) { value = v } }
+    nonisolated(unsafe) private static let inlineCache: NSCache<NSString, AttributedBox> = {
+        let cache = NSCache<NSString, AttributedBox>()
+        cache.countLimit = 1024
+        return cache
+    }()
+
+    /// AttributedString(markdown:) is costly and was re-run for every block of every message
+    /// on each streamed token. Cache by input; the output depends only on these arguments.
     private func inlineText(_ raw: String, size: CGFloat, weight: Font.Weight = .regular) -> AttributedString {
+        let key = "\(size)|\(weight)|\(raw)" as NSString
+        if let hit = Self.inlineCache.object(forKey: key) { return hit.value }
+        let value = buildInlineText(raw, size: size, weight: weight)
+        Self.inlineCache.setObject(AttributedBox(value), forKey: key)
+        return value
+    }
+
+    private func buildInlineText(_ raw: String, size: CGFloat, weight: Font.Weight) -> AttributedString {
         var options = AttributedString.MarkdownParsingOptions()
         options.interpretedSyntax = .inlineOnlyPreservingWhitespace
         options.failurePolicy = .returnPartiallyParsedIfPossible

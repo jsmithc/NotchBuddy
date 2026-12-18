@@ -85,7 +85,7 @@ final class ClipboardMonitor {
         captureCurrentIfAvailable()
 
         timer = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            MainActor.assumeIsolated { self?.poll() }
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
     }

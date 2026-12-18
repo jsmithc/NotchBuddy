@@ -1729,7 +1729,10 @@ final class AIChatController {
             body["profile"] = "interactive"
             body["feature"] = "notchbuddy"
             if model == "auto" || model == "inherit" { body["minimum_tier"] = "junior" }
-            body["project"] = "notchbuddy"
+            // Crew scopes inference credentials by project. The Lapis account key is
+            // authorized for the shared lapis-ecosystem project; the old "notchbuddy"
+            // value is rejected with HTTP 403 "exceeds credential scope".
+            body["project"] = "lapis-ecosystem"
             body["deadline_seconds"] = 120
             req.setValue("nb-" + UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         }

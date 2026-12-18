@@ -210,7 +210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = self
             window.minSize = NSSize(width: 680, height: 420)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: BuddyChatTabView(state: state).padding(18).background(Color.black).preferredColorScheme(.dark))
+            let hosting = NSHostingView(rootView: BuddyChatTabView(state: state).padding(18).background(Color.black).preferredColorScheme(.dark))
+            // minSize is set above; skip per-update intrinsic size/constraint work (see setupPanel).
+            hosting.sizingOptions = []
+            window.contentView = hosting
             window.center()
             buddyWindow = window
         }
@@ -284,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func setupFullscreenMonitor() {
         fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.updateFullscreenVisibility() }
+            MainActor.assumeIsolated { self?.updateFullscreenVisibility() }
         }
         if let fullscreenTimer { RunLoop.main.add(fullscreenTimer, forMode: .common) }
     }
@@ -346,6 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hosting = NSHostingView(rootView: rootView)
         hosting.frame = NSRect(origin: .zero, size: rect.size)
         hosting.autoresizingMask = [.width, .height]
+        // The panel is a fixed-size, manually positioned window. With the default sizing
+        // options NSHostingView recomputes the whole tree's min/ideal/max size and pushes
+        // Auto Layout constraint updates on every SwiftUI change, so each frame of any
+        // TimelineView (equalizer, wing progress, coffee icon, pets) re-laid out the
+        // entire notch workspace. Nothing needs the hosting view's intrinsic size.
+        hosting.sizingOptions = []
         panel.contentView = hosting
         panel.ignoresMouseEvents = true
         panel.orderFrontRegardless()
@@ -442,9 +451,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Reliable 30 Hz pointer check so entering behind the notch or leaving the window is never missed
         pointerPollTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
-            let location = NSEvent.mouseLocation
-            let isDragging = (NSEvent.pressedMouseButtons & 1) != 0
-            Task { @MainActor in
+            MainActor.assumeIsolated {
+                let location = NSEvent.mouseLocation
+                let isDragging = (NSEvent.pressedMouseButtons & 1) != 0
                 self?.handlePointer(at: location, isDragging: isDragging, isClick: false)
             }
         }
@@ -454,8 +463,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handlePointer(at point: NSPoint, isDragging: Bool, isClick: Bool) {
-        // Multi-monitor follow when enabled and collapsed
-        if !state.isExpanded {
+        // Multi-monitor follow when enabled and collapsed. Skip the screen lookup while the
+        // pointer is still on the current screen — doing it on every 30 Hz tick hits SkyLight.
+        if !state.isExpanded, state.prefs.followActiveScreen, !geometry.screenFrame.contains(point) {
             let target = preferredScreen(for: point)
             let targetID = displayID(for: target)
             if targetID != 0 && targetID != currentScreenID {

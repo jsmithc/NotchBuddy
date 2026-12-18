@@ -144,16 +144,15 @@ final class SystemHUDMonitor {
         tryStartMediaKeyTap()
 
         // Fallback poll (also catches Touch Bar / Control Center / AirPods stem volume changes)
-        timer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
 
         // Automatically attach event tap as soon as user grants Accessibility permission
-        axCheckTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.recheckAccessibility()
+        axCheckTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.recheckAccessibility()
             }
         }
         if let axCheckTimer { RunLoop.main.add(axCheckTimer, forMode: .common) }
@@ -402,7 +401,7 @@ final class SystemTelemetryMonitor {
         _ = sampleCPU()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            MainActor.assumeIsolated { self?.refresh() }
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
     }

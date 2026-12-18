@@ -6,12 +6,38 @@ import SwiftUI
 
 /// NSAppleScript is not thread-safe. Route every script through one serial queue so
 /// background media polling and the main thread never compile or run scripts at once.
+///
+/// Compiling an AppleScript triggers macOS's interpreter security scan (XProtect/YARA),
+/// which is expensive and runs in-process. Media polling executes the same handful of
+/// scripts every couple of seconds, so keep the compiled NSAppleScript objects alive
+/// instead of recompiling (and rescanning) them on every poll.
 enum AppleScriptRunner {
     private static let queue = DispatchQueue(label: "local.notchbuddy.applescript", qos: .userInitiated)
+    // Only touched inside `queue.sync` below.
+    nonisolated(unsafe) private static var compiledScripts: [String: NSAppleScript] = [:]
+    nonisolated(unsafe) private static var failedSources: Set<String> = []
+    private static let cacheLimit = 96
 
     static func execute(_ source: String) -> (descriptor: NSAppleEventDescriptor?, error: NSDictionary?) {
         queue.sync {
-            guard let script = NSAppleScript(source: source) else { return (nil, nil) }
+            if failedSources.contains(source) { return (nil, nil) }
+            let script: NSAppleScript
+            if let cached = compiledScripts[source] {
+                script = cached
+            } else {
+                // NSAppleScript(source:) compiles the script (and triggers the system
+                // script security scan) during initialization, so keep it alive.
+                guard let fresh = NSAppleScript(source: source) else {
+                    if failedSources.count >= cacheLimit { failedSources.removeAll(keepingCapacity: true) }
+                    failedSources.insert(source)
+                    return (nil, nil)
+                }
+                if compiledScripts.count >= cacheLimit {
+                    compiledScripts.removeAll(keepingCapacity: true)
+                }
+                compiledScripts[source] = fresh
+                script = fresh
+            }
             var error: NSDictionary?
             let descriptor = script.executeAndReturnError(&error)
             if error != nil { return (nil, error) }

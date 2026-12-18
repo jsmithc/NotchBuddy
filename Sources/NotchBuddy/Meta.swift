@@ -34,8 +34,9 @@ enum BuddySkillLibrary {
 }
 
 enum WhatsNew {
-    static let version = "2.3.11"
+    static let version = "2.3.12"
     static let highlights: [(title: String, detail: String)] = [
+        ("Much faster and smoother", "Fixed the lag. The animated Buddy pet was redrawing the whole notch 120 times a second, which pinned a CPU core on the Buddy tab and even while collapsed. The pet now animates on its own, so the Buddy tab uses about a tenth of the CPU and Home and the collapsed notch are close to idle. Long chats also stream faster, music meters no longer redraw everything, and launch no longer scans all of your Library folder."),
         ("Buddy composer fully visible", "The Buddy panel now gets the height its compact sidebar needs at Compact, Standard, and Wide sizes. The attach and voice buttons, message field, send control, and confirmation cards sit fully inside the panel with no bottom cutoff."),
         ("Canceled commands stay canceled", "After Cancel on a destructive command card, Buddy stops the command, tells the model not to retry, and acknowledges the cancellation in chat without opening another card. Other tool calls after a cancel are skipped."),
         ("Shell safety for Coder", "Destructive Coder shell actions pause for an in-chat confirmation before running: deleting a project folder, recursive deletes outside build/cache folders, Git reset --hard, clean, restore, force push, sudo, and system file changes. Normal builds and tests run directly."),

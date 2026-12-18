@@ -310,6 +310,7 @@ struct NotchBuddyView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
+        .environment(\.buddyPetOverlayHidden, state.isHiddenForFullscreen && !state.isExpanded)
     }
 
     private var dropDownVoiceView: some View {
@@ -344,7 +345,8 @@ struct NotchBuddyView: View {
                     mood: state.voice.phase == .listening ? .listening : .thinking,
                     customStyle: state.prefs.activeCustomStyle,
                     size: 24,
-                    interactive: false
+                    interactive: false,
+                    fixedTime: 0.6
                 )
                 .frame(width: 24, height: 24)
 
@@ -456,7 +458,8 @@ struct NotchBuddyView: View {
                                         mood: buddyWingMood,
                                         customStyle: state.prefs.activeCustomStyle,
                                         size: 24,
-                                        interactive: false
+                                        interactive: false,
+                                        fixedTime: 0.6
                                     )
                                     .frame(width: 24, height: 24)
                                 }
@@ -467,8 +470,7 @@ struct NotchBuddyView: View {
                                     BuddyEqualizer(
                                         isPlaying: true,
                                         color: audioTint,
-                                        level: state.audio.liveAudioLevel,
-                                        hasLiveMeter: state.audio.hasLiveAudioMeter
+                                        audio: state.audio
                                     )
                                     .frame(width: 18)
                                 }
@@ -825,13 +827,18 @@ struct BuddyEqualizer: View {
     let color: Color
     var level: Double = 0
     var hasLiveMeter: Bool = false
+    /// When provided, the live level is read here instead of by the caller, so only this
+    /// small view is invalidated by the ~13 Hz meter updates (not the whole notch tree).
+    var audio: AudioController? = nil
 
     var body: some View {
+        let level = audio?.liveAudioLevel ?? self.level
+        let hasLiveMeter = audio?.hasLiveAudioMeter ?? self.hasLiveMeter
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isPlaying)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<4, id: \.self) { idx in
-                    let h = barHeight(for: idx, time: t)
+                    let h = barHeight(for: idx, time: t, level: level, hasLiveMeter: hasLiveMeter)
                     Capsule()
                         .fill(color)
                         .frame(width: 2.4, height: h)
@@ -841,7 +848,7 @@ struct BuddyEqualizer: View {
         }
     }
 
-    private func barHeight(for index: Int, time t: Double) -> CGFloat {
+    private func barHeight(for index: Int, time t: Double, level: Double, hasLiveMeter: Bool) -> CGFloat {
         guard isPlaying else { return 3 }
         let freqs: [Double] = [5.4, 7.6, 6.2, 8.8]
         let phases: [Double] = [0.0, 1.3, 2.5, 3.7]

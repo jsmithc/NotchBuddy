@@ -29,6 +29,60 @@ struct AudioTrackInfo: Sendable, Equatable {
     var isYouTube: Bool { sourceURLString.contains("youtube.com/") || sourceURLString.contains("youtu.be/") || artist.contains("YouTube") }
 }
 
+/// TCC automation checks block on an IPC round-trip to tccd. The permission state changes
+/// rarely, so cache it briefly instead of asking for every 2-second media poll.
+private final class AutomationPermissionCache: @unchecked Sendable {
+    static let shared = AutomationPermissionCache()
+    private let lock = NSLock()
+    private var entries: [String: (allowed: Bool, checkedAt: Date)] = [:]
+    private let ttl: TimeInterval = 20
+
+    func value(for bundle: String) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        guard let entry = entries[bundle], Date().timeIntervalSince(entry.checkedAt) < ttl else { return nil }
+        return entry.allowed
+    }
+
+    func store(_ allowed: Bool, for bundle: String) {
+        lock.lock(); entries[bundle] = (allowed, Date()); lock.unlock()
+    }
+
+    func invalidate() {
+        lock.lock(); entries.removeAll(); lock.unlock()
+    }
+}
+
+/// Throttles expensive media queries (AppleScript IPC and Accessibility tree walks) and backs
+/// off from apps whose scripts are timing out or blocked by permissions. Lock-protected because
+/// media polling runs on a detached task.
+private final class MediaQueryGate: @unchecked Sendable {
+    static let shared = MediaQueryGate()
+    private let lock = NSLock()
+    private var lastRun: [String: Date] = [:]
+    private var backoffUntil: [String: Date] = [:]
+
+    func shouldRun(_ key: String, minInterval: TimeInterval) -> Bool {
+        let now = Date()
+        lock.lock(); defer { lock.unlock() }
+        if let until = backoffUntil[key], now < until { return false }
+        if let last = lastRun[key], now.timeIntervalSince(last) < minInterval { return false }
+        lastRun[key] = now
+        return true
+    }
+
+    func backoff(_ key: String, for seconds: TimeInterval) {
+        lock.lock(); backoffUntil[key] = Date().addingTimeInterval(seconds); lock.unlock()
+    }
+
+    func clearBackoff(_ key: String) {
+        lock.lock(); backoffUntil.removeValue(forKey: key); lock.unlock()
+    }
+
+    func reset() {
+        lock.lock(); lastRun.removeAll(); backoffUntil.removeAll(); lock.unlock()
+    }
+}
+
 @MainActor
 @Observable
 final class AudioController {
@@ -52,6 +106,7 @@ final class AudioController {
     private var musicNotification: AudioTrackInfo?
     private var musicNotificationAt = Date.distantPast
     private var lastArtworkURL: String = ""
+    private var lastDiagnosticsSignature: String = ""
     private var artworkTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var pollTimer: Timer?
@@ -72,6 +127,7 @@ final class AudioController {
                     self?.musicNotification = AudioTrackInfo(app: .music, title: title, artist: artist ?? "Apple Music", isPlaying: playing, hasTrack: true)
                     self?.musicNotificationAt = Date()
                 }
+                MediaQueryGate.shared.reset()
                 self?.refresh()
             }
         }
@@ -80,7 +136,10 @@ final class AudioController {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                MediaQueryGate.shared.reset()
+                self?.refresh()
+            }
         }
         observers = [mObs, sObs]
 
@@ -90,12 +149,17 @@ final class AudioController {
         refresh()
 
         pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            MainActor.assumeIsolated { self?.refresh() }
         }
         if let pollTimer { RunLoop.main.add(pollTimer, forMode: .common) }
 
+        if detectAllAppSound { startMeterTimer() }
+    }
+
+    private func startMeterTimer() {
+        guard meterTimer == nil else { return }
         meterTimer = Timer.scheduledTimer(withTimeInterval: 0.075, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.track.isPlaying && self.detectAllAppSound {
                     let level = self.soundMeter.state.normalizedLevel()
@@ -108,27 +172,35 @@ final class AudioController {
         if let meterTimer { RunLoop.main.add(meterTimer, forMode: .common) }
     }
 
+    private func stopMeterTimer() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+    }
+
     func stop() {
         isStopped = true
         soundMeter.stop()
         artworkTask?.cancel(); artworkTask = nil
         pollTimer?.invalidate()
         pollTimer = nil
-        meterTimer?.invalidate()
-        meterTimer = nil
+        stopMeterTimer()
         let center = DistributedNotificationCenter.default()
         for obs in observers { center.removeObserver(obs) }
         observers.removeAll()
     }
 
     func refreshSystemAudio() {
-        if let vol = CoreAudioHelper.outputVolume() {
+        if let vol = CoreAudioHelper.outputVolume(), abs(systemVolume - vol) > 0.01 {
             systemVolume = vol
         }
-        isMuted = CoreAudioHelper.isOutputMuted()
-        isMicMuted = CoreAudioHelper.isInputMuted()
-        outputDevices = CoreAudioHelper.listOutputDevices()
-        inputDevices = CoreAudioHelper.listInputDevices()
+        let muted = CoreAudioHelper.isOutputMuted()
+        if isMuted != muted { isMuted = muted }
+        let micMuted = CoreAudioHelper.isInputMuted()
+        if isMicMuted != micMuted { isMicMuted = micMuted }
+        let outputs = CoreAudioHelper.listOutputDevices()
+        if outputs != outputDevices { outputDevices = outputs }
+        let inputs = CoreAudioHelper.listInputDevices()
+        if inputs != inputDevices { inputDevices = inputs }
     }
 
     func refresh() {
@@ -149,17 +221,41 @@ final class AudioController {
         if detectAllAppSound { soundDetectionStatus = sound.status }
         let notificationTrack = musicRunning && Date().timeIntervalSince(musicNotificationAt) < 15 ? musicNotification : nil
         let safariRunning = running.contains { $0.bundleIdentifier == "com.apple.Safari" }
+        let mediaInterval: TimeInterval = track.isPlaying ? 2.0 : 4.0
         Task.detached(priority: .utility) {
+            let gate = MediaQueryGate.shared
             var candidates: [AudioTrackInfo] = []
-            var accessibility: [AudioTrackInfo] = []
-            for bundle in [musicRunning ? "com.apple.Music" : "", spotifyRunning ? "com.spotify.client" : "", safariRunning ? "com.apple.Safari" : ""] where !bundle.isEmpty {
-                if let track = AccessibilityMediaReader.track(bundle: bundle, elements: AccessibilityMediaReader.elements(bundle: bundle)) { accessibility.append(track) }
-            }
-            candidates += accessibility
+            var resolved: Set<AudioSourceApp> = []
             if #unavailable(macOS 15.4), let system = await SystemNowPlaying.current() { candidates.append(system) }
-            if musicRunning, Self.canAutomate("com.apple.Music"), let track = Self.queryMusic() { candidates.insert(track, at: 0) }
-            if spotifyRunning, Self.canAutomate("com.spotify.client"), let track = Self.querySpotify() { candidates.append(track) }
-            if safariRunning, Self.canAutomate("com.apple.Safari"), let browser = Self.querySafariMedia() { candidates.insert(browser, at: 0) }
+            if musicRunning, Self.canAutomate("com.apple.Music"),
+               gate.shouldRun("script.Music", minInterval: mediaInterval), let track = Self.queryMusic() {
+                candidates.insert(track, at: 0)
+                resolved.insert(.music)
+            }
+            if spotifyRunning, Self.canAutomate("com.spotify.client"),
+               gate.shouldRun("script.Spotify", minInterval: mediaInterval), let track = Self.querySpotify() {
+                candidates.append(track)
+                resolved.insert(.spotify)
+            }
+            if safariRunning, Self.canAutomate("com.apple.Safari"),
+               gate.shouldRun("script.Safari", minInterval: mediaInterval), let browser = Self.querySafariMedia() {
+                candidates.insert(browser, at: 0)
+                resolved.insert(.browser)
+            }
+            // Accessibility tree traversal is a fallback: skip it for apps whose script already
+            // answered, and throttle it for the rest (Safari's tree is large and expensive to walk).
+            let axBundles: [(String, AudioSourceApp)] = [
+                ("com.apple.Music", .music),
+                ("com.spotify.client", .spotify),
+                ("com.apple.Safari", .browser),
+            ]
+            for (bundle, app) in axBundles where !resolved.contains(app) {
+                let isRunning = bundle == "com.apple.Music" ? musicRunning : (bundle == "com.spotify.client" ? spotifyRunning : safariRunning)
+                guard isRunning, gate.shouldRun("ax.\(bundle)", minInterval: mediaInterval) else { continue }
+                if let track = AccessibilityMediaReader.track(bundle: bundle, elements: AccessibilityMediaReader.elements(bundle: bundle)) {
+                    candidates.append(track)
+                }
+            }
             if let notificationTrack, !candidates.contains(where: { $0.app == .music }) { candidates.append(notificationTrack) }
             // Open output streams are attribution only; silent streams never establish playback.
             let isMusic = bundleIDs.contains("com.apple.Music")
@@ -170,11 +266,19 @@ final class AudioController {
             let next = PlaybackResolver.resolve(candidates: candidates, signal: sound.hasSound, generic: generic)
             let candidateNotes = candidates.map { "\($0.app.rawValue): \($0.isPlaying) \($0.title)" }
             await MainActor.run { [next] in
-                guard !self.isStopped else { return }
-                self.track = next
-                UserDefaults.standard.set(["pid": Int(getpid()), "playing": next.isPlaying, "title": next.title, "source": next.app.rawValue, "accessibility": AXIsProcessTrusted(), "musicAutomation": Self.canAutomate("com.apple.Music"), "safariAutomation": Self.canAutomate("com.apple.Safari"), "candidates": candidateNotes], forKey: "nb.liveAudioDiagnostics")
                 self.refreshInProgress = false
-                self.detectionNote = UserDefaults.standard.string(forKey: "nb.safariMediaStatus") ?? ""
+                guard !self.isStopped else { return }
+                if self.track != next { self.track = next }
+                let ax = AXIsProcessTrusted()
+                let musicAutomation = Self.canAutomate("com.apple.Music")
+                let safariAutomation = Self.canAutomate("com.apple.Safari")
+                let signature = "\(Int(getpid()))|\(next.isPlaying)|\(next.title)|\(next.app.rawValue)|\(ax)|\(musicAutomation)|\(safariAutomation)|\(candidateNotes.joined(separator: ","))"
+                if signature != self.lastDiagnosticsSignature {
+                    self.lastDiagnosticsSignature = signature
+                    UserDefaults.standard.set(["pid": Int(getpid()), "playing": next.isPlaying, "title": next.title, "source": next.app.rawValue, "accessibility": ax, "musicAutomation": musicAutomation, "safariAutomation": safariAutomation, "candidates": candidateNotes], forKey: "nb.liveAudioDiagnostics")
+                }
+                let note = UserDefaults.standard.string(forKey: "nb.safariMediaStatus") ?? ""
+                if self.detectionNote != note { self.detectionNote = note }
                 self.updateArtworkIfNeeded(track: next)
             }
         }
@@ -183,17 +287,27 @@ final class AudioController {
     func setAllAppSoundDetection(_ enabled: Bool) {
         detectAllAppSound = enabled
         UserDefaults.standard.set(enabled, forKey: "nb.detectAllAppSound")
-        if enabled { soundMeter.start() } else { soundMeter.stop() }
+        if enabled {
+            soundMeter.start()
+            startMeterTimer()
+        } else {
+            soundMeter.stop()
+            stopMeterTimer()
+            if liveAudioLevel != 0 { liveAudioLevel = 0 }
+        }
         refresh()
     }
 
     nonisolated private static func canAutomate(_ bundle: String) -> Bool {
+        if let cached = AutomationPermissionCache.shared.value(for: bundle) { return cached }
         var target = AEAddressDesc()
         let data = Data(bundle.utf8)
         let status = data.withUnsafeBytes { AECreateDesc(typeApplicationBundleID, $0.baseAddress, data.count, &target) }
         guard status == noErr else { return false }
         defer { AEDisposeDesc(&target) }
-        return AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false) == noErr
+        let allowed = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false) == noErr
+        AutomationPermissionCache.shared.store(allowed, for: bundle)
+        return allowed
     }
 
     func requestMediaAccess() {
@@ -205,6 +319,8 @@ final class AudioController {
                 let status = data.withUnsafeBytes { AECreateDesc(typeApplicationBundleID, $0.baseAddress, data.count, &target) }
                 if status == noErr { _ = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true); AEDisposeDesc(&target) }
             }
+            AutomationPermissionCache.shared.invalidate()
+            MediaQueryGate.shared.reset()
             await MainActor.run { self.refresh() }
         }
     }
@@ -386,6 +502,7 @@ final class AudioController {
         Task.detached(priority: .userInitiated) {
             _ = Self.executeAppleScript(src)
             try? await Task.sleep(for: .milliseconds(160))
+            MediaQueryGate.shared.reset()
             await MainActor.run { self.refresh() }
         }
     }
@@ -484,9 +601,11 @@ final class AudioController {
         """
         guard let out = executeAppleScript(source) else { return nil }
         if out == "NOTCHBUDDY_JS_PERMISSION" {
+            MediaQueryGate.shared.backoff("script.Safari", for: 120)
             UserDefaults.standard.set("For Safari track details, enable Safari → Settings → Advanced → Show features for web developers, then Develop → Allow JavaScript from Apple Events. Native audio indicators are used without it.", forKey: "nb.safariMediaStatus")
             return nil
         }
+        MediaQueryGate.shared.clearBackoff("script.Safari")
         UserDefaults.standard.removeObject(forKey: "nb.safariMediaStatus")
         guard let data = out.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let title = object["title"] as? String else { return nil }
@@ -503,13 +622,19 @@ final class AudioController {
     }
 
     nonisolated private static func executeAppleScript(_ source: String) -> String? {
-        let app = source.contains("Safari") ? "Safari" : source.contains("Music") ? "Music" : "Player"
+        let app = source.contains("Safari") ? "Safari" : source.contains("Music") ? "Music" : source.contains("Spotify") ? "Spotify" : "Player"
         let result = AppleScriptRunner.execute("with timeout of 1 second\n" + source + "\nend timeout")
         if let error = result.error {
+            let code = error["NSAppleScriptErrorNumber"] as? Int ?? 0
+            if code == -1712 || code == -600 || code == -609 {
+                // Timed out / app not responding: don't hammer the same script every poll.
+                MediaQueryGate.shared.backoff("script.\(app)", for: 15)
+            }
             UserDefaults.standard.set(String((error["NSAppleScriptErrorBriefMessage"] as? String ?? "Player query failed").prefix(160)), forKey: "nb.mediaScriptStatus.\(app)")
             UserDefaults.standard.set(["app": app, "code": error["NSAppleScriptErrorNumber"] ?? 0, "message": String((error["NSAppleScriptErrorBriefMessage"] as? String ?? "Player query failed").prefix(160))], forKey: "nb.lastMediaScriptError")
             return nil
         }
+        MediaQueryGate.shared.clearBackoff("script.\(app)")
         UserDefaults.standard.set("OK", forKey: "nb.mediaScriptStatus.\(app)")
         return result.descriptor?.stringValue
     }

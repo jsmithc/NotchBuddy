@@ -2887,6 +2887,8 @@ private final class CrewTransportFixture: URLProtocol, @unchecked Sendable {
         let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         precondition(request.value(forHTTPHeaderField: "Idempotency-Key")?.hasPrefix("nb-") == true)
         precondition(body["profile"] as? String == "interactive")
+        precondition(body["project"] as? String == "lapis-ecosystem")
+        precondition(body["feature"] as? String == "notchbuddy")
         if fixture == "auto" { precondition(body["minimum_tier"] as? String == "junior") }
         else { precondition(body["minimum_tier"] == nil) }
         let status = fixture == "pending" ? 202 : fixture == "lost-id" ? 502 : fixture == "failed" ? 503 : 200

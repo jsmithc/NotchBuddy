@@ -145,6 +145,44 @@ final class AgentScanCache: @unchecked Sendable {
     private var codexMeta: [String: (isSubagent: Bool, project: String)] = [:]
     private var codexLifecycle: [String: (key: FileKey, value: CodexLifecycle?)] = [:]
     private var claudeResult: [String: (key: FileKey, working: Bool, event: AgentFinishEvent?)] = [:]
+    private var goalsKey = ""
+    private var goalsAt = Date.distantPast
+    private var goals: [String: CodexGoal] = [:]
+    private var activity: [String: (value: Date?, at: Date)] = [:]
+
+    func goals(key: String, now: Date, refresh: () -> [String: CodexGoal]) -> [String: CodexGoal] {
+        guard !key.isEmpty else { return [:] }
+        lock.lock()
+        if key == goalsKey && now.timeIntervalSince(goalsAt) < 30 {
+            let cached = goals
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let fresh = refresh()
+        lock.lock()
+        goals = fresh
+        goalsKey = key
+        goalsAt = now
+        lock.unlock()
+        return fresh
+    }
+
+    func activity(paths: [String], now: Date, refresh: () -> Date?) -> Date? {
+        let key = paths.joined(separator: "|")
+        lock.lock()
+        if let entry = activity[key], now.timeIntervalSince(entry.at) < 10 {
+            let cached = entry.value
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let fresh = refresh()
+        lock.lock()
+        activity[key] = (fresh, now)
+        lock.unlock()
+        return fresh
+    }
 
     func files(codex: Bool, now: Date, refresh: () -> [URL]) -> [URL] {
         lock.lock(); defer { lock.unlock() }
@@ -226,7 +264,7 @@ final class CodingAgentMonitor {
         seeded = false
         poll()
         timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            MainActor.assumeIsolated { self?.poll() }
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
     }
@@ -332,11 +370,13 @@ final class CodingAgentMonitor {
 
             if let since = hookWorkingSince[r.agent], now.timeIntervalSince(since) < 600 { working = true }
 
-            statuses[idx].isAppRunning = r.isAppRunning
-            statuses[idx].isWorking = working
-            statuses[idx].lastActivityAt = r.lastActivity
-            statuses[idx].detail = detail
-            statuses[idx].statusText = working ? "Working" : (r.isAppRunning ? "Running" : "Not running")
+            var next = statuses[idx]
+            next.isAppRunning = r.isAppRunning
+            next.isWorking = working
+            next.lastActivityAt = r.lastActivity
+            next.detail = detail
+            next.statusText = working ? "Working" : (r.isAppRunning ? "Running" : "Not running")
+            if next != statuses[idx] { statuses[idx] = next }
         }
         seeded = true
         if seenKeys.count > 1000 { seenKeys.removeAll() }
@@ -393,8 +433,10 @@ final class CodingAgentMonitor {
             case .claudeCode:
                 var r = scanClaude(now: now, cache: cache); r.isAppRunning = running; return r
             default:
+                let paths = agent.estimatedActivityPaths
+                let last = cache.activity(paths: paths, now: now) { latestActivityDate(paths: paths) }
                 return AgentScanResult(agent: agent, isAppRunning: running, working: false, detail: nil,
-                                       lastActivity: latestActivityDate(paths: agent.estimatedActivityPaths), events: [])
+                                       lastActivity: last, events: [])
             }
         }
     }
@@ -554,6 +596,24 @@ final class CodingAgentMonitor {
         }
     }
 
+    private nonisolated static func codexGoalsKey() -> String {
+        let db = NSHomeDirectory() + "/.codex/goals_1.sqlite"
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: db) else { return "" }
+        var parts: [String] = []
+        for suffix in ["", "-wal", "-shm"] {
+            let path = db + suffix
+            if let attrs = try? fm.attributesOfItem(atPath: path) {
+                let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+                let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                parts.append("\(suffix):\(size):\(Int(mtime))")
+            } else {
+                parts.append("\(suffix):missing")
+            }
+        }
+        return parts.joined(separator: "|")
+    }
+
     private nonisolated static func codexGoals() -> [String: CodexGoal] {
         let db = NSHomeDirectory() + "/.codex/goals_1.sqlite"
         guard FileManager.default.fileExists(atPath: db) else { return [:] }
@@ -613,7 +673,9 @@ final class CodingAgentMonitor {
             let threadID = String(url.deletingPathExtension().lastPathComponent.suffix(36))
             var goal: CodexGoal?
             if l.kind != .started {
-                if goals == nil { goals = codexGoals() }
+                if goals == nil {
+                    goals = cache.goals(key: codexGoalsKey(), now: now) { codexGoals() }
+                }
                 goal = goals?[threadID]
             }
             let verdict = evaluateCodex(lifecycle: l, goal: goal, project: m.project, fileAge: fileAge, now: now)
